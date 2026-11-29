@@ -105,6 +105,7 @@ test-game:
     {{nix}} cargo test --release --target {{native}} -p desert-harvest --test game_exe -- --ignored --nocapture
     {{nix}} cargo test --release --target {{native}} -p desert-core -- --ignored --nocapture
     {{nix}} cargo test --release --target {{native}} -p desert-dispatch --test banking_real -- --ignored --nocapture
+    {{nix}} cargo test --release --target {{native}} -p desert-dispatch --test patch_real -- --ignored --nocapture
 
 # Clippy on both targets; any warning fails.
 clippy:

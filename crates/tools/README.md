@@ -42,13 +42,13 @@ a sentence that has always been wrong (see **Known defects**).
 ```
 just tools              build them (host target, release)
 just tools-check        clippy + unit tests; part of `just ci`
-just tools-check-game   the #[ignore]d tests needing the game exe, the table
-                        dump or a built plugin
+just tools-check-game   the #[ignore]d tests needing the game exe, the
+                        archives or extracted tables, or a built plugin
 ```
 
 `tools-check-game` is separate from `tools-check` for exactly the reason
-`test-game` is separate from `test`: a CI runner has no game, no table dump
-and no Ghidra.
+`test-game` is separate from `test`: a CI runner has no game, no extracted
+tables and no Ghidra.
 
 Every tool is **run with the repo root as the working directory**, and none of
 them resolves a default path against it. `desert_tools::paths::repo_root()`
@@ -69,11 +69,16 @@ instruction-level decoder and auto-wildcarding) and `funcs` (function starts
 from the exception directory). `records` came with build 26361232: it probes
 the `gimmickinfo` record header shape at the first record (`KeyFirst`, `u32
 key, u32 name_len, name, 0x00`, through 25477059; `NameFirst`, `u32 name_len,
-name, u32 key, u8 0, u32 path_len, path, u8 flag`, on 26361232) and walks a
-name-first table header by header, exactly, so `gen-collect-names` and
-`items` both read both shapes. `paz` and `staticinfo` (2026-11-02)
+name, u32 key, u8 0, u32 path_len, path, u8 flag`, 26361232 through 26636972;
+`KeyOnly`, `u32 key, u32 index, u8 0, u32 path_len, path, u8 flag`, on
+26949954) and walks a name-first table header by header, exactly, so
+`gen-collect-names` and `items` read every shape; `records::prefix` finds
+where any table's record fields start (past `key, u32 index` on 26949954,
+past `u32 name_len, name, key` before). `paz` and `staticinfo` (2026-11-02)
 read the game's data archives and split a static-info table into records; see
-`paz` below. `outputs` (2026-11-02) is the tools' one port of the plugin's
+`paz` below. On 26949954 the record names moved into the header files, so
+`staticinfo::Table::rows` is how the generators get records with their names.
+`outputs` (2026-11-02) is the tools' one port of the plugin's
 output-block walk (`desert_core::gimmick::{block_ok, output_lists}`, plus the
 loose detector), shared by `gen-collect-names`, `items` and `dmm-pack`, and
 `collect_rows` the one reader of `collect.rs`'s `COLLECT_RECORDS` rows, shared
@@ -204,11 +209,13 @@ The version defaults to the one in `dmm_pack.json`, which it only reads. The
 first line it prints is the table's size, SHA-256 and the build, then one line
 per category with its coverage against the published pack's.
 
-Each row's record is found by key in the table's own offsets header, its
-header name must be the row's, and its blocks are exactly what
-`desert_tools::outputs` finds with the shipped detector, the plugin's walk. A
-row with no block is an error. Each block gives a minimum (`+42`) and a maximum
-(`+50`) change at `original * rate`, rates 2, 5 and 10; changes are in offset
+Each row's record is found by key in the table's own header, its name (the
+header file's on 26949954, the record's own before) must be the row's, and its
+blocks are exactly what `desert_tools::outputs` finds with the shipped
+detector, the plugin's walk. A row with no block is an error. Each block gives
+a minimum and a maximum change past the block's inline conditions (`+33` and
+`+41` on a block with none; `+42`/`+50` through 26636972) at `original *
+rate`, rates 2, 5 and 10; changes are in offset
 order, the label's `output G.B` is list `G` of the record and block `B` of the
 list, and the files are written in the pack's exact shape and CRLF, so a
 regeneration that changed nothing diffs as nothing (the `#[ignore]`d
@@ -244,7 +251,7 @@ required file not found". Job outputs survive a re-run of `nexus` alone.
 
 ### `sigscan` + `reference-signatures.txt` (`just sigscan`)
 Scans the installed `CrimsonDesert.exe` for every byte signature the
-plugins resolve at load (thirteen on build 26636972, as on 26480954, 26423880 and 26361232: the looter's ten, the
+plugins resolve at load (thirteen on build 26949954, as on every build since 26361232: the looter's ten, the
 catch site and the two `[banking]` gate reads), plus a handful of class and event names. Each
 signature must hit **exactly once**; more than one hit means the pattern is no
 longer unique and the plugin could bind to the wrong function. Run it after a
@@ -255,12 +262,12 @@ game update. Not in CI, because CI has no copy of the game.
 signature deliberately matches `0xF` bytes into its function rather than at the
 entry point, and the comment says so.
 
-It also checks `static-info-names.txt`, 217 names on 26636972: the 216 names
+It also checks `static-info-names.txt`, 212 names on 26949954: the 216 names
 of the game's 149 static-info types as of 25116796 (149 class names plus the
 67 lowercase table names that differ), less `reviepointinfo`, plus the six
 table names 26345091 added (221 through 26480954), less the eight names of the
-five types 26636972 removed and plus the four of the two it added (see the
-file's header), extracted from `FUN_1424fef70` and recorded in
+five types 26636972 removed and plus the four of the two it added (217 on
+26636972), less the five names 26949954 dropped (see the file's header), extracted from `FUN_1424fef70` and recorded in
 `docs/reference-internals.md` section 19. Each must still occur **exactly once**
 as a NUL-delimited literal; output is a single summary line plus any name that
 went missing or gained a second hit. A change there means the game's type
@@ -395,11 +402,14 @@ extra for `evidence` and nothing else.
 
 **None of them may select a PE section by name, and there is a test asserting
 it.** This exe's twelve section names are scrambled on every build, hotfixes
-included. On 26636972 they are `.reloc .00cfg .sxdata .debug$P .tls$ .srdata
-.ecode .data1 .sbss .xcode .trace .rodata`, the 90 MB code section every
-signature hits is `.reloc` (RVA `0x1000`), `.data1` is the 200 MB shielded code
-section at RVA `0x7ac4000`, and the exception directory is all of `.rodata`.
-On 26480954 they were `.text1 .arch .rodata .sdata .edata .tls .ecode .tls$
+included. On 26949954 they are `.srdata .sdata .bss .tls .impdata .rdata .tls$
+.reloc .ecode .xpdata .data1 .data2`, the 92 MB code section every signature
+hits is `.srdata` (RVA `0x1000`, vsize `0x57a4000`), `.reloc` is the 197 MB
+shielded section at RVA `0x7c78000`, and the exception directory is all of
+`.data2` (251774 entries, 51847 chained). On 26636972 they were `.reloc .00cfg
+.sxdata .debug$P .tls$ .srdata .ecode .data1 .sbss .xcode .trace .rodata`, the
+code in `.reloc`, the shielded section `.data1` at RVA `0x7ac4000`, and the
+exception directory all of `.rodata`. On 26480954 they were `.text1 .arch .rodata .sdata .edata .tls .ecode .tls$
 .rsrc .reloc .xpdata .shared`, the code in `.text1`, the shielded section
 `.tls$` at RVA `0x7a44000`, and the exception directory all of `.shared`.
 On 26423880 they were `.rsrc .tls$ .data .xdata .shared .ecode .idata .text
@@ -448,39 +458,58 @@ straight in.
   `[optional]` in its name line is not exactly once: unlike `sigscan`, this
   one is a gate.
 * `census` measures the static-info access chain (`crates/desert-core/src/gimmick.rs`
-  and `manager.rs`), in the getter / accessor / loader shape 26636972 introduced:
-  * **getters**: every `mov r64,[rip+slot]; cmp r32,[r64+d8]` whose first call
-    within 0x60 lands on an accessor function (159 on 26636972, all
-    `mov rcx` / `cmp r8d`), with the slot-load-to-call distance, the prologue
-    (the bytes from the `.pdata` function start, or `inlined`), and the manager
-    offsets read off the getter body rather than hard-coded: `count +0x28,
-    entries +0x20, stride 24, object +0x8` on 155, `stride 32, object +0x10` on
-    the four getters of `AIEventTableInfo`, `NpcFriendlyInfo` and
-    `characterappearanceindexinfo`;
-  * **accessors**: the four head encodings (`xor r9d,r9d; lea|mov r8,<name>;
-    mov rdx,[rcx+8]`, 131 + 20 + 0 + 0), the head's offset into its function
-    (0x30 or 0x31), the tail (`lea rcx,[rbp+0x40]; E8`), and one slot per
-    accessor and per table name across its getters;
-  * **loader calls**: the shape (`lea r9,[rbp-0x30]`, the index load, `mov rdx`
-    / `mov rcx`), the distance from the head (0x8C/0x8D) and from the
-    accessor's call, the distinct prologues at the targets (6 open with the
-    15-byte `LOADER_PROLOGUE`, `gimmickinfo`'s among them; 143 with another
-    spill order; 2 are `E9` jumps);
+  and `manager.rs`) in the lazy getter / accessor / loader shape of 26949954,
+  in one walk of the image for two patterns, as the plugin's scan does:
+  * **getters**: every hit of the getter prologue and bounds check
+    (`GETTER_PATTERN`, `cmp edx,[rcx+0x20]`, with a call into an accessor
+    within `CALL_WINDOW` 0x100; 139 on 26949954, all `mov ebp,edx; mov
+    rsi,rcx`), with the getter-start-to-call distance (0xC0, 0xCA or 0xCB) and
+    the manager offsets read off the getter body rather than hard-coded:
+    `count +0x20, entries +0x18, stride 48, object +0x20` on 138, `stride 56,
+    object +0x28` on `AIEventTableInfo`'s;
+  * **slot votes**: every `mov rcx,[rip+slot]; call rel32` caller pair
+    exe-wide (`CALL_PATTERN`, 25,489 on 26949954) whose call lands on a
+    getter. A getter's slot is settled when at least `MIN_SLOT_VOTES` (2)
+    pairs vote and all of them agree; the line buckets the votes per getter
+    and counts split votes. Five accessors have no settled slot (`KeyMap`,
+    `gamebalanceinfo` and `sheetmusicinfo` with none, `ValidScheduleAction` and
+    `materialrelationinfo` with one), so those tables are reachable by loader
+    only;
+  * **accessors**: the two head encodings (`mov r9,[r9]; lea|mov
+    r8,<name>; mov rdx,[r14+0x10]`, 122 + 17), the head's offset into its
+    function (0x66 to 0x71), the tail (`lea rcx,[rbp+d8]; E8`), and one slot
+    per accessor and per table name;
+  * **loader calls**: the shape (`lea r9,[rbp+d8]`, the index load, `mov rdx`
+    / `mov rcx`), the distance from the head (0x9A on 138, 0xA7 on one) and
+    from the accessor's call (0x88..0x95), the distinct prologues at the
+    targets (137 open with `LOADER_PREFIX`, 4 with the 12-byte
+    `LOADER_PROLOGUE`, `gimmickinfo`'s among them; 2 are `E9` jumps);
   * the **stream fill** (the rbp-relative stores that put the stream's buffer,
-    size and cursor into the stack stream before `lea r9`: `stream fill:
-    buffer +0x20 size +0x28 cursor +0x2c at 151 of 151 sites` on 26636972),
-    plus a `stream fill:` line for `gimmickinfo` alone and a `fill` column
-    under `--sites` (one row per accessor);
-  * each passed name against `static-info-names.txt`.
+    size and cursor into the stack stream before `lea r9`, and whether the
+    cursor comes from a register holding 0 (one record per load) or from the
+    entry's file offset (a whole-table stream): `stream fill: buffer +0x20
+    size +0x28 cursor +0x2c, cursor from a register (one record) at 139 of 139
+    sites` on 26949954; that is what these lazy accessors fill, and the first
+    26949954 launch showed the same loaders are also handed whole-table
+    streams at boot, from a path this census does not walk), plus a `stream fill:` line for `gimmickinfo` alone and
+    a `fill` column under `--sites` (one row per accessor);
+  * each passed name against `static-info-names.txt` (139 of the 212 are
+    passed by a lazy accessor; the rest are read by the whole-table accessor
+    shape, tail `lea rcx,[rbp+0x67]`, which has no getter and is not walked;
+    it is presumably also what parses `gimmickinfo`, `FactionNode` and
+    `dropsetinfo` whole at boot, seen in game 2026-11-29 and not traced here).
 
   Its constants mirror `gimmick.rs` with a comment saying so, because
   `crates/tools/` does not depend on `desert-core`; `expect.rs` pins the
-  26636972 figures and `crates/desert-core/tests/gimmick_real.rs` asserts the
-  same ones. Through 26480954 there was no getter: the slot load
-  (`mov rbx,[rip+slot]; cmp edx,[rbx+8]`) sat 0x33/0x3B before the head inside
-  the accessor's own function, the head ended `mov rdx,[rbx+0x10]`, the fill
-  was rsp-relative and the census was 154 sites; the module docs of
-  `census.rs` keep that history.
+  26949954 figures and `crates/desert-core/tests/gimmick_real.rs` asserts the
+  same ones. History: on 26636972 the slot was loaded inside the getter
+  (`mov rcx,[rip+slot]; cmp r8d,[rcx+0x28]`, 159 getters reaching 151
+  accessors, 131 `lea` + 20 `mov`, 24-byte entries at `+0x20`, the tail `lea
+  rcx,[rbp+0x40]`, the cursor loaded from the entry). Through 26480954 there
+  was no getter: the slot load (`mov rbx,[rip+slot]; cmp edx,[rbx+8]`) sat
+  0x33/0x3B before the head inside the accessor's own function, the head ended
+  `mov rdx,[rbx+0x10]`, the fill was rsp-relative and the census was 154
+  sites; the module docs of `census.rs` keep that history.
 * `calls` lists every `E8`/`E9` target in a range with its `.pdata` status,
   first bytes, an auto-wildcarded pattern (rel32, RIP disp32 and imm32
   masked) and that pattern's exe-wide count; import thunks print their import
@@ -505,6 +534,10 @@ straight in.
   `gimmickinfo` fill that does not parse is a verdict reason of its own: on
   26361232 the stream layout moved while every signature still hit, and only a
   launch caught it (`docs/findings/2026-11-01-build-26345091-retarget.md` §7.7).
+  So is a `gimmickinfo` fill whose cursor is loaded from the entry: that is a
+  whole-table fill in the lazy accessor again, a change worth a look. It is
+  no longer fatal to the plugin, whose hooks read both a one-record and a
+  whole-table stream since the first 26949954 launch (2026-11-29).
 
 Function starts come from the exception directory (`desert_tools::funcs`):
 the `RUNTIME_FUNCTION` table, with chained cold fragments followed to their
@@ -584,9 +617,10 @@ instruction - the `4C 8D 05` at `+0x1529527`, reported once at the REX byte as
 at `+0x15BBA17` and `lea32` at `+0x15BBA18`. On build 26356046 the literal is
 at `+0x5B58050`, the cell at `+0x5D2E048`, and the instruction at `+0x17E03B7`.
 On 26480954 the literal was at `+0x5B5FE28`, the cell at `+0x5D358A8`, and the
-instruction at `+0x17E2257`. On 26636972 the literal is at `+0x5BDC030`, the
-cell at `+0x5DB15B8`, and the instruction at `+0x1849D97`
-(`tests/xrefs_cli.rs` pins it).
+instruction at `+0x17E2257`. On 26636972 the literal was at `+0x5BDC030`, the
+cell at `+0x5DB15B8`, and the instruction at `+0x1849D97`. On 26949954 the
+literal is at `+0x5D6DE48`, the cell at `+0x5F45570`, and the instruction at
+`+0x18D44BF` (`tests/xrefs_cli.rs` pins it).
 
 **It takes an RVA. `sigscan` prints file offsets.** The two are not directly
 composable: feeding a `sigscan` offset to `xrefs` will usually report zero
@@ -595,9 +629,10 @@ table (`desert_tools::pe`) first.
 
 ### `fieldnames`
 Recovers the **field names of every static-info record class** from the
-shipped exe - 5045 pairs across 579 classes on build 26636972 (five tables
-gone, two new, and the record-layout changes, itemised at `EXPECT_PAIRS`),
-5037 on 26480954, as on 26423880 (the two new
+shipped exe - 5043 pairs across 574 classes on build 26949954 (`stringKey`
+replaced by `staticInfoIndex` everywhere, four tables gone, and the
+record-layout changes, itemised at `EXPECT_PAIRS`), 5045 across 579 on
+26636972 (five tables gone, two new), 5037 on 26480954, as on 26423880 (the two new
 `ItemInfo` sound fields and `SpawningPoolAutoSpawnInfo.useSceneCollectSpawn`),
 5034 across 581 classes on 26361232, as on 26345091 and 26356046 (4712 across 537 on 25477059, 4675 across 536 on 25246367) - and
 writes them to
@@ -669,9 +704,11 @@ It walks the `gimmickinfo` table body out of the installed game's archives
 directory of extracted copies with `--tables DIR` (`just extract-tables`
 writes `analysis/tables/`). The body
 carries record-relative offsets only and so needs no rebasing for a game
-update, as long as the record shape holds: it reads both header shapes
-through `records`, and on a name-first table every record is found by an
-exact header walk. It also reads `crates/desert-core/src/collect.rs` for the current family
+update, as long as the record shape holds: it reads every header shape
+through `records`, on a name-first table every record is found by an exact
+header walk, and on 26949954, whose records carry no names, it reads the
+`gimmickinfo` header file as well and takes each record's start and name from
+there. It also reads `crates/desert-core/src/collect.rs` for the current family
 of each record. Offline, about a sixth of a second - a full rebuild
 of both outputs is now cheaper than the old tool's startup.
 
@@ -755,18 +792,26 @@ and both cost an earlier investigation a wrong answer:
   four bytes at `+64` after each block and stores them at `entry+0x08`,
   so `+64` is the **list entry's own key field**. `+5` is the only real
   pad: zero on all 1037 blocks of both populations.
-* A block is attributed to its record by the **key echo**: a real record
-  header repeats its own `u32` key just before a later digits-only id
-  sub-field. Nested string fields use the same `u32 len, bytes, NUL`
-  shape as record names, so a plain backwards scan finds
+* A block is attributed to its record by the **key echo** on the old
+  bodies: a real record header repeats its own `u32` key just before a later
+  digits-only id sub-field. Nested string fields use the same `u32 len,
+  bytes, NUL` shape as record names, so a plain backwards scan finds
   `NatureBuffTrigger` with the bogus key `16777216` where
-  `firewood_0001` should be.
+  `firewood_0001` should be. On 26949954 the header file says where every
+  record starts.
+* On 26949954 a block's length is no longer fixed: its three conditions
+  (`ownerCondition`, `playerCondition`, `gimmickCachedTargetCondition`) are
+  inline condition trees, one zero byte each when absent, so a block is 59
+  bytes plus its trees and the offsets above (`+42`, `+50`, `+64`) sit after
+  them (`+33`, `+41`, `+55` on a block with no condition, which is 510 of the
+  904). `desert_tools::outputs` walks the trees to find them.
 
 Every run re-checks the five numbers and three offset anchors that were
 confirmed three independent ways on build 25246367, re-measured on 25477059,
-again on 26361232, on 26423880, on 26480954 and on 26636972
+again on 26361232, on 26423880, on 26480954, on 26636972 and on 26949954
 (`paths::CALIBRATED_BUILD`) - now 581 output lists, 904 blocks, 220 distinct
-item ids and 14218 records (69-byte blocks), unchanged but for 8 records from
+item ids and 14218 records (59-byte blocks plus inline conditions; 69-byte
+on 26636972), unchanged but for 8 records from
 26480954, 26423880 and 26361232 (14210 records; 25477059: 572, 895, 215,
 13447), and the known item names - and prints `FAIL` for any that
 moved. On 26361232 the `--loose` walk is 597 lists / 1047 blocks / 317 items,
@@ -846,6 +891,12 @@ names (88 on 26361232), breakable rows the `dropSetInfoList` of the "Breakable
 container" gimmicks (15); a row any other walked source also pays from is
 refused and listed with why (40). Each row carries its index, entry count and
 `min + max` sum, which the plugin checks the parsed row against before writing.
+On 26949954 (88 and 15 rows, 40 refused, the same 103) the conditions the drop
+entries, factionnode, missioninfo and multichangeinfo records used to name by
+`conditioninfo` key are inline condition trees; `gimmick_walk::cond_node` reads
+them, with each leaf subtype's reader either decompiled (`gimmick_tail.py`'s
+`COND`) or measured over the 26636972 `conditioninfo` trees (`LEAVES` in
+`gimmick_walk.rs` says how).
 
 ### `gen-quest-items`
 Regenerates `crates/desert-core/src/quest_items.rs` (`just gen-quest-items`):
@@ -909,7 +960,7 @@ the rule already covers is a refusal. Item 1 is money and the rule on it is
 two-way: every family but `Money` refuses a record that pays it, and `Money`
 refuses a record that pays anything else. Nothing is decoded unless the body
 reproduces `CALIBRATION` in `gen-collect-names/table.rs` exactly - table-wide
-counts and three anchor records, taken on build 26636972 (14218 records, 581 lists, 904 blocks; anchors firewood_0001 (10164968) +1796, gimmick_well_0001_parts01 (3379211) +731, Background_Breakable_66 (808668) +1393; 26480954, 26423880 and 26361232 had 14210 records and the lists at 10136473, 3374134 and 807359; on 26361232 581 lists / 904
+counts and three anchor records, taken on build 26949954 (14218 records, 581 lists, 904 blocks; anchors firewood_0001 (9776432) +1723, gimmick_well_0001_parts01 (3264834) +702, Background_Breakable_66 (777340) +1310, the records found by the header file; 26636972 had them at 10164968 +1796, 3379211 +731 and 808668 +1393; 26480954, 26423880 and 26361232 had 14210 records and the lists at 10136473, 3374134 and 807359; on 26361232 581 lists / 904
 blocks / 14210 records; `firewood_0001`'s list at table offset 10136473, +1796
 from its record start, `gimmick_well_0001_parts01` at 3374134, +731,
 `Background_Breakable_66` at 807359, +1393) - and a refusal names that build
@@ -953,10 +1004,16 @@ error.
 `staticinfo::split` handles more header shapes than `staticinfo.py` did (a
 `u16` or `u32` count and a `u32` key): on 26361232 the count is also a `u8`
 once, and the key is a `u16` on 40 tables, a `u8` on 7, a `u64` once and 12
-bytes once. All 136 tables split (137 through 26480954). `tests/paz_real.rs` (ignored, so
-`just tools-check-game`) checks all 272 extracted files (26636972; 274
-through 26480954) byte for byte against `analysis/tables/`, the `gimmickinfo`
-entries against the listing, its 14218 records, and that an encrypted entry is refused. `extract-tables` takes about
+bytes once. **26949954 changed the header format itself**: each entry is now
+`key, u32 name_len, name, u32 offset, u32 size`, the record's name lives only
+there, and the record opens with its key and its own `u32` index in the table
+(`staticinfo`'s module comment has the detail; the old `key, u32 offset` format
+is still read). All 135 tables of 26949954 split, every one with the new header
+(136 through 26636972, 137 through 26480954). `tests/paz_real.rs` (ignored, so
+`just tools-check-game`) checks all 270 extracted files (26949954; 272 on
+26636972, 274 through 26480954) byte for byte against `analysis/tables/`, the
+`gimmickinfo` entries against the listing (the header is LZ4-compressed now),
+its 14218 records and their prefix, and that an encrypted entry is refused. `extract-tables` takes about
 1.3 s.
 
 ## Known defects

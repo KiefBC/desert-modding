@@ -1,12 +1,12 @@
-//! Pure logic for the parsed `FactionNodeInfo` records and the dispatch-mission
-//! ("faction operation") sub-records inside them: the offsets, the sanity
-//! bounds, the one-line rendering of an operation, and the accumulator that
-//! turns a whole pass into a summary, a condition histogram and a verdict.
+//! Pure logic for the `FactionNodeInfo` records and the dispatch-mission
+//! ("faction operation") sub-records inside them: the parsed offsets the live
+//! path writes through, the sanity bands, the live path's write decisions,
+//! the one-line rendering of an operation, and the accumulators that turn the
+//! census into a summary, a condition histogram and a verdict.
 //!
 //! Nothing here touches the game. It is a byte-offset table plus arithmetic
 //! over values somebody else read, so it compiles and is unit tested natively
-//! on Linux, which is the whole reason the judgement about whether the layout
-//! looks right lives here rather than in `scan.rs`.
+//! on Linux.
 //!
 //! Every offset comes from `docs/findings/2026-09-10-dispatch.md`, which
 //! recovered them from the field-by-field record copy in `FUN_140ee53d0` and
@@ -50,6 +50,19 @@
 //! is exactly the reading a wrong offset gives. The two halves still keep
 //! separate accumulators and separate verdicts, because they are still two
 //! hypotheses at different stages of test.
+//!
+//! **Since 26949954 the census is of the disk, not of parsed objects.** The
+//! loader hooks walk each record's raw bytes to their end
+//! (`desert_core::dispatch_walk`) and remember what the disk said
+//! ([`crate::remember`]); [`Operation`], [`Summary`], [`DropsetRow`] and
+//! [`RewardSummary`] are built from that, so the census is a vanilla census
+//! whatever the levers say, and their values are the raw ones: reward rows and
+//! skills are **keys** (0 = none), not the parsed `u16` indices. The parsed
+//! offsets in [`parsed`] are what the live path ([`crate::apply`]) writes
+//! through, and [`decode_operation`] / [`decode_entry`] are its readers. The
+//! verdicts report; they gate nothing: a load-time edit is gated by its
+//! record's walk ending exactly on its last byte, a live edit by the
+//! remembered vanilla.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -57,7 +70,7 @@ use std::fmt::Write as _;
 use crate::config::{
     derived_amount, derived_duration, derived_min_operators, derived_skill_req, Levers,
 };
-use crate::remember::{Mission, Reward};
+use crate::remember::Mission;
 
 /// Offsets inside the objects the game parsed the `FactionNode` table into.
 ///
@@ -114,15 +127,39 @@ use crate::remember::{Mission, Reward};
 /// function `0x2A90090`, item constructor `0x25FED70`), and its first launch
 /// logged `LOOKS RIGHT` for both verdicts with the layout carried over.
 ///
-/// None of this was confirmed in game yet. That is what `verdict()` and the
-/// write gate in `scan.rs` are for: nothing is written until a vanilla census
-/// on this launch says LOOKS RIGHT.
+/// Through 26636972 nothing was written until a vanilla census on that
+/// launch said LOOKS RIGHT (the write gate, gone since 26949954).
+///
+/// **Build 26949954 moved the layout again**, re-derived offline from the
+/// deserializers' own field-name strings (`analysis/field-offsets-26949954`
+/// against `-26636972`, `analysis/field_offsets.py`) and three reads of the
+/// new code; nothing below has been seen in game on it (the census of
+/// 2026-11-29 that read LOOKS RIGHT is built from the hooks' walk of the raw
+/// record bytes, not from these parsed offsets, and no lever was moved, so
+/// the live path that reads them did not run). Every `*Info` record
+/// lost its 8-byte `stringKey`, so the record key is now `record+0x00`
+/// (`mov [rdi],eax` from the first `u32` read in the `FactionNodeInfo` and
+/// `DropSetInfo` deserializers, `+0x17E9940` and `+0x17E4900`), and every
+/// `FactionScheduleInfo` field after `activeStateData` moved by `+8`; the
+/// operation entry is `0x128` bytes (`imul rcx,rax,0x128` in the list reader
+/// `+0x1815470`). In the dropset row everything after `isBlocked` moved by 4
+/// to 8, and `DropInfoData` (the dropset entry, the same class as the gimmick
+/// output block) grew 0x18 bytes in front of its scalars, its three condition
+/// fields now 8 bytes each. The notes below name the field each constant is.
+/// **And every table is loaded lazily and evicted on 26949954**
+/// (`desert_core::manager`), so the levers are applied at load, to the raw
+/// bytes (`crate::patch`, `desert_core::dispatch_walk`), and these parsed
+/// offsets are used only by the live path (`crate::apply`), which writes into
+/// the objects loaded at the moment a lever moves and validates every object
+/// against the remembered vanilla first - so an offset here that is wrong is
+/// a counted skip, not a write into the wrong field.
 pub mod parsed {
-    /// `u32` record count at `manager+0x28`, and the entries at
-    /// `manager+0x20` - 24 bytes per record, indexed by record index, the
-    /// parsed object at `+8`, null where the game has not parsed that record
-    /// yet (since 26636972; through 26480954 the count was at `+0x08` and the
-    /// objects a pointer array at `+0x58`).
+    /// `u32` record count at `manager+0x20`, and the entries at
+    /// `manager+0x18` - 48 bytes per record, indexed by record index, the key
+    /// at `+0`, the parsed object at `+0x20`, null where the game has not
+    /// parsed that record or has evicted it (26949954; 24-byte entries at
+    /// `+0x20` with the count at `+0x28` on 26636972; through 26480954 the
+    /// count was at `+0x08` and the objects a pointer array at `+0x58`).
     ///
     /// Re-exported from [`desert_core::manager`] rather than declared again,
     /// and only for the log lines that name them: every read goes through
@@ -131,8 +168,9 @@ pub mod parsed {
     /// stride cannot be right in one subsystem and wrong in another.
     pub use desert_core::manager::{MGR_COUNT, MGR_ENTRIES};
 
-    /// `u32` at `record+0x08`. **Not** the FactionNodeKey, whatever this
-    /// comment used to say: a vanilla dump reads 2115 distinct values over 2808
+    /// The record key, `record+0x00` on 26949954 (last paragraph). History,
+    /// through 26636972: a `u32` at `record+0x08`, **not** the FactionNodeKey,
+    /// whatever this comment used to say: a vanilla dump reads 2115 distinct values over 2808
     /// records, all 8-aligned and different between two passes, which is the
     /// low half of a heap pointer (`docs/reference-internals.md` section 20.19).
     /// It is still read and printed as `node key=` / `node=` in the dispatch
@@ -144,19 +182,35 @@ pub mod parsed {
     /// acts on it), and the record grew 0x20 bytes ahead of the operation array.
     /// If it is still right the dump keeps reading 8-aligned values that change
     /// between passes, as it did before.
-    pub const REC_KEY: usize = 0x08;
+    ///
+    /// **26949954: `record+0x00`**, and now really the record key: the
+    /// `FactionNodeInfo` deserializer `+0x17E9940` stores the record's first
+    /// `u32` there (`mov [rdi],eax`) and `staticInfoIndex` at `+0x04`; the field
+    /// table has `key` at `+0x08` on 26636972 and no `stringKey` any more. Read
+    /// off the code, not seen in game.
+    pub const REC_KEY: usize = 0x00;
     /// Pointer to the record's operation entries, at `record+0xC0` (`0xA0`
     /// through 25477059). CONFIRMED by code: every operation lookup on the new
     /// builds reads `[rec+0xC0]`, 50 copies, see the module docs.
-    pub const REC_OPS: usize = 0xC0;
+    ///
+    /// **26949954: `record+0xC8`**, `factionScheduleInfoList` (`+0xC0` on
+    /// 26636972 in the field table).
+    pub const REC_OPS: usize = 0xC8;
     /// Count of those entries, at `record+0xC8` (`0xA8` through 25477059).
     /// CONFIRMED by code, the same 50 lookups.
-    pub const REC_OP_COUNT: usize = 0xC8;
+    ///
+    /// **26949954: `record+0xD0`**, the list's count 8 bytes after its pointer
+    /// as before (the field table places the list, not its count).
+    pub const REC_OP_COUNT: usize = 0xD0;
 
     /// Bytes per operation entry: `0x120`, unchanged. CONFIRMED by code on the
     /// new builds (`lea rcx,[rax+rax*8]; shl rcx,5` and `add r,0x120` in every
     /// lookup).
-    pub const OP_STRIDE: usize = 0x120;
+    ///
+    /// **26949954: `0x128`**: the list reader `+0x1815470` indexes with
+    /// `imul rcx,rax,0x128`, and the last field, `operationStringKey`, moved
+    /// from `+0x118` to `+0x120`.
+    pub const OP_STRIDE: usize = 0x128;
     /// Pointer to the entry's step list, at `entry+0x08`. Three steps, always,
     /// one per operation state (`cpp-operation-state-goto`, `-working`,
     /// `-leave`). Unchanged on 26345091/26356046: the operation copy hands
@@ -188,7 +242,9 @@ pub mod parsed {
 
     /// `u32` FactionOperationKey, at `entry+0x60`, unchanged. CONFIRMED by
     /// code on the new builds: every operation lookup compares `[op+0x60]`.
-    pub const OP_KEY: usize = 0x60;
+    ///
+    /// **26949954: `entry+0x68`**, `operationKey` (`+0x60` on 26636972).
+    pub const OP_KEY: usize = 0x68;
     /// `u16` FactionOperationGroupKey, at `entry+0x88` (`0x90` through
     /// 25477059). Two bytes, not four: reading a `u32` here picks up stale
     /// bytes and turns the nine distinct vanilla groups into 592
@@ -200,7 +256,12 @@ pub mod parsed {
     /// became `+0x80`, and the `u16` that followed it moved from `+0x90` to
     /// `+0x88` (`movzx eax,word [rdi+0x88]`). UNCONFIRMED in game: right, the
     /// dump shows nine distinct groups `0..8` again.
-    pub const OP_GROUP: usize = 0x88;
+    ///
+    /// **26949954: `entry+0x90`, inferred**: `operationGroupInfo` is one of
+    /// the fields the field table does not place, and every placed field
+    /// between `operationName` (`+0x68` -> `+0x70`) and `resourceDataList`
+    /// (`+0x90` -> `+0x98`) moved by 8.
+    pub const OP_GROUP: usize = 0x90;
     /// `u32` at `entry+0xC0`, meaning unknown. **Not the duration.**
     ///
     /// Decompilation read the completion test as `step >= [entry+0xC0]` and
@@ -219,7 +280,10 @@ pub mod parsed {
     /// copy dropped the 8-byte text wrapper that sat at the old `+0xB8`, so the
     /// run of five `u32`s that was `+0xC0..+0xD0` is now `+0xAC..+0xBC`.
     /// UNCONFIRMED in game: right, the dump reads `1` on every mission again.
-    pub const OP_UNKNOWN_C0: usize = 0xAC;
+    ///
+    /// **26949954: `entry+0xB4`**. The field table names it: `operationDay`
+    /// (`+0xAC` on 26636972), which a constant `1` fits.
+    pub const OP_UNKNOWN_C0: usize = 0xB4;
     /// `u32` minimum operator count, at `entry+0xB0` (`0xC4` through
     /// 25477059). The hard gate - and `0` is *stricter* than `1`, not laxer.
     ///
@@ -227,16 +291,22 @@ pub mod parsed {
     /// surplus-worker term, which read `[op+0xC4]` on 25116796, reads
     /// `[op+0xB0]` in the same place, and the operation copy puts it second in
     /// the five-`u32` run.
-    pub const OP_MIN_OPERATORS: usize = 0xB0;
+    ///
+    /// **26949954: `entry+0xB8`**, `needOperatorMinCount`.
+    pub const OP_MIN_OPERATORS: usize = 0xB8;
     /// `u32` maximum operator count, at `entry+0xB4` (`0xC8` through
     /// 25477059). Display only. From the operation copy's order alone;
     /// UNCONFIRMED in game: right, it is never below the minimum.
-    pub const OP_MAX_OPERATORS: usize = 0xB4;
+    ///
+    /// **26949954: `entry+0xBC`**, `needOperatorMaxCount`.
+    pub const OP_MAX_OPERATORS: usize = 0xBC;
     /// `u32` standard combat power, at `entry+0xB8` (`0xCC` through
     /// 25477059). The success-ratio divisor. From the operation copy's order
     /// alone; UNCONFIRMED in game: right, the dump splits it `10000`/`0` along
     /// the missions with and without a reward-set-1 row, as before.
-    pub const OP_COMBAT_POWER: usize = 0xB8;
+    ///
+    /// **26949954: `entry+0xC0`**, `maxCombatPower`.
+    pub const OP_COMBAT_POWER: usize = 0xC0;
 
     /// `u16` work-stat index at [`OP_SKILL_STAT`]: the *skill category* a mission
     /// pays a bonus for. [`SKILL_NONE`] means none; 231 of 936 vanilla missions
@@ -258,7 +328,10 @@ pub mod parsed {
     /// `cmp word [op+0xC0],0xFFFF` and multiplies by `[op+0xC8]`, where
     /// `FUN_1416f0750` used `+0xD8` and `+0xE0`. The operation copy moves the
     /// pair as one 16-byte block from `+0xC0`.
-    pub const OP_SKILL_STAT: usize = 0xC0;
+    ///
+    /// **26949954: `entry+0xC8`**, `FactionScheduleInfo_StatData.statusInfo`
+    /// (its per-point value `addRewardPercentByStat` `+0xC8` -> `+0xD0`).
+    pub const OP_SKILL_STAT: usize = 0xC8;
     /// `i16` required `Skill`-table index, at [`OP_SKILL_REQ`]. [`SKILL_NONE`]
     /// (`-1`) means no requirement; 147 of 936 vanilla missions set one, over
     /// 13 distinct values.
@@ -283,7 +356,9 @@ pub mod parsed {
     /// CONFIRMED by code: the skill gate at `0x18BAE50` (0x250 after the payout,
     /// as `FUN_1416f09a0` was after `FUN_1416f0750`) opens with
     /// `cmp word [op+0xC2],0xFFFF` and returns true on a match.
-    pub const OP_SKILL_REQ: usize = 0xC2;
+    ///
+    /// **26949954: `entry+0xCA`**, `needSkillInfo`.
+    pub const OP_SKILL_REQ: usize = 0xCA;
     /// The "no skill" sentinel both fields carry: `0xFFFF`, which is the `-1`
     /// the game's own `i16` comparison tests for.
     pub const SKILL_NONE: u16 = 0xFFFF;
@@ -294,16 +369,22 @@ pub mod parsed {
     /// `+0xF8`, after the same three position floats (now `+0xD0`/`+0xD8`).
     /// UNCONFIRMED in game: right, every mission has 1 to 5 conditions and
     /// none has 0.
-    pub const OP_CONDS: usize = 0xE0;
+    ///
+    /// **26949954: `entry+0xE8`**, `conditionOptionList`.
+    pub const OP_CONDS: usize = 0xE8;
     /// Count of those conditions, at `entry+0xE8` (`0x100` through 25477059),
     /// the vector's count at `vec+0x08`. Same evidence as [`OP_CONDS`].
-    pub const OP_COND_COUNT: usize = 0xE8;
+    ///
+    /// **26949954: `entry+0xF0`**.
+    pub const OP_COND_COUNT: usize = 0xF0;
     /// Bytes per condition entry:
     /// `{u16 conditioninfo key, u16 showFlag, u16 failReasonStringKey, u16}`.
     /// **UNCONFIRMED on 26345091/26356046**: the condition-list copy is a
     /// `jmp` into obfuscated code, so the element was not re-read. Read only,
     /// never written. If it is still right the condition-key histogram reads
     /// a few dozen small keys again.
+    ///
+    /// Not re-read on 26949954 either: its list reader is again obfuscated.
     pub const COND_STRIDE: usize = 8;
     /// Offsets inside one condition entry.
     pub const COND_KEY: usize = 0x00;
@@ -316,17 +397,25 @@ pub mod parsed {
     /// The index is the **manager row directly**: the game's accessor is
     /// `if (key < mgr[+0x28]) rec = mgr[+0x20][key].object` (`mgr[+0x08]` and
     /// `((void**)mgr[+0x58])[key]` through 26480954), with no hash step in
-    /// between, which is why the reward pass needs neither a loader
-    /// hook nor a key table - see `docs/reference-internals.md` section 20.17.
+    /// between (`docs/reference-internals.md` section 20.17). On disk the
+    /// same field is the row's `dropsetinfo` **key** (`rewardDropSetInfo`),
+    /// which the deserializer turns into this index.
     ///
     /// At `entry+0xA0` on 26345091/26356046 (`0xA8` through 25477059).
     /// CONFIRMED by code: the reward function tests `cmp word [op+0xA0],0xFFFF`
     /// and `[op+0xA2]` exactly where `FUN_142780d10` tested `+0xA8`/`+0xAA`,
     /// and the operation copy moves three `u16`s from `+0xA0`.
-    pub const OP_REWARD_1: usize = 0xA0;
+    ///
+    /// **26949954: `entry+0xA8`**, `rewardDropSetInfo`. The row index is still a
+    /// manager row, but the row's object may now be absent (not loaded or
+    /// evicted): see `lib.rs`.
+    pub const OP_REWARD_1: usize = 0xA8;
     /// `u16` `dropsetinfo` row index, reward set 2, at `entry+0xA2` (`0xAA`
     /// through 25477059). Same evidence as [`OP_REWARD_1`].
-    pub const OP_REWARD_2: usize = 0xA2;
+    ///
+    /// **26949954: `entry+0xAA`**; the field table calls this one
+    /// `rewardDropMoney`.
+    pub const OP_REWARD_2: usize = 0xAA;
     /// The "no row" sentinel both reward-set fields carry.
     pub const REWARD_NONE: u16 = 0xFFFF;
 
@@ -362,12 +451,15 @@ pub mod parsed {
         /// head every static-info class has on 26361232
         /// (`analysis/field-offsets-26361232.md`, "`+0x08 u32 key`, `+0x0C u8
         /// isBlocked`", with `isBlocked` read off this deserialiser at
-        /// `0x17010B7`). **STATIC, not read in game**: the dropset levers
-        /// (`crate::apply::dropset_levers`) compare it with the key
-        /// `desert_core::dropset_table` names for the row's record index and
-        /// write nothing to a row where the two disagree, so a moved key is a
-        /// counted refusal, never a write into the wrong row.
-        pub const REC_KEY: usize = 0x08;
+        /// `0x17010B7`). **STATIC, not read in game**: the live path
+        /// (`crate::apply::rows`) compares it with the remembered row's key
+        /// and writes nothing to a row where the two disagree, so a moved key
+        /// is a counted refusal, never a write into the wrong row.
+        ///
+        /// **26949954: `record+0x00`**: the `DropSetInfo` deserializer `+0x17E4900`
+        /// stores the record's first `u32` at `[rdi]`, `staticInfoIndex` at `+0x04`
+        /// and `isBlocked` at `+0x08`.
+        pub const REC_KEY: usize = 0x00;
         /// `i32` draw count, at `record+0x20`: how many entries one roll pays.
         ///
         /// **CONFIRMED by code 2026-09-15**, not by the capture. The dropset
@@ -384,6 +476,11 @@ pub mod parsed {
         /// CONFIRMED by code: the new roller passes `[rec+0x14]` as the third
         /// argument of the draw-count call, where `FUN_142216450` passed
         /// `[rec+0x20]`, and loops over the result.
+        ///
+        /// **26949954: `record+0x14`**, `dropRollCount`. (The 26636972 field table
+        /// put `dropRollCount` at `+0x18` and `dropTagNameHash` at `+0x14`, so on that
+        /// build this constant read the tag hash; nothing acts on it, and on 26949954
+        /// the name and the number agree.)
         pub const ROW_DRAWS: usize = 0x14;
         /// Pointer to an **array of entry pointers** at `record+0x28`, stride
         /// [`ENTRY_PTR_STRIDE`]. Not an array of inline entries: an entry is
@@ -394,12 +491,17 @@ pub mod parsed {
         /// At `record+0x20` on 26345091/26356046 (`0x28` through 25477059).
         /// CONFIRMED by code: the roller indexes `[[rec+0x20] + i*8]` and sums
         /// each entry's weight out of it.
-        pub const ROW_ENTRIES: usize = 0x20;
+        ///
+        /// **26949954: `record+0x18`**, `list` (`+0x20` on 26636972). Still read as
+        /// a pointer array; its reader `+0x1813640` was not re-read.
+        pub const ROW_ENTRIES: usize = 0x18;
         /// `u32` count of those entries, at `record+0x28` (`0x30` through
         /// 25477059). CONFIRMED by code: the roller's loop bound is
         /// `[rec+0x28]`. It read `1..60` over 18 distinct values in the
         /// 25116796 capture.
-        pub const ROW_ENTRY_COUNT: usize = 0x28;
+        ///
+        /// **26949954: `record+0x20`**, 8 past the list.
+        pub const ROW_ENTRY_COUNT: usize = 0x20;
         /// `i64` cached **weight total** at `record+0x48`: it equals the sum
         /// of that row's entry [`ENTRY_WEIGHT`]s on **219/219** rows of the
         /// live capture, exactly.
@@ -423,10 +525,13 @@ pub mod parsed {
         /// position relative to [`ROW_NO_DROP_PPM`], which moved by 0x10 and
         /// sat 8 bytes after it on every build read so far. **CONFIRMED in
         /// game on 26361232** (2026-11-01): the reward census read 221 rows in
-        /// full and every one's entry weights added up to this field. The
-        /// write gate requires all of them to, and `apply.rs` refuses any row
-        /// that does not, so it needs no faith on a later build either.
-        pub const ROW_WEIGHT_SUM: usize = 0x38;
+        /// full and every one's entry weights added up to this field. On disk
+        /// (`totalDropRate`) it holds on all 15420 rows of 26949954, and the
+        /// load-time hook refuses a row where it does not.
+        ///
+        /// **26949954: `record+0x30`**, `totalDropRate` (`+0x38` on 26636972, where
+        /// `needWeight` was `+0x30`; it is `+0x28` now).
+        pub const ROW_WEIGHT_SUM: usize = 0x30;
         /// `i64` "no drop" chance in parts per million, at `record+0x50`.
         ///
         /// **CONFIRMED by code 2026-09-15**, same source as [`ROW_DRAWS`]:
@@ -438,7 +543,9 @@ pub mod parsed {
         /// At `record+0x40` on 26345091/26356046 (`0x50` through 25477059).
         /// CONFIRMED by code: the new roller opens with the same
         /// `rand % 1000000` and compares it with `[rec+0x40]`.
-        pub const ROW_NO_DROP_PPM: usize = 0x40;
+        ///
+        /// **26949954: `record+0x38`**, `rollDiceSkipRate`.
+        pub const ROW_NO_DROP_PPM: usize = 0x38;
         /// Bytes per element of the pointer array at [`ROW_ENTRIES`].
         pub const ENTRY_PTR_STRIDE: usize = 8;
 
@@ -450,16 +557,26 @@ pub mod parsed {
         /// a real, mostly-unused key field looks like. `+0x04` and `+0x08` are
         /// **UNCONFIRMED** - both read `0xFFFF` on all 725, so all that is
         /// known about them is that they are not obviously anything else.
-        pub const ENTRY_CONDS: [usize; 3] = [0x04, 0x06, 0x08];
+        ///
+        /// **26949954: `entry+0x08/+0x10/+0x18`**, `ownerCondition`, `playerCondition`,
+        /// `gimmickCachedTargetCondition`, and no longer `u16` row keys: each is an
+        /// 8-byte field read by a condition reader (`+0x180F590`). The low `u16` is
+        /// still what is read and printed; what it means now is **UNKNOWN**, and
+        /// nothing acts on it.
+        pub const ENTRY_CONDS: [usize; 3] = [0x08, 0x10, 0x18];
         /// The "no condition" sentinel those three carry.
         pub const COND_NONE: u16 = 0xFFFF;
         /// `i64` roll weight, at `entry+0x10`. CONFIRMED - `1000..1000000`
         /// over 31 distinct values.
-        pub const ENTRY_WEIGHT: usize = 0x10;
+        ///
+        /// **26949954: `entry+0x28`**, `percent`.
+        pub const ENTRY_WEIGHT: usize = 0x28;
         /// `i64` amount **minimum** - the fewest of the item an entry pays -
         /// at `entry+0x20`. CONFIRMED, and it is half of a pair: see
         /// [`ENTRY_AMOUNT_MAX`].
-        pub const ENTRY_AMOUNT_MIN: usize = 0x20;
+        ///
+        /// **26949954: `entry+0x38`**, `minValue`.
+        pub const ENTRY_AMOUNT_MIN: usize = 0x38;
         /// `i64` amount **maximum**, at `entry+0x28`. CONFIRMED:
         /// `min <= max` on 725/725 entries of the live capture, and the two
         /// differ on 136 of them.
@@ -471,14 +588,22 @@ pub mod parsed {
         /// here has to be the same shape too: **scale both, remember both**.
         /// Scaling only the minimum yields `min > max` on 136 entries, which is
         /// a corrupt table rather than a wrong number.
-        pub const ENTRY_AMOUNT_MAX: usize = 0x28;
+        ///
+        /// **26949954: `entry+0x40`**, `maxValue`.
+        pub const ENTRY_AMOUNT_MAX: usize = 0x40;
         /// `u32` `iteminfo` row of the item paid, at `entry+0x38`. CONFIRMED -
         /// 421 distinct values, and it is a `u32` rather than the `u16`
         /// decompilation implied: the 34 [`ENTRY_KIND_NOT_AN_ITEM`] entries
         /// read values above `0xFFFF` there, which a `u16` read silently
         /// truncates. Every entry that *is* an item drop fits in a `u16`
         /// (max 6868).
-        pub const ENTRY_ITEM: usize = 0x38;
+        ///
+        /// **26949954: `entry+0x50`**, not in the field table: the block reader
+        /// `+0x1D5B2A0` switches on the kind and stores the kind-0 value there
+        /// (`movzx eax,word [rsp+0x80]; mov [rsi+0x50],ax`), and hands every other
+        /// kind's reader `rsi+0x50` too - the old `+0x38` moved by the same `0x18`
+        /// as `minValue`. Note the kind-0 store is a `u16` on this build.
+        pub const ENTRY_ITEM: usize = 0x50;
         /// `u8` entry kind, at `entry+0x60`. CONFIRMED, with a live census of
         /// `{0: 633, 6: 35, 13: 34, 4: 16, 1: 7}` over 725 entries.
         ///
@@ -486,7 +611,11 @@ pub mod parsed {
         /// capture, and the `4` and `13` it did not predict are both real. What
         /// the values mean is still unknown, so they are reported and not
         /// judged - except for `13`, which is [`ENTRY_KIND_NOT_AN_ITEM`].
-        pub const ENTRY_KIND: usize = 0x60;
+        ///
+        /// **26949954: `entry+0x78`**, `dropResultType`: the block reader reads one
+        /// byte into `[rsi+0x78]` and switches on it (`movzx eax,byte [rbp]; cmp
+        /// eax,0x11`). Its `keyRaw` is at `+0x80`.
+        pub const ENTRY_KIND: usize = 0x78;
         /// The one [`ENTRY_KIND`] value that is **not an item drop**, and the
         /// skip rule any future multiplier owes it.
         ///
@@ -515,7 +644,10 @@ pub mod parsed {
         pub const ROW_RAW: usize = 0x60;
         /// How many bytes of one entry the raw dump prints, same reasoning -
         /// [`ENTRY_KIND`] is the last named field and it is at `+0x60`.
-        pub const ENTRY_RAW: usize = 0x70;
+        ///
+        /// **26949954: `0x88`**, to cover `keyRaw` at `+0x80` (`0x70` through
+        /// 26636972).
+        pub const ENTRY_RAW: usize = 0x88;
     }
 }
 
@@ -531,7 +663,8 @@ pub mod parsed {
 /// never re-derived; on 26345091 the signatures resolve them to `0x714FE68` and
 /// `0x7127CF8`, on 26356046 to `0x7150E18` and `0x7128CA8`, on 26361232 to
 /// the same two, on 26423880 to `0x71580B8` and `0x712FDB8`, on 26480954
-/// to `0x715A1D8` and `0x7131ED8`, and on 26636972 to `0x71DED98` and `0x71B6768`. Because **nothing acts on either value**, a signature that does
+/// to `0x715A1D8` and `0x7131ED8`, on 26636972 to `0x71DED98` and `0x71B6768`, and
+/// on 26949954 to `0x738A288` and `0x73615C8`. Because **nothing acts on either value**, a signature that does
 /// not resolve costs one log line saying so, never a write.
 ///
 /// They were read to settle whether the `AnyOperatorCount` warning describes
@@ -681,45 +814,12 @@ pub mod globals {
     }
 }
 
-/// Largest record count this pass will walk. The real table is 1119 records,
-/// and the bound is what keeps a misread `u32` from turning into an hour of
-/// guarded reads inside the game's process.
-pub const MAX_RECORDS: usize = 4_096;
-/// Largest operation count read out of one record. Vanilla spreads 936
-/// missions over 1119 records, a handful each.
-pub const MAX_OPS: usize = 256;
-/// Largest number of operation entries **one whole pass** will read, across
-/// every record.
-///
-/// [`MAX_RECORDS`] times [`MAX_OPS`] is a million entries, each costing a
-/// dozen guarded reads and a pointer chase or two, so the product of the two
-/// caps is not a bound worth having: a single misread `u32` would wedge this
-/// subsystem's thread for the rest of the session. This is the bound that
-/// actually holds, and a pass that reaches it stops walking and says so.
-pub const MAX_TOTAL_OPS: usize = 8_192;
-/// Largest condition count read out of one operation.
-pub const MAX_CONDS: usize = 64;
-/// Largest step count read out of one operation. Every vanilla entry carries
-/// exactly three, one per operation state, so this is already generous.
+/// Largest step count an operation may have. Every vanilla mission carries
+/// exactly three, one per operation state.
 pub const MAX_STEPS: usize = 8;
-/// Largest number of distinct `dropsetinfo` rows the reward pass will read in
-/// one go. A vanilla table names 219; the cap is what stops a misread reward
-/// index from turning the pass into a walk of the game-wide drop table.
+/// Largest number of distinct `dropsetinfo` keys [`Summary::reward_rows`]
+/// returns. 221 on 26949954; the cap only bounds an allocation.
 pub const MAX_DROP_ROWS: usize = 4_096;
-/// Largest entry count **read** out of one `dropsetinfo` row, by the read-only
-/// dump.
-///
-/// Deliberately four times [`DROP_ENTRIES_HI`], and the two are different kinds
-/// of number rather than a disagreement. This one is a resource cap, the
-/// reward-row twin of [`MAX_OPS`]: how many entries one row is worth reading
-/// before the pass decides a count is being misread. `DROP_ENTRIES_HI` is an
-/// *identity* band - how many entries a real reward row has - and the write path
-/// refuses a row outside it rather than capping it. So the dump can print a row
-/// of 100 entries that the apply pass will not touch, and that is the intended
-/// behaviour on both sides: the dump's job is to show what is there, including
-/// the rows a write would refuse, and `RewardCounts::skip_shape` is what says
-/// out loud that a row was refused for its count (see `crate::apply::read_row`).
-pub const MAX_DROP_ENTRIES: usize = 256;
 
 /// A reward amount outside this band is not a quantity of items and says
 /// `entry+0x20` / `entry+0x28` are the wrong offsets. The ceiling is
@@ -739,62 +839,27 @@ pub const AMOUNT_HI: i64 = 1_000_000;
 /// not a reward row, and a row with hundreds says `record+0x30` is not a
 /// count. The live capture's widest row holds 60.
 ///
-/// This is an identity band, not a resource cap, and it is **narrower** than
-/// [`MAX_DROP_ENTRIES`] on purpose - that constant says why.
+/// An identity band, not a resource cap: `crate::remember` keeps rows of up
+/// to this many present entries, and every dispatch reward and lever row of
+/// 26949954 fits (the oracle tests check).
 pub const DROP_ENTRIES_LO: usize = 1;
 pub const DROP_ENTRIES_HI: usize = 64;
 
-/// The declared entry count of a `dropsetinfo` row, as a count the write path
-/// may walk, or `None` when it is outside [`DROP_ENTRIES_LO`]..=[`DROP_ENTRIES_HI`].
-///
-/// Pure, and separated out so that "the count moved" and "the row would not
-/// read" are two different answers rather than one: `crate::apply::read_row`
-/// used to return `None` for both, which charged a moved count to the
-/// "unreadable" counter and left the `skip_shape` counter - the one a game
-/// update would move - unable to fire at all.
-pub fn drop_entry_count(declared: u32) -> Option<usize> {
-    let n = declared as usize;
-    (DROP_ENTRIES_LO..=DROP_ENTRIES_HI).contains(&n).then_some(n)
-}
-
-/// Add one `dropsetinfo` row to the set of rows a pass will act on, **capped at
-/// [`MAX_DROP_ROWS`] here, where the row is inserted**. `true` when the row is
-/// in the set afterwards.
-///
-/// The cap has to bite at insert and not at read. The set only ever grows, so
-/// taking the first `MAX_DROP_ROWS` of it at read time takes the numerically
-/// smallest rows *of that moment*: a smaller row index turning up later would
-/// push an already-multiplied larger row out of the window, and nothing would
-/// ever revert it. Capping here makes the acted-on set stable - a row that got
-/// in stays in - which is the property a revert depends on. (219 rows on build
-/// 25116796, so nothing is anywhere near this.)
-pub fn insert_capped(set: &mut BTreeSet<u16>, row: u16) -> bool {
-    if set.contains(&row) {
-        return true;
-    }
-    if set.len() >= MAX_DROP_ROWS {
-        return false;
-    }
-    set.insert(row);
-    true
-}
-
-/// The reward census of a vanilla table on build 25116796, confirmed in game
-/// over the 936 distinct operations, so a fresh dump can be judged at a
-/// glance. `+0xAC` carries a third reward set on 18 operations naming a single
-/// row (6244); this pass deliberately does not request it, because route A of
-/// section 20.17 is scoped to the two sets below and a row set that grows by
-/// accident is exactly how a dispatch mod becomes a global loot mod.
-pub const REWARD_OPS_SET1: usize = 243;
+/// The reward census of the vanilla `factionnode` table of build 26949954,
+/// walked off the disk over its 939 operations
+/// (`crates/desert-core/tests/dispatch_walk_real.rs` pins the same numbers),
+/// so a census can be judged at a glance. (25116796, read in game: 243 and 18
+/// operations naming 208 and 13 rows, 219 in all.)
+pub const REWARD_OPS_SET1: usize = 246;
 /// Distinct rows those [`REWARD_OPS_SET1`] operations name.
-pub const REWARD_ROWS_SET1: usize = 208;
-/// Operations whose `+0xAA` names a row.
+pub const REWARD_ROWS_SET1: usize = 210;
+/// Operations whose `rewardDropMoney` names a row.
 pub const REWARD_OPS_SET2: usize = 18;
 /// Distinct rows those [`REWARD_OPS_SET2`] operations name.
 pub const REWARD_ROWS_SET2: usize = 13;
-/// Distinct rows in the **union** of the two sets: the row set a reward
-/// multiplier would ever touch. Less than 208 + 13 because the sets overlap.
-pub const REWARD_ROWS_UNION: usize = 219;
+/// Distinct rows in the **union** of the two sets: the row set `Rewards`
+/// touches, `desert_core::dropset_table::DISPATCH_REWARD_KEYS`.
+pub const REWARD_ROWS_UNION: usize = 221;
 
 /// A duration outside this band is not a mission length and says the offset is
 /// wrong. The unit is **tenths of an hour**, so the band is 1.0 h to 432.0 h:
@@ -1004,27 +1069,28 @@ pub fn vanilla_mission_in_band(now: Mission) -> bool {
         && (OPERATORS_LO..=OPERATORS_HI).contains(&now.min_operators)
 }
 
-/// The same for a reward entry: both halves inside the amount band, and in
-/// order. `min <= max` holds on 725/725 vanilla entries, and a pair that is not
-/// ordered is not a pair of amounts.
-pub fn vanilla_reward_in_band(now: Reward) -> bool {
+/// The same for a reward entry's vanilla pair: both halves inside the amount
+/// band, and in order. `min <= max` holds on 725/725 vanilla entries, and a
+/// pair that is not ordered is not a pair of amounts.
+pub fn amounts_in_band(min: i64, max: i64) -> bool {
     let band = AMOUNT_LO..=AMOUNT_HI;
-    band.contains(&now.amount_min)
-        && band.contains(&now.amount_max)
-        && now.amount_min <= now.amount_max
+    band.contains(&min) && band.contains(&max) && min <= max
 }
 
-/// What one `dropsetinfo` reward entry should have written into it - one
-/// answer for the pair, because the two halves are never written apart.
+/// What one parsed `dropsetinfo` entry should have written into it by the
+/// live path - one answer for the pair, because the two halves are never
+/// written apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RewardPlan {
     /// [`parsed::dropset::ENTRY_KIND_NOT_AN_ITEM`]: 34 of 725 vanilla entries,
     /// exactly the ones paying `0` and exactly the ones whose `+0x38` is not an
     /// item row. Not a failure, and not a thing to scale.
     NotAnItemDrop,
-    /// The entry is not paying the item it was paying when its vanilla amounts
-    /// were recorded, so this is not the entry that was remembered.
-    ItemMismatch,
+    /// The parsed entry is not the remembered one: its kind or its weight
+    /// differs from what the disk said. (The parsed item is an `iteminfo`
+    /// index and the remembered one a key, so the item itself cannot be
+    /// compared.)
+    Mismatch,
     /// Both halves already say what they should.
     Unchanged,
     /// What is in the pair now is not something this plugin could have written
@@ -1038,33 +1104,40 @@ pub enum RewardPlan {
     },
 }
 
-/// Decide what to write into one reward entry.
+/// The vanilla of one remembered entry, as [`plan_entry`] checks a parsed one
+/// against it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VanillaEntry {
+    pub kind: u8,
+    pub weight: i64,
+    pub min: i64,
+    pub max: i64,
+}
+
+/// Decide what the live path writes into one parsed reward entry, for a
+/// multiplier of `factor` over the remembered vanilla.
 ///
 /// Both halves or neither, always: `min <= max` on 725/725 vanilla entries and
 /// the two differ on 136 of them, so writing one alone would leave those 136
 /// inverted - a corruption of the game's own drop table rather than a bigger
 /// reward.
 ///
-/// The `kind` and item-row checks are here rather than only at the call site so
-/// that this function is total over any entry: what [`crate::apply`] must still
-/// do in its own order is refuse a non-item-drop **before** remembering it, as
-/// a `kind == 13` entry's `0` amounts are out of band on purpose and would
-/// otherwise be reported as a vanilla value that looks wrong.
-pub fn plan_entry(van: Reward, cur: &DropsetEntry, lev: &Levers) -> RewardPlan {
+/// Which kinds a lever takes is the caller's (`crate::patch::Kinds`); this
+/// still refuses a `kind == 13` entry, so it is total over any entry.
+pub fn plan_entry(van: VanillaEntry, cur: &DropsetEntry, factor: u32) -> RewardPlan {
     if !cur.is_item_drop() {
         return RewardPlan::NotAnItemDrop;
     }
-    if van.item_row != cur.item_row {
-        return RewardPlan::ItemMismatch;
+    if van.kind != cur.kind || van.weight != cur.weight {
+        return RewardPlan::Mismatch;
     }
-    let want_min = lev.amount(van.amount_min);
-    let want_max = lev.amount(van.amount_max);
+    let lev = Levers { rewards: factor, ..Levers::VANILLA };
+    let want_min = lev.amount(van.min);
+    let want_max = lev.amount(van.max);
     if want_min == cur.amount_min && want_max == cur.amount_max {
         return RewardPlan::Unchanged;
     }
-    if !derived_amount(van.amount_min, cur.amount_min)
-        || !derived_amount(van.amount_max, cur.amount_max)
-    {
+    if !derived_amount(van.min, cur.amount_min) || !derived_amount(van.max, cur.amount_max) {
         return RewardPlan::Refused;
     }
     RewardPlan::Write { want_min, want_max }
@@ -1082,12 +1155,14 @@ pub enum DropRowRefusal {
     /// The vanilla `min + max` of the item entries does not add up to the
     /// table's sum, so the amount or kind offsets do not hold.
     Amounts,
+    /// The entry weights do not add up to the row's `totalDropRate`.
+    Weights,
 }
 
-/// Is the parsed row at a table row's record index the row the table names?
-/// `key` is the parsed [`parsed::dropset::REC_KEY`], `declared` its entry
-/// count, `vanilla_amounts` `sum(min + max)` over its kind-0 entries **as
-/// remembered on first sight** (so the check reads the same after a write).
+/// Is the row at a table row's record index the row the table names? `key`
+/// is the row's key, `declared` its entry count, `vanilla_amounts` `sum(min +
+/// max)` over its kind-0 entries **as the disk has them** (the load-time hook
+/// checks the walked raw row before it writes).
 ///
 /// Three independent identities, any one of which a shifted offset breaks:
 /// the key the archive files at that index, the entry count it declares, and
@@ -1111,19 +1186,20 @@ pub fn check_drop_row(
     Ok(())
 }
 
-/// One entry of an operation's condition list.
+/// One condition leaf of an operation's condition list.
+///
+/// Through 26636972 an operation's condition was a `u16` `conditioninfo` key;
+/// since 26949954 each condition is an inline tree
+/// (`desert_core::walk::cond_node`), so what the census counts is the
+/// subtype of every leaf of every tree, in the numbering
+/// `desert_core::walk::cond_subtype` maps the disk into. **This is still the
+/// open question** the subsystem was built to answer: which conditions appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cond {
-    /// The `conditioninfo` record key. **This is the open question** the whole
-    /// subsystem exists to answer: which keys actually appear.
-    pub key: u16,
-    /// Whether the UI shows the condition on the mission's row.
-    pub show: u16,
-    /// String key of the "why you cannot start this" message.
-    pub fail: u16,
+    pub subtype: u16,
 }
 
-/// One dispatch mission, as read out of one 0x120-byte operation entry.
+/// One dispatch mission, as the disk has it (`crate::remember`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operation {
     /// The `FactionNodeInfo` record this entry sits inside.
@@ -1141,29 +1217,32 @@ pub struct Operation {
     pub combat_power: u32,
     /// Number of entries in the step list. Three, on every vanilla entry.
     pub steps: usize,
-    /// Whatever `entry+0xC0` holds ([`parsed::OP_UNKNOWN_C0`]). Read and
-    /// reported, never interpreted: it is `1` on every vanilla mission.
+    /// `operationDay` ([`parsed::OP_UNKNOWN_C0`]). Read and reported, never
+    /// interpreted: it is `1` on every vanilla mission.
     pub flag_c0: u32,
-    /// The `dropsetinfo` row this mission's reward set 1 names
-    /// ([`parsed::OP_REWARD_1`]), or [`parsed::REWARD_NONE`].
-    pub reward1: u16,
-    /// The same for reward set 2 ([`parsed::OP_REWARD_2`]).
-    pub reward2: u16,
-    /// The `Skill` index this mission **requires** ([`parsed::OP_SKILL_REQ`]),
-    /// or [`parsed::SKILL_NONE`]. The hard gate.
-    pub skill_req: u16,
-    /// The work-stat index this mission pays a **bonus** for
-    /// ([`parsed::OP_SKILL_STAT`]), or [`parsed::SKILL_NONE`]. Independent of
-    /// [`Self::skill_req`]: vanilla missions carry either, both or neither.
-    pub skill_stat: u16,
+    /// The `dropsetinfo` **key** this mission's `rewardDropSetInfo` names, 0
+    /// for none (the parsed [`parsed::OP_REWARD_1`] holds its row index).
+    pub reward1: u32,
+    /// The same for `rewardDropMoney` ([`parsed::OP_REWARD_2`]).
+    pub reward2: u32,
+    /// The `Skill` **key** this mission requires (`needSkillInfo`), 0 for
+    /// none. The hard gate; the parsed [`parsed::OP_SKILL_REQ`] holds its
+    /// index, or [`parsed::SKILL_NONE`].
+    pub skill_req: u32,
+    /// The `statusinfo` key this mission pays a **bonus** for (`statusInfo`),
+    /// 0 for none. Independent of [`Self::skill_req`]: vanilla missions carry
+    /// either, both or neither.
+    pub skill_stat: u32,
+    /// The leaf subtypes of its conditions.
     pub conds: Vec<Cond>,
 }
 
 /// The scalar fields of one 0x120-byte operation entry, decoded from the
 /// entry's own bytes rather than read one guarded field at a time.
 ///
-/// This is what makes the offsets testable natively: `scan.rs` reads the entry
-/// as one block through `safe::read_into` and hands the bytes to
+/// This is what makes the offsets testable natively: the live path
+/// (`apply.rs`) reads the entry as one block through `safe::read_into` and
+/// hands the bytes to
 /// [`decode_operation`], so the unit tests exercise the same decode the game
 /// process does, over bytes laid out the way the live capture found them. A
 /// test that restated the constants instead would pass however wrong they were.
@@ -1202,7 +1281,7 @@ fn le_i64(b: &[u8], off: usize) -> Option<i64> {
 ///
 /// The step list and the condition list are not here: both are pointers the
 /// entry only names, so following them needs a live process and belongs in
-/// `scan.rs`.
+/// `apply.rs`.
 pub fn decode_operation(b: &[u8]) -> Option<OpFields> {
     Some(OpFields {
         key: le_u32(b, parsed::OP_KEY)?,
@@ -1242,6 +1321,16 @@ pub fn decode_entry(index: usize, b: &[u8]) -> Option<DropsetEntry> {
     })
 }
 
+/// A raw key (a dropset, a skill, a stat) as the log prints it: the number,
+/// or `-` for the `0` that means none on disk.
+pub fn key_text(v: u32) -> String {
+    if v == 0 {
+        "-".to_string()
+    } else {
+        v.to_string()
+    }
+}
+
 /// A `u16` row index as the log prints it: the number, or `-` for the
 /// [`parsed::REWARD_NONE`] / [`parsed::dropset::COND_NONE`] /
 /// [`parsed::SKILL_NONE`] sentinel, which is the same `0xFFFF` in all three
@@ -1262,7 +1351,7 @@ pub fn hours(tenths: u32) -> String {
 }
 
 /// Render bytes as lowercase hex, for a raw dump line. Pure and trivially
-/// testable, which is why it lives here and not in `scan.rs`.
+/// testable, which is why it lives here and not in a windows-only module.
 pub fn hex_line(b: &[u8]) -> String {
     let mut s = String::with_capacity(b.len() * 2);
     for byte in b {
@@ -1275,19 +1364,20 @@ pub fn hex_line(b: &[u8]) -> String {
 
 impl Operation {
     /// The one greppable log line for this mission. Deliberately compact and
-    /// deliberately built here rather than in `scan.rs`: it is what a human
+    /// deliberately built here rather than in a windows-only module: it is what a human
     /// reads the results out of, so it is worth a native test.
     ///
     /// The duration is printed both ways - `dur=160(16.0h)` - because the raw
     /// tenths are what a `grep` sorts and compares against DMM's numbers, and
-    /// the hours are what a person reads. `c0=` is `entry+0xC0`, named for its
-    /// offset rather than for a meaning, because its meaning is not known.
+    /// the hours are what a person reads. `c0=` is `operationDay`, still named
+    /// for the offset it was first found at.
     ///
-    /// `skill=<required>/<bonus stat>` is [`parsed::OP_SKILL_REQ`] then
-    /// [`parsed::OP_SKILL_STAT`], in that order and never merged: the first
-    /// stops a mission starting and the second only sweetens its payout, and a
-    /// line that let the two be confused would be worse than one that omitted
-    /// them. A `-` in either half is the [`parsed::SKILL_NONE`] sentinel.
+    /// `skill=<required>/<bonus stat>` is `needSkillInfo` then `statusInfo`
+    /// (both raw keys), in that order and never merged: the first stops a
+    /// mission starting and the second only sweetens its payout, and a line
+    /// that let the two be confused would be worse than one that omitted them.
+    /// `drop=<reward>/<money>` are dropset keys. A `-` is a raw `0`, none. The
+    /// bracket lists the condition leaf subtypes in hex.
     pub fn log_line(&self) -> String {
         let mut s = format!(
             "op node={} idx={} key={} group={} dur={}({}h) ops={}..{} cp={} steps={} c0={} \
@@ -1303,10 +1393,10 @@ impl Operation {
             self.combat_power,
             self.steps,
             self.flag_c0,
-            row_text(self.skill_req),
-            row_text(self.skill_stat),
-            row_text(self.reward1),
-            row_text(self.reward2),
+            key_text(self.skill_req),
+            key_text(self.skill_stat),
+            key_text(self.reward1),
+            key_text(self.reward2),
             self.conds.len()
         );
         if !self.conds.is_empty() {
@@ -1317,60 +1407,11 @@ impl Operation {
                 }
                 // `write!` into a String cannot fail; the result is discarded
                 // rather than unwrapped so this stays panic-free.
-                let _ = write!(s, "{}/{}/{}", c.key, c.show, c.fail);
+                let _ = write!(s, "0x{:X}", c.subtype);
             }
             s.push(']');
         }
         s
-    }
-}
-
-/// Every reason a record or an entry was stepped over. Each one is a place
-/// where the layout above stopped matching what the game actually has, which
-/// is the first thing to look at when the verdict comes back bad.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Skips {
-    /// The record slot is still null: the game never loaded that record.
-    pub unloaded: usize,
-    /// A guarded read of the record failed, or its pointer was implausible.
-    pub record_read: usize,
-    /// The record has no operation list pointer at all.
-    pub no_ops: usize,
-    /// The operation count was past [`MAX_OPS`] and the rest was dropped.
-    pub ops_capped: usize,
-    /// A guarded read of an operation entry failed.
-    pub op_read: usize,
-    /// A condition list pointer that could not be read or was implausible.
-    pub cond_read: usize,
-    /// Operation entries never reached because the pass hit [`MAX_TOTAL_OPS`]
-    /// and stopped walking. Non-zero means a misread count, not a big table.
-    pub ops_budget: usize,
-}
-
-impl Skips {
-    /// True when nothing at all was stepped over.
-    pub fn is_empty(&self) -> bool {
-        *self == Skips::default()
-    }
-
-    /// `unloaded=3 op_read=1`, naming only the counters that moved. Empty
-    /// string when nothing did.
-    pub fn summary(&self) -> String {
-        let mut parts: Vec<String> = Vec::new();
-        for (name, n) in [
-            ("unloaded", self.unloaded),
-            ("record_read", self.record_read),
-            ("no_ops", self.no_ops),
-            ("ops_capped", self.ops_capped),
-            ("op_read", self.op_read),
-            ("cond_read", self.cond_read),
-            ("ops_budget", self.ops_budget),
-        ] {
-            if n > 0 {
-                parts.push(format!("{name}={n}"));
-            }
-        }
-        parts.join(" ")
     }
 }
 
@@ -1387,21 +1428,18 @@ const MAX_SAMPLES: usize = 65_536;
 /// thing static analysis cannot settle here". This is that pass's answer.
 #[derive(Debug, Clone, Default)]
 pub struct Summary {
-    /// Record slots walked, loaded or not.
+    /// `factionnode` records the hook has seen loaded.
     pub records: usize,
-    /// Records that were loaded and readable.
+    /// Of those, the ones whose walk ended exactly on their last byte.
     pub records_read: usize,
-    /// Records carrying at least one operation entry. Private, and moved
-    /// through [`Summary::record_with_ops`] like every other counter: it was
-    /// the one field `scan.rs` poked directly.
+    /// Records carrying at least one operation entry.
     records_with_ops: usize,
-    /// Operation entries read in full.
+    /// Missions remembered.
     pub ops: usize,
-    /// Of those, how many carry an empty condition list.
+    /// Of those, how many carry no condition leaf.
     pub ops_without_conds: usize,
-    /// Condition entries read, counting repeats.
+    /// Condition leaves read, counting repeats.
     pub cond_entries: usize,
-    pub skips: Skips,
 
     /// Durations in tenths of an hour, one per mission.
     durations: Vec<u32>,
@@ -1410,25 +1448,24 @@ pub struct Summary {
     flags_c0: Vec<u32>,
     cond_keys: BTreeMap<u16, usize>,
 
-    /// Missions whose `+0xA8` names a `dropsetinfo` row.
+    /// Missions whose `rewardDropSetInfo` names a `dropsetinfo` row.
     pub ops_with_reward1: usize,
-    /// Missions whose `+0xAA` names one.
+    /// Missions whose `rewardDropMoney` names one.
     pub ops_with_reward2: usize,
-    /// The distinct rows each set named. Sets, not counts: the reward pass
-    /// reads each row once however many missions point at it, and the union of
-    /// these two is **the only** row set it is ever allowed to touch -
-    /// `dropsetinfo` is the game-wide drop table.
-    reward1_rows: BTreeSet<u16>,
-    reward2_rows: BTreeSet<u16>,
+    /// The distinct row keys each set named. Their union is what
+    /// `desert_core::dropset_table::DISPATCH_REWARD_KEYS` lists, generated
+    /// from the same records: the only rows `Rewards` touches.
+    reward1_rows: BTreeSet<u32>,
+    reward2_rows: BTreeSet<u32>,
 
-    /// Missions carrying a skill **requirement** ([`parsed::OP_SKILL_REQ`]),
-    /// and the census of which index each one wants. Vanilla: 147 of 936
-    /// missions over 13 distinct values.
+    /// Missions carrying a skill **requirement** (`needSkillInfo`), and the
+    /// census of which key each one wants. Vanilla 26949954: 149 of 939
+    /// missions over 13 distinct keys.
     pub ops_with_skill_req: usize,
-    skill_req_keys: BTreeMap<u16, usize>,
-    /// Missions carrying a skill **bonus stat** ([`parsed::OP_SKILL_STAT`]).
-    /// Vanilla: 231 of 936. Counted, not histogrammed: it is the soft field,
-    /// and a write path would only ever leave it alone.
+    skill_req_keys: BTreeMap<u32, usize>,
+    /// Missions carrying a skill **bonus stat** (`statusInfo`). Vanilla
+    /// 26949954: 234 of 939. Counted, not histogrammed: it is the soft field,
+    /// and no lever touches it.
     pub ops_with_skill_stat: usize,
 }
 
@@ -1479,19 +1516,19 @@ impl Summary {
             self.min_operators.push(op.min_operators);
             self.flags_c0.push(op.flag_c0);
         }
-        if op.reward1 != parsed::REWARD_NONE {
+        if op.reward1 != 0 {
             self.ops_with_reward1 += 1;
             self.reward1_rows.insert(op.reward1);
         }
-        if op.reward2 != parsed::REWARD_NONE {
+        if op.reward2 != 0 {
             self.ops_with_reward2 += 1;
             self.reward2_rows.insert(op.reward2);
         }
-        if op.skill_req != parsed::SKILL_NONE {
+        if op.skill_req != 0 {
             self.ops_with_skill_req += 1;
             *self.skill_req_keys.entry(op.skill_req).or_insert(0) += 1;
         }
-        if op.skill_stat != parsed::SKILL_NONE {
+        if op.skill_stat != 0 {
             self.ops_with_skill_stat += 1;
         }
         if op.conds.is_empty() {
@@ -1499,17 +1536,14 @@ impl Summary {
         }
         for c in &op.conds {
             self.cond_entries += 1;
-            *self.cond_keys.entry(c.key).or_insert(0) += 1;
+            *self.cond_keys.entry(c.subtype).or_insert(0) += 1;
         }
     }
 
-    /// Every distinct `dropsetinfo` row the missions named, ascending: the
-    /// union of `+0xA8` and `+0xAA`, and the exact set the reward pass reads.
-    ///
-    /// Capped at [`MAX_DROP_ROWS`] so a misread index cannot turn the reward
-    /// pass into a walk of the whole game-wide drop table.
-    pub fn reward_rows(&self) -> Vec<u16> {
-        let mut v: Vec<u16> = self.reward1_rows.union(&self.reward2_rows).copied().collect();
+    /// Every distinct `dropsetinfo` key the missions named, ascending: the
+    /// union of the two reward fields.
+    pub fn reward_rows(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.reward1_rows.union(&self.reward2_rows).copied().collect();
         v.truncate(MAX_DROP_ROWS);
         v
     }
@@ -1521,7 +1555,8 @@ impl Summary {
     }
 
     /// The line a human checks the reward census against at a glance: what
-    /// this pass found beside what a vanilla table of build 25116796 read.
+    /// the missions loaded so far name beside what the whole vanilla table of
+    /// build 26949954 names. Equal only once every mission has loaded.
     ///
     /// The vanilla numbers are not decoration. Two of them were wrong in an
     /// earlier pass (36 operations and 221 rows, from a snapshot that held two
@@ -1536,28 +1571,26 @@ impl Summary {
             && self.ops_with_reward1 == REWARD_OPS_SET1
             && self.ops_with_reward2 == REWARD_OPS_SET2;
         format!(
-            "{union} distinct dropset rows requested ({n1} from +0x{:X} on {} missions, {n2} from \
-             +0x{:X} on {} missions, overlapping); vanilla build 25116796 reads \
-             {REWARD_ROWS_UNION} ({REWARD_ROWS_SET1} from {REWARD_OPS_SET1}, {REWARD_ROWS_SET2} \
-             from {REWARD_OPS_SET2}){}",
-            parsed::OP_REWARD_1,
+            "{union} distinct dropset rows named ({n1} by rewardDropSetInfo on {} missions, {n2} \
+             by rewardDropMoney on {} missions, overlapping); the whole vanilla table of build \
+             26949954 names {REWARD_ROWS_UNION} ({REWARD_ROWS_SET1} from {REWARD_OPS_SET1}, \
+             {REWARD_ROWS_SET2} from {REWARD_OPS_SET2}){}",
             self.ops_with_reward1,
-            parsed::OP_REWARD_2,
             self.ops_with_reward2,
-            if agrees { " - AGREES" } else { " - DIFFERS, see the missions above" }
+            if agrees { " - AGREES" } else { " - DIFFERS (normal until every mission has loaded)" }
         )
     }
 
-    /// The distinct `conditioninfo` keys seen, most common first, ties broken
-    /// by key so the output is stable between runs.
+    /// The distinct condition leaf subtypes seen, most common first, ties
+    /// broken by subtype so the output is stable between runs.
     pub fn condition_histogram(&self) -> Vec<(u16, usize)> {
         let mut v: Vec<(u16, usize)> = self.cond_keys.iter().map(|(k, n)| (*k, *n)).collect();
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         v
     }
 
-    /// `12=340 15=120 …`, capped at `max` entries with a `(+N more)` tail.
-    /// One line, however many keys there turn out to be.
+    /// `0x46=340 0x11A=120 …`, capped at `max` entries with a `(+N more)`
+    /// tail. One line, however many subtypes there turn out to be.
     pub fn histogram_line(&self, max: usize) -> String {
         let all = self.condition_histogram();
         if all.is_empty() {
@@ -1569,7 +1602,7 @@ impl Summary {
             if i > 0 {
                 s.push(' ');
             }
-            let _ = write!(s, "{key}={n}");
+            let _ = write!(s, "0x{key:X}={n}");
         }
         if all.len() > shown {
             let _ = write!(s, " (+{} more)", all.len() - shown);
@@ -1577,38 +1610,35 @@ impl Summary {
         s
     }
 
-    /// The distinct required-skill indices seen, most common first, ties
-    /// broken by index so two runs agree - [`Self::condition_histogram`] for
-    /// [`parsed::OP_SKILL_REQ`].
+    /// The distinct required-skill keys seen, most common first, ties broken
+    /// by key so two runs agree - [`Self::condition_histogram`] for
+    /// `needSkillInfo`.
     ///
-    /// This is the census a "no skill requirement" option would be built on:
-    /// which indices are demanded, and how many missions each one locks. The
-    /// missions with no requirement at all are not in it; they are
-    /// `ops - ops_with_skill_req`.
-    pub fn skill_histogram(&self) -> Vec<(u16, usize)> {
-        let mut v: Vec<(u16, usize)> = self.skill_req_keys.iter().map(|(k, n)| (*k, *n)).collect();
+    /// This is the census `NoSkillRequirement` acts on: which keys are
+    /// demanded, and how many missions each one locks. The missions with no
+    /// requirement at all are not in it; they are `ops - ops_with_skill_req`.
+    pub fn skill_histogram(&self) -> Vec<(u32, usize)> {
+        let mut v: Vec<(u32, usize)> = self.skill_req_keys.iter().map(|(k, n)| (*k, *n)).collect();
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         v
     }
 
     /// The skill census as one line: how many missions are gated, over how
-    /// many distinct indices, and the histogram itself capped at `max` entries.
+    /// many distinct keys, and the histogram itself capped at `max` entries.
     ///
-    /// Vanilla build 25116796 reads 147 of 936 gated over 13 indices, and 231
-    /// of 936 carrying the bonus stat, which are different missions: the two
-    /// fields are independent and the line prints both so they cannot be read
-    /// as one number.
+    /// The whole vanilla table of build 26949954 reads 149 of 939 gated over
+    /// 13 keys, and 234 of 939 carrying the bonus stat, which are different
+    /// missions: the two fields are independent and the line prints both so
+    /// they cannot be read as one number.
     pub fn skill_line(&self, max: usize) -> String {
         let hist = self.skill_histogram();
         let mut s = format!(
-            "{} of {} missions require a skill (+0x{:X}) over {} distinct indices, {} carry a \
-             bonus stat (+0x{:X}): ",
+            "{} of {} missions require a skill (needSkillInfo) over {} distinct keys, {} carry a \
+             bonus stat (statusInfo): ",
             self.ops_with_skill_req,
             self.ops,
-            parsed::OP_SKILL_REQ,
             hist.len(),
             self.ops_with_skill_stat,
-            parsed::OP_SKILL_STAT
         );
         if hist.is_empty() {
             s.push_str("none");
@@ -1670,20 +1700,14 @@ impl Summary {
     /// a `1..=100` day count, which that field passed perfectly while being
     /// the wrong field entirely - see [`parsed::OP_UNKNOWN_C0`].
     ///
-    /// **It is a layout check over whatever is in the records right now, which
-    /// is only a vanilla census while this plugin has written nothing.** The
-    /// levers edit two of the three fields it measures, so on a pass that
-    /// follows a write the ranges and the verdict describe this plugin's own
-    /// output: `Speed=20` turns a vanilla 20 into a 1, below [`DURATION_LO`],
-    /// and the line would then say LOOKS WRONG about a perfectly good offset.
-    /// `scan.rs` dumps a record before applying to it for exactly this reason,
-    /// and says so in the log on the one pass where it cannot
-    /// ([`Summary::written_to_caveat`]).
+    /// Since 26949954 it is fed the **disk's** values (what the loader hook
+    /// remembered before writing), so it is a vanilla census whatever the
+    /// levers say, and a report only: it gates no write.
     pub fn verdict(&self) -> String {
         if self.ops == 0 {
             return format!(
-                "verdict: NO DATA - {} record slots walked, {} readable, none carried an \
-                 operation entry, so nothing here says anything about the layout",
+                "verdict: NO DATA - {} factionnode records loaded, {} walked to their end, none \
+                 carried a mission, so nothing here says anything about the layout",
                 self.records, self.records_read
             );
         }
@@ -1748,53 +1772,6 @@ impl Summary {
         out
     }
 
-    /// Whether this census is clean enough to let the write path touch the
-    /// missions, as `Ok` or the reason it is not.
-    ///
-    /// Stricter than [`Self::verdict`]'s wording on purpose: only LOOKS RIGHT
-    /// passes, and neither of the two judged fields may be flat across every
-    /// mission. The caller must only hand it a **vanilla** census (one taken
-    /// before this plugin wrote anything), because the levers move both fields.
-    pub fn layout_check(&self) -> Result<(), String> {
-        let sampled = self.durations.len();
-        if self.ops == 0 || sampled == 0 {
-            return Err("no mission was read, so the layout is unchecked".to_string());
-        }
-        let (dur_ok, ops_ok) = self.in_range_counts();
-        let worst = (dur_ok as f64 / sampled as f64).min(ops_ok as f64 / sampled as f64);
-        if worst < VERDICT_GOOD {
-            return Err(format!(
-                "the mission census is not LOOKS RIGHT ({dur_ok}/{sampled} durations and \
-                 {ops_ok}/{sampled} minimum operator counts in band)"
-            ));
-        }
-        if let Some(v) = self.constant_duration() {
-            return Err(format!("every mission reads duration {v}, the shape of a wrong offset"));
-        }
-        if let Some(v) = self.constant_min_ops() {
-            return Err(format!(
-                "every mission reads minimum operator count {v}, the shape of a wrong offset"
-            ));
-        }
-        Ok(())
-    }
-
-    /// The sentence a census owes the log when this plugin has already written
-    /// to the records it walked.
-    ///
-    /// The dump is run before the apply pass on every record it can (see
-    /// `scan.rs`), so the normal case is that this is never printed. It exists
-    /// for the one case that cannot be avoided: records that appeared, were
-    /// applied to, and are only being dumped on a later pass. Saying it is much
-    /// cheaper than a bug report about a duration range that is exactly
-    /// `vanilla / Speed`.
-    pub fn written_to_caveat() -> &'static str {
-        "NOTE: this plugin has already written to some of the records above, so the ranges, the \
-         medians and the verdict describe the table as it is now and not a vanilla census. Set \
-         every lever to its vanilla value (or Enabled=0) and restart the game for a clean layout \
-         check."
-    }
-
     /// The single duration every mission reported, in tenths of an hour, if
     /// they all agree and there was more than one of them.
     pub fn constant_duration(&self) -> Option<u32> {
@@ -1829,10 +1806,10 @@ impl Summary {
         let (clo, chi) = self.flag_c0_range().unwrap_or((0, 0));
         let dmed = self.duration_median().unwrap_or(0);
         format!(
-            "records {} ({} loaded, {} with missions), missions {}, duration {dlo}..{dhi} tenths \
+            "records {} ({} walked, {} with missions), missions {}, duration {dlo}..{dhi} tenths \
              of an hour ({}h..{}h, median {dmed} = {}h), min operators {olo}..{ohi} (median {}), \
-             +0x{:X} {clo}..{chi}, missions with no conditions {}, condition entries {}, distinct \
-             condition keys {}",
+             operationDay(+0x{:X}) {clo}..{chi}, missions with no conditions {}, condition leaves \
+             {}, distinct condition subtypes {}",
             self.records,
             self.records_read,
             self.records_with_ops,
@@ -1905,7 +1882,7 @@ impl DropsetEntry {
     /// (589 of 725 entries in the live capture): one shape means a `grep` over
     /// the pair needs one pattern, and a single number here is what hid the
     /// second half of the field for a whole session.
-    pub fn log_line(&self, row: u16) -> String {
+    pub fn log_line(&self, row: u32) -> String {
         format!(
             "dropentry row={row} idx={} item={} amount={}..{} weight={} kind={} conds={}/{}/{}{}",
             self.index,
@@ -1934,12 +1911,12 @@ impl DropsetEntry {
     }
 }
 
-/// One `dropsetinfo` record, as read out of the parsed object.
+/// One `dropsetinfo` record, as the disk has it (`crate::remember`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DropsetRow {
-    /// Its manager row index - which is also the number an operation entry
-    /// carries at `+0xA8` / `+0xAA`.
-    pub row: u16,
+    /// Its `dropsetinfo` key - which is also the number an operation's
+    /// `rewardDropSetInfo` / `rewardDropMoney` carries on disk.
+    pub row: u32,
     /// [`parsed::dropset::ROW_DRAWS`]: how many entries one roll pays.
     pub draws: i32,
     /// What [`parsed::dropset::ROW_ENTRY_COUNT`] declared, which is not always
@@ -1973,30 +1950,30 @@ impl DropsetRow {
     }
 }
 
-/// What one reward pass learned, accumulated one [`DropsetRow`] at a time.
+/// What the reward census learned, accumulated one [`DropsetRow`] at a time.
 ///
 /// Rows load lazily, so "still unloaded" is a normal reading and not an error:
-/// a row nobody has needed yet has a null slot, and the pass reports it and
-/// looks again later rather than calling the layout wrong.
+/// a row nobody has needed yet has not been through the hook, and the census
+/// reports it and looks again later rather than calling the layout wrong.
 #[derive(Debug, Clone, Default)]
 pub struct RewardSummary {
     /// Distinct rows the missions named.
     pub rows_requested: usize,
     /// Of those, rows that were loaded and read.
     pub rows_loaded: usize,
-    /// Rows whose slot is still null: the game has not parsed them yet.
-    /// **Normal**, and the reason the pass repeats.
+    /// Rows the game has not loaded through the hook yet. **Normal**, and the
+    /// reason the census repeats.
     pub rows_null: usize,
-    /// Rows whose index is past the manager's own record count. Not normal:
-    /// it says the index at `+0xA8` is not a row index at all.
+    /// Rows whose index was past the manager's record count, and rows whose
+    /// object would not read: readings of the parsed-object census through
+    /// 26636972, always 0 since the census reads the disk.
     pub rows_out_of_range: usize,
-    /// Rows whose slot held something that would not read.
     pub rows_unreadable: usize,
     /// Entries read in full, across every row.
     pub entries: usize,
-    /// Rows whose declared entry count was past [`MAX_DROP_ENTRIES`].
+    /// Rows whose entry count was capped, and entries that would not read:
+    /// parsed-object readings, always 0 since the census reads the disk.
     pub entries_capped: usize,
-    /// Entries dropped because a field of them, or their pointer, would not read.
     pub entry_read_fail: usize,
     /// Entries whose item row is neither 0 nor `0xFFFF`.
     item_rows_valid: usize,
@@ -2255,11 +2232,10 @@ impl RewardSummary {
     /// caught. A field that never varies over a whole table is the loudest
     /// cheap sign of a wrong offset there is.
     ///
-    /// The same caveat [`Summary::verdict`] carries applies here: both halves of
-    /// the amount pair are fields the `Rewards` lever writes, so this is a
-    /// vanilla census only on a pass where nothing has been written to the rows
-    /// it read. `scan.rs` dumps a row before applying to it, and prints
-    /// [`Summary::written_to_caveat`] when it could not.
+    /// Since 26949954 it is fed the disk's values, as [`Summary::verdict`] is:
+    /// a vanilla census whatever the levers say, and a report only. The
+    /// entries' condition slots are not judged any more: on disk they are
+    /// inline trees, not keys.
     pub fn verdict(&self) -> String {
         if self.rows_loaded == 0 {
             return format!(
@@ -2320,18 +2296,6 @@ impl RewardSummary {
             ("amount max", self.constant_amount_max().map(|v| v.to_string()), self.entries, "entries"),
             ("weight", self.constant_weight().map(|v| v.to_string()), self.entries, "entries"),
             ("item row", self.constant_item_row().map(|v| v.to_string()), self.entries, "entries"),
-            (
-                "condition slot 0",
-                self.constant_cond_slot0().map(|v| format!("0x{v:04X}")),
-                self.entries,
-                "entries",
-            ),
-            (
-                "condition slot 2",
-                self.constant_cond_slot2().map(|v| format!("0x{v:04X}")),
-                self.entries,
-                "entries",
-            ),
             ("draw count", self.constant_draws().map(|v| v.to_string()), rows_sampled, "rows"),
             (
                 "no-drop chance",
@@ -2349,143 +2313,6 @@ impl RewardSummary {
             }
         }
         out
-    }
-}
-
-impl RewardSummary {
-    /// Whether this reward census is clean enough to let the write path touch
-    /// the reward rows, as `Ok` or the reason it is not.
-    ///
-    /// Only LOOKS RIGHT passes, none of the amount pair, the weight or the item
-    /// row may be flat across every entry, and every fully read row's entry
-    /// weights must add up to its cached total. The draw count, the no-drop
-    /// chance and condition slots 0 and 2 are flat on a vanilla table (0, 0,
-    /// `0xFFFF` and `0xFFFF` on every row of 25116796), so they are reported by
-    /// [`Self::verdict`] and not judged here. Same rule as
-    /// [`Summary::layout_check`]: a vanilla census only.
-    pub fn layout_check(&self) -> Result<(), String> {
-        let sampled = self.amount_mins.len();
-        if self.rows_loaded == 0 || sampled == 0 || self.entries == 0 {
-            return Err("no reward entry was read, so the dropset layout is unchecked".to_string());
-        }
-        let (amount_ok, item_ok, count_ok) = self.in_range_counts();
-        let rows = self.entry_counts.len().max(1);
-        let worst = (amount_ok as f64 / sampled as f64)
-            .min(item_ok as f64 / self.entries as f64)
-            .min(count_ok as f64 / rows as f64);
-        if worst < VERDICT_GOOD {
-            return Err(format!(
-                "the dropset census is not LOOKS RIGHT ({amount_ok}/{sampled} amounts, \
-                 {item_ok}/{} item rows, {count_ok}/{rows} entry counts in band)",
-                self.entries
-            ));
-        }
-        for (label, flat) in [
-            ("amount min", self.constant_amount_min().is_some()),
-            ("amount max", self.constant_amount_max().is_some()),
-            ("weight", self.constant_weight().is_some()),
-            ("item row", self.constant_item_row().is_some()),
-        ] {
-            if flat {
-                return Err(format!("every entry reads the same {label}, the shape of a wrong offset"));
-            }
-        }
-        if self.weight_sums_checked == 0 {
-            return Err("no row could be checked against its weight total".to_string());
-        }
-        if self.weight_sums_ok != self.weight_sums_checked {
-            return Err(format!(
-                "only {}/{} rows' entry weights add up to record+0x{:X}",
-                self.weight_sums_ok,
-                self.weight_sums_checked,
-                parsed::dropset::ROW_WEIGHT_SUM
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// Whether this launch has confirmed the layout the write path relies on.
-///
-/// **Nothing is written until it has.** The offsets in [`parsed`] were
-/// re-derived from code for 26345091 and have not been read in game on that
-/// build; a default install runs with `DryRun=0`, and a wrong offset there is
-/// five wrong fields per mission on every launch. So a write pass only writes
-/// once a **vanilla** census on this launch, taken before this plugin wrote
-/// anything, has passed [`Summary::layout_check`] (missions) or
-/// [`RewardSummary::layout_check`] (rewards, which also needs the missions).
-/// Until then every pass runs as `DryRun=1` does: it reports what it would
-/// change and writes nothing.
-///
-/// A confirmation **latches** for the session: the parsed tables do not move
-/// their layout while the game runs, and every census after the first write
-/// describes this plugin's own output, which is exactly what the checks would
-/// call wrong (`Speed` floors durations, `AnyOperatorCount` flattens the
-/// operator count). A refusal does not latch: a later vanilla census can
-/// still confirm.
-#[derive(Debug, Default)]
-pub struct WriteGate {
-    missions: Option<Result<(), String>>,
-    rewards: Option<Result<(), String>>,
-    said_missions: Option<String>,
-    said_rewards: Option<String>,
-}
-
-impl WriteGate {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Fold in a vanilla mission census's [`Summary::layout_check`].
-    pub fn note_missions(&mut self, check: Result<(), String>) {
-        if !matches!(self.missions, Some(Ok(()))) {
-            self.missions = Some(check);
-        }
-    }
-
-    /// Fold in a vanilla reward census's [`RewardSummary::layout_check`].
-    pub fn note_rewards(&mut self, check: Result<(), String>) {
-        if !matches!(self.rewards, Some(Ok(()))) {
-            self.rewards = Some(check);
-        }
-    }
-
-    /// `Ok` when mission writes may go ahead, else the reason they may not.
-    pub fn missions(&self) -> Result<(), String> {
-        match &self.missions {
-            Some(Ok(())) => Ok(()),
-            Some(Err(e)) => Err(format!("the mission layout failed this launch's census: {e}")),
-            None => Err("no vanilla mission census has been taken on this launch yet".to_string()),
-        }
-    }
-
-    /// `Ok` when reward writes may go ahead: the missions must be confirmed
-    /// too, since the rows come from their reward-set indices.
-    pub fn rewards(&self) -> Result<(), String> {
-        self.missions()?;
-        match &self.rewards {
-            Some(Ok(())) => Ok(()),
-            Some(Err(e)) => Err(format!("the dropset layout failed this launch's census: {e}")),
-            None => Err("no vanilla reward census has been taken on this launch yet".to_string()),
-        }
-    }
-
-    /// The `writes disabled` line for a refused pass, or `None` when the same
-    /// sentence was already logged: one line per change of reason, not one per
-    /// pass. `rewards` picks which of the two passes is speaking.
-    pub fn refusal_line(&mut self, rewards: bool, why: &str) -> Option<String> {
-        let what = if rewards { "reward rows" } else { "missions" };
-        let line = format!(
-            "writes disabled ({what}): {why}. Every pass reports what it would change, as \
-             DryRun=1 does, and writes nothing until a vanilla census on this launch reads \
-             LOOKS RIGHT"
-        );
-        let said = if rewards { &mut self.said_rewards } else { &mut self.said_missions };
-        if said.as_deref() == Some(line.as_str()) {
-            return None;
-        }
-        *said = Some(line.clone());
-        Some(line)
     }
 }
 
@@ -2523,22 +2350,24 @@ mod tests {
             combat_power: 1234,
             steps: 3,
             flag_c0: 1,
-            reward1: parsed::REWARD_NONE,
-            reward2: parsed::REWARD_NONE,
-            skill_req: parsed::SKILL_NONE,
-            skill_stat: parsed::SKILL_NONE,
-            conds: conds.iter().map(|&(key, show, fail)| Cond { key, show, fail }).collect(),
+            reward1: 0,
+            reward2: 0,
+            skill_req: 0,
+            skill_stat: 0,
+            // The census keeps condition leaf subtypes now; the old
+            // `(key, show, fail)` triples keep their first field as one.
+            conds: conds.iter().map(|&(subtype, _, _)| Cond { subtype }).collect(),
         }
     }
 
-    /// The same mission with the two skill fields set. `req` is the hard gate
-    /// at `+0xDA`, `stat` the reward-bonus stat at `+0xD8`.
-    fn skilled(idx: usize, req: u16, stat: u16) -> Operation {
+    /// The same mission with the two skill fields set (raw keys, 0 = none).
+    /// `req` is the hard gate, `stat` the reward-bonus stat.
+    fn skilled(idx: usize, req: u32, stat: u32) -> Operation {
         Operation { skill_req: req, skill_stat: stat, ..op(1, idx, 160, 3, &[]) }
     }
 
     /// The same mission with its two reward-set fields set.
-    fn rewarded(idx: usize, r1: u16, r2: u16) -> Operation {
+    fn rewarded(idx: usize, r1: u32, r2: u32) -> Operation {
         Operation { reward1: r1, reward2: r2, ..op(1, idx, 160, 3, &[]) }
     }
 
@@ -2556,9 +2385,9 @@ mod tests {
     }
 
     /// One synthetic dropset row of `n` entries.
-    fn drow(row: u16, n: usize) -> DropsetRow {
+    fn drow(row: u32, n: usize) -> DropsetRow {
         let entries: Vec<DropsetEntry> =
-            (0..n).map(|i| entry(i, u32::from(4000 + row) + i as u32, 1 + i as i64)).collect();
+            (0..n).map(|i| entry(i, 4000 + row + i as u32, 1 + i as i64)).collect();
         let weight_sum = Some(entries.iter().map(|e| e.weight).sum());
         DropsetRow {
             row,
@@ -2640,7 +2469,7 @@ mod tests {
         assert!(line.contains(" skill=1944/63 "), "{line}");
         // Vanilla has missions with a bonus stat and no requirement (Mining,
         // Ranching): the two fields are independent and the line shows it.
-        let bonus_only = skilled(1, parsed::SKILL_NONE, 61).log_line();
+        let bonus_only = skilled(1, 0, 61).log_line();
         assert!(bonus_only.contains(" skill=-/61 "), "{bonus_only}");
         let neither = op(1, 2, 160, 3, &[]).log_line();
         assert!(neither.contains(" skill=-/- "), "{neither}");
@@ -2661,16 +2490,16 @@ mod tests {
             s.operation(&skilled(200 + i, 1944, 63));
         }
         // A bonus stat with no requirement, and a mission with neither.
-        s.operation(&skilled(300, parsed::SKILL_NONE, 61));
+        s.operation(&skilled(300, 0, 61));
         s.operation(&op(1, 301, 160, 3, &[]));
 
         assert_eq!(s.ops_with_skill_req, 113);
         assert_eq!(s.ops_with_skill_stat, 114);
         assert_eq!(s.skill_histogram(), vec![(1965, 58), (1962, 37), (1944, 18)]);
         let line = s.skill_line(8);
-        assert!(line.contains(&format!("113 of 115 missions require a skill (+0x{:X})", parsed::OP_SKILL_REQ)), "{line}");
-        assert!(line.contains("over 3 distinct indices"), "{line}");
-        assert!(line.contains(&format!("114 carry a bonus stat (+0x{:X})", parsed::OP_SKILL_STAT)), "{line}");
+        assert!(line.contains("113 of 115 missions require a skill (needSkillInfo)"), "{line}");
+        assert!(line.contains("over 3 distinct keys"), "{line}");
+        assert!(line.contains("114 carry a bonus stat (statusInfo)"), "{line}");
         assert!(line.ends_with("1965=58 1962=37 1944=18"), "{line}");
         // The cap is a cap, not a silent truncation.
         assert!(s.skill_line(2).ends_with("1965=58 1962=37 (+1 more)"), "{}", s.skill_line(2));
@@ -2696,17 +2525,17 @@ mod tests {
         Levers { speed: 4, rewards: 3, clear_skill: true, any_operators: true }
     }
 
-    fn reward(min: i64, max: i64) -> Reward {
-        Reward { row: 6244, index: 3, amount_min: min, amount_max: max, item_row: 1701 }
+    fn reward(min: i64, max: i64) -> VanillaEntry {
+        VanillaEntry { kind: 0, weight: 1, min, max }
     }
 
-    fn entry_of(r: Reward, kind: u8) -> DropsetEntry {
+    fn entry_of(r: VanillaEntry, kind: u8) -> DropsetEntry {
         DropsetEntry {
-            index: usize::from(r.index),
-            item_row: r.item_row,
-            amount_min: r.amount_min,
-            amount_max: r.amount_max,
-            weight: 1,
+            index: 3,
+            item_row: 1701,
+            amount_min: r.min,
+            amount_max: r.max,
+            weight: r.weight,
             kind,
             conds: [parsed::dropset::COND_NONE; 3],
         }
@@ -2801,54 +2630,48 @@ mod tests {
         assert_eq!(p.refused, 0, "a revert to a vanilla zero must not be refused");
     }
 
-    /// The five answers for a reward entry, over the one lever that reaches it.
+    /// The five answers for a reward entry, over the one factor that reaches it.
     #[test]
     fn a_reward_entry_gets_one_of_five_answers() {
-        let x3 = Levers { speed: 1, rewards: 3, clear_skill: false, any_operators: false };
         let van = reward(2, 3);
         // Both halves, from the remembered vanilla.
-        assert_eq!(
-            plan_entry(van, &entry_of(van, 0), &x3),
-            RewardPlan::Write { want_min: 6, want_max: 9 }
-        );
+        assert_eq!(plan_entry(van, &entry_of(van, 0), 3), RewardPlan::Write { want_min: 6, want_max: 9 });
         // Already scaled: nothing to do, and emphatically not 18..27.
-        assert_eq!(plan_entry(van, &entry_of(reward(6, 9), 0), &x3), RewardPlan::Unchanged);
-        // `kind == 13` is not an item drop, whatever the lever says.
-        assert_eq!(plan_entry(van, &entry_of(van, 13), &x3), RewardPlan::NotAnItemDrop);
+        assert_eq!(plan_entry(van, &entry_of(reward(6, 9), 0), 3), RewardPlan::Unchanged);
+        // `kind == 13` is not an item drop, whatever the factor says.
+        assert_eq!(plan_entry(van, &entry_of(van, 13), 3), RewardPlan::NotAnItemDrop);
         assert_eq!(
-            plan_entry(van, &entry_of(van, parsed::dropset::ENTRY_KIND_NOT_AN_ITEM), &Levers::VANILLA),
+            plan_entry(van, &entry_of(van, parsed::dropset::ENTRY_KIND_NOT_AN_ITEM), 1),
             RewardPlan::NotAnItemDrop
         );
-        // The entry is paying something else now.
-        let moved = DropsetEntry { item_row: 1702, ..entry_of(van, 0) };
-        assert_eq!(plan_entry(van, &moved, &x3), RewardPlan::ItemMismatch);
+        // The parsed entry is not the remembered one: another kind, or weight.
+        assert_eq!(plan_entry(van, &entry_of(van, 6), 3), RewardPlan::Mismatch);
+        let heavier = DropsetEntry { weight: 2, ..entry_of(van, 0) };
+        assert_eq!(plan_entry(van, &heavier, 3), RewardPlan::Mismatch);
         // Not a whole multiple of the vanilla: not ours, so neither half.
-        assert_eq!(plan_entry(van, &entry_of(reward(5, 9), 0), &x3), RewardPlan::Refused);
+        assert_eq!(plan_entry(van, &entry_of(reward(5, 9), 0), 3), RewardPlan::Refused);
     }
 
     /// Both halves or neither, and the write order is the one that cannot be
     /// observed inverted. The 136 live entries whose halves differ are why.
     #[test]
     fn a_reward_write_names_both_halves_in_a_safe_order() {
-        let x3 = Levers { speed: 1, rewards: 3, clear_skill: false, any_operators: false };
         let van = reward(2, 3);
-        let RewardPlan::Write { want_min, want_max } = plan_entry(van, &entry_of(van, 0), &x3) else {
+        let RewardPlan::Write { want_min, want_max } = plan_entry(van, &entry_of(van, 0), 3) else {
             panic!("a first sight under x3 is a write");
         };
         assert!(want_min <= want_max);
         // Rising: the maximum goes first, so the window between the two stores
         // is wider than either end state rather than inverted.
         assert_eq!(
-            amount_write_order(van.amount_max, want_min, want_max),
+            amount_write_order(van.max, want_min, want_max),
             [
                 (parsed::dropset::ENTRY_AMOUNT_MAX, want_max),
                 (parsed::dropset::ENTRY_AMOUNT_MIN, want_min)
             ]
         );
         // Falling, which is what a revert is: the minimum goes first.
-        let RewardPlan::Write { want_min, want_max } =
-            plan_entry(van, &entry_of(reward(6, 9), 0), &Levers::VANILLA)
-        else {
+        let RewardPlan::Write { want_min, want_max } = plan_entry(van, &entry_of(reward(6, 9), 0), 1) else {
             panic!("a revert of a scaled entry is a write");
         };
         assert_eq!((want_min, want_max), (2, 3));
@@ -2874,11 +2697,11 @@ mod tests {
         assert!(!vanilla_mission_in_band(mission(0, 61, 5)), "a zero duration is not a mission");
         assert!(!vanilla_mission_in_band(mission(160, 61, OPERATORS_HI + 1)));
 
-        assert!(vanilla_reward_in_band(reward(AMOUNT_LO, AMOUNT_HI)));
-        assert!(!vanilla_reward_in_band(reward(0, 3)), "the 34 kind-13 entries pay 0");
-        assert!(!vanilla_reward_in_band(reward(2, AMOUNT_HI + 1)));
-        assert!(!vanilla_reward_in_band(reward(3, 2)), "an inverted pair is not a pair");
-        assert!(!vanilla_reward_in_band(reward(-1, 3)));
+        assert!(amounts_in_band(AMOUNT_LO, AMOUNT_HI));
+        assert!(!amounts_in_band(0, 3), "the 34 kind-13 entries pay 0");
+        assert!(!amounts_in_band(2, AMOUNT_HI + 1));
+        assert!(!amounts_in_band(3, 2), "an inverted pair is not a pair");
+        assert!(!amounts_in_band(-1, 3));
     }
 
     /// The predicate itself is `desert_core::manager`'s and is tested there,
@@ -2917,7 +2740,7 @@ mod tests {
             line,
             concat!(
                 "op node=1000401 idx=2 key=902 group=7 dur=160(16.0h) ops=3..5 cp=1234 ",
-                "steps=3 c0=1 skill=-/- drop=-/- conds=2 [11/1/4200, 12/0/4201]"
+                "steps=3 c0=1 skill=-/- drop=-/- conds=2 [0xB, 0xC]"
             )
         );
         // A mission with no conditions says so and prints no list at all.
@@ -2946,8 +2769,6 @@ mod tests {
         assert_eq!(s.histogram_line(8), "none");
         assert_eq!(s.duration_range(), None);
         assert_eq!(s.duration_median(), None);
-        assert!(s.skips.is_empty());
-        assert_eq!(s.skips.summary(), "");
     }
 
     #[test]
@@ -2983,9 +2804,9 @@ mod tests {
         s.operation(&op(1, 2, 30, 2, &[(7, 1, 0), (20, 1, 0)]));
 
         assert_eq!(s.condition_histogram(), vec![(31, 9), (20, 6), (7, 1)]);
-        assert_eq!(s.histogram_line(8), "31=9 20=6 7=1");
+        assert_eq!(s.histogram_line(8), "0x1F=9 0x14=6 0x7=1");
         // The cap is a cap, not a silent truncation.
-        assert_eq!(s.histogram_line(2), "31=9 20=6 (+1 more)");
+        assert_eq!(s.histogram_line(2), "0x1F=9 0x14=6 (+1 more)");
     }
 
     #[test]
@@ -2997,7 +2818,7 @@ mod tests {
         b.operation(&op(1, 0, 30, 2, &[(4, 0, 0)]));
         b.operation(&op(1, 1, 30, 2, &[(9, 0, 0)]));
         assert_eq!(a.histogram_line(8), b.histogram_line(8));
-        assert_eq!(a.histogram_line(8), "4=1 9=1");
+        assert_eq!(a.histogram_line(8), "0x4=1 0x9=1");
     }
 
     #[test]
@@ -3066,24 +2887,14 @@ mod tests {
         s.operation(&op(1, 0, 20, 1, &[(11, 1, 0)]));
         s.operation(&op(1, 1, 80, 4, &[]));
         let line = s.counts_line();
-        assert!(line.contains("records 1 (1 loaded, 1 with missions)"), "{line}");
+        assert!(line.contains("records 1 (1 walked, 1 with missions)"), "{line}");
         assert!(line.contains("missions 2"), "{line}");
         assert!(line.contains("duration 20..80 tenths of an hour (2.0h..8.0h"), "{line}");
         assert!(line.contains("median 80 = 8.0h"), "{line}");
-        assert!(line.contains("+0xAC 1..1"), "{line}");
+        assert!(line.contains("operationDay(+0xB4) 1..1"), "{line}");
         assert!(line.contains("min operators 1..4"), "{line}");
         assert!(line.contains("missions with no conditions 1"), "{line}");
-        assert!(line.contains("distinct condition keys 1"), "{line}");
-    }
-
-    #[test]
-    fn skips_name_only_the_counters_that_moved() {
-        let mut k = Skips::default();
-        assert!(k.is_empty());
-        k.unloaded = 3;
-        k.op_read = 1;
-        assert!(!k.is_empty());
-        assert_eq!(k.summary(), "unloaded=3 op_read=1");
+        assert!(line.contains("distinct condition subtypes 1"), "{line}");
     }
 
     /// The check that caught the mislabelled field, pinned.
@@ -3294,41 +3105,42 @@ mod tests {
     }
 
     #[test]
-    fn the_vanilla_reward_census_is_the_one_the_dump_confirmed() {
-        assert_eq!((REWARD_OPS_SET1, REWARD_ROWS_SET1), (243, 208));
+    fn the_vanilla_reward_census_is_the_one_the_walk_found() {
+        assert_eq!((REWARD_OPS_SET1, REWARD_ROWS_SET1), (246, 210));
         assert_eq!((REWARD_OPS_SET2, REWARD_ROWS_SET2), (18, 13));
-        assert_eq!(REWARD_ROWS_UNION, 219);
-        // The union is smaller than the sum because the sets overlap - a mod
-        // that scaled 221 rows would be scaling two rows nothing names.
+        assert_eq!(REWARD_ROWS_UNION, 221);
+        assert_eq!(REWARD_ROWS_UNION, desert_core::dropset_table::DISPATCH_REWARD_KEYS.len());
+        // The union is smaller than the sum because the sets overlap.
         const { assert!(REWARD_ROWS_UNION < REWARD_ROWS_SET1 + REWARD_ROWS_SET2) };
     }
 
     #[test]
     fn a_missions_reward_rows_land_on_its_log_line_with_a_dash_for_none() {
+        assert_eq!(key_text(0), "-");
+        assert_eq!(key_text(1015055), "1015055");
+        let line = rewarded(0, 1015055, 0).log_line();
+        assert!(line.contains(" drop=1015055/- "), "{line}");
+        let both = rewarded(1, 12, 1015055).log_line();
+        assert!(both.contains(" drop=12/1015055 "), "{both}");
+        // `row_text` is still the parsed-index spelling, `0xFFFF` = none.
         assert_eq!(row_text(parsed::REWARD_NONE), "-");
         assert_eq!(row_text(0), "0");
-        assert_eq!(row_text(6244), "6244");
-        let line = rewarded(0, 6244, parsed::REWARD_NONE).log_line();
-        assert!(line.contains(" drop=6244/- "), "{line}");
-        let both = rewarded(1, 12, 6244).log_line();
-        assert!(both.contains(" drop=12/6244 "), "{both}");
     }
 
     #[test]
     fn the_requested_row_set_is_the_union_of_the_two_reward_fields() {
         let mut s = Summary::new();
-        s.operation(&rewarded(0, 10, parsed::REWARD_NONE));
-        s.operation(&rewarded(1, 10, parsed::REWARD_NONE)); // same row twice
+        s.operation(&rewarded(0, 10, 0));
+        s.operation(&rewarded(1, 10, 0)); // same row twice
         s.operation(&rewarded(2, 11, 10)); // set 2 repeats a set 1 row
-        s.operation(&rewarded(3, parsed::REWARD_NONE, 12));
+        s.operation(&rewarded(3, 0, 12));
         s.operation(&op(1, 4, 160, 3, &[])); // no rewards at all
 
         assert_eq!((s.ops_with_reward1, s.ops_with_reward2), (3, 2));
         assert_eq!(s.reward_rows(), vec![10, 11, 12]);
         assert_eq!(s.reward_row_counts(), (2, 2, 3));
-        // The sentinel is never a row: a mission that pays nothing must not
-        // put row 65535 into the set a multiplier would edit.
-        assert!(!s.reward_rows().contains(&parsed::REWARD_NONE));
+        // The raw "none" is never a row.
+        assert!(!s.reward_rows().contains(&0));
     }
 
     #[test]
@@ -3336,31 +3148,11 @@ mod tests {
         let mut s = Summary::new();
         s.operation(&rewarded(0, 10, 11));
         let line = s.reward_request_line();
-        assert!(line.starts_with("2 distinct dropset rows requested"), "{line}");
-        assert!(line.contains("1 from +0xA0 on 1 missions"), "{line}");
-        assert!(line.contains("1 from +0xA2 on 1 missions"), "{line}");
-        // The expected figures are on the same line as the measured ones, so a
-        // wrong count is visible without a second tool.
-        assert!(line.contains("vanilla build 25116796 reads 219 (208 from 243, 13 from 18)"), "{line}");
-        assert!(line.ends_with("DIFFERS, see the missions above"), "{line}");
-
-        // A vanilla-shaped census agrees, and says so.
-        let mut v = Summary::new();
-        for i in 0..REWARD_OPS_SET1 {
-            let row = (i % REWARD_ROWS_SET1) as u16;
-            let second = if i < REWARD_OPS_SET2 {
-                (1000 + i % REWARD_ROWS_SET2) as u16
-            } else {
-                parsed::REWARD_NONE
-            };
-            v.operation(&rewarded(i, row, second));
-        }
-        assert_eq!(v.reward_row_counts(), (208, 13, 221));
-        let line = v.reward_request_line();
-        assert!(line.contains("221 distinct dropset rows requested"), "{line}");
-        // 221 is not 219: the sets overlapping is part of the expectation, so
-        // a synthetic census that keeps them disjoint must NOT read as agreeing.
-        assert!(line.ends_with("DIFFERS, see the missions above"), "{line}");
+        assert!(line.starts_with("2 distinct dropset rows named"), "{line}");
+        assert!(line.contains("1 by rewardDropSetInfo on 1 missions"), "{line}");
+        assert!(line.contains("1 by rewardDropMoney on 1 missions"), "{line}");
+        assert!(line.contains("build 26949954 names 221 (210 from 246, 13 from 18)"), "{line}");
+        assert!(line.ends_with("DIFFERS (normal until every mission has loaded)"), "{line}");
     }
 
     #[test]
@@ -3409,10 +3201,10 @@ mod tests {
     fn a_plausible_reward_dump_reads_as_a_correct_layout() {
         let mut s = RewardSummary::new(REWARD_ROWS_UNION);
         for i in 0..REWARD_ROWS_UNION {
-            s.row(&drow(i as u16, 1 + i % 4));
+            s.row(&drow(i as u32, 1 + i % 4));
         }
-        assert_eq!(s.rows_loaded, 219);
-        assert!(s.entries > 219);
+        assert_eq!(s.rows_loaded, REWARD_ROWS_UNION);
+        assert!(s.entries > REWARD_ROWS_UNION);
         let (alo, ahi) = s.amount_range().unwrap();
         assert!(alo >= AMOUNT_LO && ahi <= AMOUNT_HI);
         let v = s.verdict();
@@ -3422,14 +3214,14 @@ mod tests {
         assert!(!v.contains("reports amount"), "{v}");
         assert!(!v.contains("reports weight"), "{v}");
         assert!(!v.contains("reports item row"), "{v}");
-        // The synthetic rows carry one draw count and no conditions, exactly
-        // as the live capture's 219 rows did, so those constants are reported.
-        assert!(v.contains("CONSTANT: every one of 219 rows reports draw count 1"), "{v}");
+        // The synthetic rows carry one draw count, so that constant is
+        // reported; the condition slots are not judged any more.
+        assert!(v.contains("CONSTANT: every one of 221 rows reports draw count 1"), "{v}");
         assert!(v.contains("reports no-drop chance 0ppm"), "{v}");
-        assert!(v.contains("reports condition slot 0 0xFFFF"), "{v}");
+        assert!(!v.contains("condition slot"), "{v}");
 
         let line = s.counts_line();
-        assert!(line.contains("rows requested 219, loaded 219"), "{line}");
+        assert!(line.contains("rows requested 221, loaded 221"), "{line}");
         assert!(line.contains("entries per row 1..4"), "{line}");
         assert!(line.contains("draws 1..1"), "{line}");
         assert!(line.contains("kinds 1="), "{line}");
@@ -3448,7 +3240,7 @@ mod tests {
                 ..entry(0, 0, 1)
             };
             s.row(&DropsetRow {
-                row: i,
+                row: u32::from(i),
                 draws: 0,
                 declared_entries: 1,
                 no_drop_ppm: 0,
@@ -3470,7 +3262,7 @@ mod tests {
         for i in 0..40u16 {
             let item: u16 = if i % 5 == 0 { 0 } else { 4000 + i };
             s.row(&DropsetRow {
-                row: i,
+                row: u32::from(i),
                 draws: 1,
                 declared_entries: 1,
                 no_drop_ppm: 0,
@@ -3494,7 +3286,7 @@ mod tests {
         let mut s = RewardSummary::new(REWARD_ROWS_UNION);
         for i in 0..REWARD_ROWS_UNION {
             s.row(&DropsetRow {
-                row: i as u16,
+                row: i as u32,
                 draws: 1,
                 declared_entries: 1,
                 no_drop_ppm: 0,
@@ -3511,8 +3303,8 @@ mod tests {
         // In band and constant at once: the band test alone says LOOKS RIGHT,
         // which is the trap.
         assert!(v.contains("LOOKS RIGHT"), "{v}");
-        assert!(v.contains("CONSTANT: every one of 219 entries reports amount min 1"), "{v}");
-        assert!(v.contains("CONSTANT: every one of 219 entries reports amount max 1"), "{v}");
+        assert!(v.contains("CONSTANT: every one of 221 entries reports amount min 1"), "{v}");
+        assert!(v.contains("CONSTANT: every one of 221 entries reports amount max 1"), "{v}");
         assert!(v.contains("reports weight 10000"), "{v}");
         assert!(v.contains("either at the wrong offset or genuinely flat"), "{v}");
 
@@ -3534,7 +3326,7 @@ mod tests {
         let mut s = RewardSummary::new(20);
         for i in 0..20u16 {
             s.row(&DropsetRow {
-                row: i,
+                row: u32::from(i),
                 draws: 1,
                 declared_entries: 1,
                 no_drop_ppm: 0,
@@ -3597,14 +3389,15 @@ mod tests {
         assert_eq!(entries.len(), 725);
         assert_eq!(differing, 136);
 
-        // 219 rows holding all 725 entries: 68 rows of four and 151 of three.
-        let mut sum = RewardSummary::new(REWARD_ROWS_UNION);
+        // 219 rows holding all 725 entries: 68 rows of four and 151 of three
+        // (the 25116796 capture's row set).
+        let mut sum = RewardSummary::new(219);
         let mut it = entries.into_iter();
-        for row in 0..REWARD_ROWS_UNION {
+        for row in 0..219 {
             let n = if row < 68 { 4 } else { 3 };
             let taken: Vec<DropsetEntry> = it.by_ref().take(n).collect();
             sum.row(&DropsetRow {
-                row: row as u16,
+                row: row as u32,
                 draws: 0,
                 declared_entries: taken.len() as u32,
                 no_drop_ppm: 0,
@@ -3627,7 +3420,7 @@ mod tests {
         assert_eq!(s.entries, 725);
         assert_eq!(s.entries_not_items, 34, "the kind-13 entries");
         assert_eq!(s.ordered_amounts(), (725, 725), "min <= max on every entry");
-        assert_eq!(s.rows_loaded, REWARD_ROWS_UNION);
+        assert_eq!(s.rows_loaded, 219);
 
         let v = s.verdict();
         // 691 of 725: the 34 that are not item drops pay 0 and fall out of
@@ -3638,11 +3431,11 @@ mod tests {
         assert!(!v.contains("reports amount"), "{v}");
         assert!(!v.contains("reports weight"), "{v}");
         assert!(!v.contains("reports item row"), "{v}");
-        // The four UNCONFIRMED ones are.
+        // The two flat row fields are. (The condition slots are not judged
+        // any more: on disk they are inline trees, not keys.)
         assert!(v.contains("CONSTANT: every one of 219 rows reports draw count 0"), "{v}");
         assert!(v.contains("CONSTANT: every one of 219 rows reports no-drop chance 0ppm"), "{v}");
-        assert!(v.contains("CONSTANT: every one of 725 entries reports condition slot 0 0xFFFF"), "{v}");
-        assert!(v.contains("CONSTANT: every one of 725 entries reports condition slot 2 0xFFFF"), "{v}");
+        assert!(!v.contains("condition slot"), "{v}");
 
         let line = s.counts_line();
         assert!(line.contains("min<=max on 725/725"), "{line}");
@@ -3676,7 +3469,7 @@ mod tests {
                 })
                 .collect();
             s.row(&DropsetRow {
-                row: row as u16,
+                row: row as u32,
                 draws: 1 + (row % 3) as i32,
                 no_drop_ppm: row as i64,
                 weight_sum: None,
@@ -3698,16 +3491,14 @@ mod tests {
 
     #[test]
     fn the_reward_caps_bound_what_one_pass_reads() {
-        assert_eq!((MAX_DROP_ROWS, MAX_DROP_ENTRIES), (4_096, 256));
-        // The vanilla row set fits inside the cap many times over: the cap is
-        // there for a misread index, not for a big table.
+        assert_eq!(MAX_DROP_ROWS, 4_096);
+        // The vanilla row set fits inside the cap many times over.
         const { assert!(REWARD_ROWS_UNION * 4 < MAX_DROP_ROWS) };
-        const { assert!(DROP_ENTRIES_HI < MAX_DROP_ENTRIES) };
         // And the requested set is truncated to it rather than growing without
         // bound when every mission names a different row.
         let mut s = Summary::new();
         for i in 0..(MAX_DROP_ROWS + 500) {
-            s.operation(&rewarded(i, (i % 60_000) as u16, parsed::REWARD_NONE));
+            s.operation(&rewarded(i, (i % 60_000) as u32 + 1, 0));
         }
         assert_eq!(s.reward_rows().len(), MAX_DROP_ROWS);
     }
@@ -3860,79 +3651,6 @@ mod tests {
         assert!(!v.contains("reports duration"), "{v}");
     }
 
-    /// The census is a layout check over what is in the records *now*, and the
-    /// caveat has to say so in words a log reader can act on: a high `Speed`
-    /// puts every duration below [`DURATION_LO`] and the verdict then says
-    /// LOOKS WRONG about a perfectly good offset.
-    #[test]
-    fn a_written_table_reads_as_a_wrong_layout_which_is_what_the_caveat_is_for() {
-        let mut s = Summary::new();
-        // 936 vanilla 2.0 h missions under Speed=20: 20 / 20 = 1, floored at
-        // MIN_DURATION_TENTHS, which is two below DURATION_LO.
-        for i in 0..936 {
-            s.operation(&op(1, i, 1, 3, &[]));
-        }
-        let v = s.verdict();
-        assert!(v.contains("LOOKS WRONG"), "{v}");
-        let c = Summary::written_to_caveat();
-        assert!(c.contains("already written"), "{c}");
-        assert!(c.contains("not a vanilla census"), "{c}");
-    }
-
-    /// BLOCKING 3: the cap has to bite where the row is inserted. A row that
-    /// got into the acted-on set stays in it, so a smaller row index arriving
-    /// later cannot push an already-multiplied larger row out of the window
-    /// where a revert would never reach it again.
-    #[test]
-    fn the_row_cap_bites_at_insert_and_never_evicts() {
-        let mut set: BTreeSet<u16> = BTreeSet::new();
-        // Fill to the cap with the largest row indices there are.
-        for row in 0..MAX_DROP_ROWS {
-            let row = u16::try_from((u16::MAX as usize - row).min(u16::MAX as usize)).unwrap();
-            assert!(insert_capped(&mut set, row), "row {row} should have got in");
-        }
-        assert_eq!(set.len(), MAX_DROP_ROWS);
-        let before = set.clone();
-        // Now the smallest row index imaginable turns up. It is refused, and
-        // nothing already in the set moves.
-        assert!(!insert_capped(&mut set, 0));
-        assert_eq!(set, before, "a refused insert must not evict anything");
-        // A row already in the set is still reported as in it, cap or no cap.
-        let known = *set.iter().next().unwrap();
-        assert!(insert_capped(&mut set, known));
-        assert_eq!(set.len(), MAX_DROP_ROWS);
-    }
-
-    /// Under the cap it is an ordinary set insert, and it is idempotent.
-    #[test]
-    fn the_row_cap_is_invisible_at_vanilla_size() {
-        let mut set: BTreeSet<u16> = BTreeSet::new();
-        for row in [6244u16, 14665, 14715, 6244] {
-            assert!(insert_capped(&mut set, row));
-        }
-        assert_eq!(set.len(), 3, "a repeat is not a second row");
-        assert!(set.contains(&6244) && set.contains(&14665) && set.contains(&14715));
-    }
-
-    /// BLOCKING 6: "the count moved" and "the row would not read" are two
-    /// different findings. The band is the identity check, and it is narrower
-    /// than the dump's resource cap on purpose.
-    #[test]
-    fn the_declared_entry_count_has_its_own_answer() {
-        assert_eq!(drop_entry_count(1), Some(1));
-        assert_eq!(drop_entry_count(60), Some(60), "the widest row of the live capture");
-        assert_eq!(drop_entry_count(DROP_ENTRIES_HI as u32), Some(DROP_ENTRIES_HI));
-        // Out of band: a row with no entries is not a reward row, and a row
-        // with hundreds says `record+0x30` is not a count.
-        assert_eq!(drop_entry_count(0), None);
-        assert_eq!(drop_entry_count(DROP_ENTRIES_HI as u32 + 1), None);
-        assert_eq!(drop_entry_count(u32::MAX), None);
-        // The two bounds differ deliberately: the dump reads up to
-        // MAX_DROP_ENTRIES and prints rows the write path refuses.
-        const { assert!(DROP_ENTRIES_HI < MAX_DROP_ENTRIES) };
-        assert_eq!(drop_entry_count(MAX_DROP_ENTRIES as u32), None);
-    }
-
     /// The one line the two banking gates are worth. Nothing acts on them, so
     /// the sentence *is* the feature, and each reading has to say plainly what
     /// it means for the one effect that can outlive the plugin.
@@ -4021,113 +3739,6 @@ mod tests {
     // -----------------------------------------------------------------------
     // The write gate: nothing is written until a vanilla census confirms
     // -----------------------------------------------------------------------
-
-    /// A mission census that a correct layout produces: varied, in band.
-    fn good_missions() -> Summary {
-        let mut s = Summary::new();
-        for i in 0..50 {
-            s.operation(&op(1, i, 20 + (i as u32 % 12) * 10, 1 + (i as u32) % 5, &[]));
-        }
-        s
-    }
-
-    /// A reward census that a correct layout produces: varied amounts, weights
-    /// and items, and every row's weights adding up to its cached total.
-    fn good_rewards() -> RewardSummary {
-        let mut s = RewardSummary::new(10);
-        for r in 0..10u16 {
-            s.row(&drow(r, 3));
-        }
-        s
-    }
-
-    #[test]
-    fn clean_censuses_pass_the_layout_checks() {
-        assert_eq!(good_missions().layout_check(), Ok(()));
-        assert_eq!(good_rewards().layout_check(), Ok(()));
-        // And the reward verdict names the weight-total agreement.
-        let v = good_rewards().verdict();
-        assert!(v.contains("weight totals: 10/10 fully read rows match"), "{v}");
-    }
-
-    #[test]
-    fn a_wrong_or_flat_mission_census_fails_the_check() {
-        assert!(Summary::new().layout_check().unwrap_err().contains("no mission"));
-        let mut noise = Summary::new();
-        for i in 0..40u32 {
-            noise.operation(&op(1, i as usize, 0x1400_0000 + i, 0xFFFF_0000 + i, &[]));
-        }
-        assert!(noise.layout_check().unwrap_err().contains("not LOOKS RIGHT"));
-        // In band but flat: what a wrong offset onto a constant field reads.
-        let mut flat = Summary::new();
-        for i in 0..40 {
-            flat.operation(&op(1, i, 30, 1 + (i as u32) % 3, &[]));
-        }
-        assert!(flat.layout_check().unwrap_err().contains("duration 30"));
-        let mut flat_ops = Summary::new();
-        for i in 0..40 {
-            flat_ops.operation(&op(1, i, 20 + (i as u32 % 12) * 10, 1, &[]));
-        }
-        assert!(flat_ops.layout_check().unwrap_err().contains("minimum operator count 1"));
-    }
-
-    #[test]
-    fn a_reward_census_whose_weights_do_not_add_up_fails_the_check() {
-        let mut s = RewardSummary::new(10);
-        for r in 0..10u16 {
-            let mut row = drow(r, 3);
-            if r == 4 {
-                row.weight_sum = row.weight_sum.map(|w| w + 1);
-            }
-            s.row(&row);
-        }
-        let e = s.layout_check().unwrap_err();
-        assert!(e.contains("only 9/10 rows"), "{e}");
-        // No readable total anywhere is "unchecked", never a pass.
-        let mut none = RewardSummary::new(4);
-        for r in 0..4u16 {
-            none.row(&DropsetRow { weight_sum: None, ..drow(r, 3) });
-        }
-        assert!(none.layout_check().unwrap_err().contains("weight total"));
-        // A short read is not compared at all: its sum would be partial.
-        let mut short = RewardSummary::new(1);
-        short.row(&DropsetRow { declared_entries: 9, ..drow(1, 3) });
-        assert!(short.layout_check().unwrap_err().contains("weight total"));
-        assert!(RewardSummary::new(3).layout_check().is_err());
-    }
-
-    #[test]
-    fn the_write_gate_refuses_until_a_census_confirms_and_then_latches() {
-        let mut g = WriteGate::new();
-        // Nothing seen: both refuse, rewards because the missions do.
-        assert!(g.missions().unwrap_err().contains("no vanilla mission census"));
-        assert!(g.rewards().unwrap_err().contains("no vanilla mission census"));
-        // A failed census refuses and says why.
-        g.note_missions(Err("x".into()));
-        assert!(g.missions().unwrap_err().contains("failed this launch's census: x"));
-        // A later clean one confirms; a later failure cannot undo it, because
-        // every census after a write describes the plugin's own output.
-        g.note_missions(Ok(()));
-        g.note_missions(Err("after the write".into()));
-        assert_eq!(g.missions(), Ok(()));
-        // Rewards need their own confirmation on top of the missions'.
-        assert!(g.rewards().unwrap_err().contains("no vanilla reward census"));
-        g.note_rewards(good_rewards().layout_check());
-        assert_eq!(g.rewards(), Ok(()));
-    }
-
-    #[test]
-    fn the_refusal_line_is_said_once_per_reason() {
-        let mut g = WriteGate::new();
-        let why = g.missions().unwrap_err();
-        let line = g.refusal_line(false, &why).expect("first time is said");
-        assert!(line.starts_with("writes disabled (missions): no vanilla mission census"), "{line}");
-        assert!(line.contains("as DryRun=1 does"), "{line}");
-        assert_eq!(g.refusal_line(false, &why), None, "the same reason is not repeated");
-        // The other pass has its own line, and a new reason is said again.
-        assert!(g.refusal_line(true, &why).is_some());
-        assert!(g.refusal_line(false, "another reason").is_some());
-    }
 
     /// The three identities a dropset-lever row is checked against, each one
     /// refusing on its own, and in the order the pass reads them.

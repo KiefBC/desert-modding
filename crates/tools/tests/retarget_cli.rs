@@ -4,14 +4,17 @@
 //! under `just tools-check-game`. These run everywhere: a hand-built PE32+
 //! (`common/synth_pe.rs`) with a caller, a callee with a 13-byte
 //! position-independent prologue, and one static-info access chain laid out
-//! the way the 26636972 codegen lays it out (a getter whose slot load and
-//! manager reads lead to a call into an accessor function, the head 0x31 into
-//! that function, the `rbp` tail, the rbp-relative stream fill and the loader
-//! call 0x7B past the accessor's call, into a loader opening with the 15-byte
-//! prologue), so every subcommand has something real to find and every exit
-//! code can be driven both ways. Through 26480954 the fixture was the older
-//! template: the slot load 0x33 before the head in the accessor's own
-//! function, the `r11` tail and the rsp-relative fill.
+//! the way the 26949954 codegen lays it out (two callers handing a getter its
+//! manager with `mov rcx,[rip+slot]; call`, the getter's 48-byte-entry lookup
+//! and its call into an accessor function at `+0xCB`, the head `0x69` into
+//! that function, the `lea rcx,[rbp+0x50]` tail, the one-record stream fill
+//! and the loader call 0x88 past the accessor's call, into a loader opening
+//! with the 12-byte prologue), so every subcommand has something real to find
+//! and every exit code can be driven both ways. On 26636972 the fixture's
+//! getter loaded the slot itself, the head was 0x31 in and the loader call
+//! 0x7B past; through 26480954 it was the older template: the slot load 0x33
+//! before the head in the accessor's own function, the `r11` tail and the
+//! rsp-relative fill.
 
 #[path = "common/synth_pe.rs"]
 mod synth_pe;
@@ -23,33 +26,44 @@ use synth_pe::{rel32, SynthPe, RDATA};
 
 const CALLER: u32 = 0x1000;
 const CALLEE: u32 = 0x1100;
+/// Two `mov rcx,[rip+SLOT]; call GETTER` pairs, no function of their own.
+const VOTERS: u32 = 0x1600;
 const GETTER: u32 = 0x1700;
-const SLOT_LOAD: u32 = GETTER + 8;
 /// The getter's `E8` into the accessor function.
-const GETTER_CALL: u32 = GETTER + 52;
+const GETTER_CALL: u32 = GETTER + 0xCB;
 const ACCESSOR_FN: u32 = 0x1800;
-const HEAD: u32 = ACCESSOR_FN + 0x31;
+const HEAD: u32 = ACCESSOR_FN + 0x69;
 const SLOT: u32 = RDATA + 0x800;
-const DEFAULT: u32 = RDATA + 0x810;
 const NAME: u32 = RDATA + 0x100;
 const ACCESSOR_CALL: u32 = HEAD + 18;
-const LOADER_CALL: u32 = ACCESSOR_CALL + 0x7B;
+const LOADER_CALL: u32 = ACCESSOR_CALL + 0x88;
 const LOADER: u32 = 0x1A00;
+/// The `gimmickinfo` getter on 26949954 (`+0x3ead20`) up to its call to the
+/// accessor, the call's rel32 zeroed; its other three calls point nowhere in
+/// the fixture.
+const GETTER_BYTES: &str = "48 89 5c 24 08 48 89 6c 24 18 48 89 74 24 20 57 48 83 ec 30 8b ea 48 8b f1 3b 51 20 \
+    0f 83 0e 01 00 00 48 8b 49 08 e8 a5 5f 54 02 84 c0 0f 84 fd 00 00 00 48 8d 3c 6d 00 00 00 00 48 03 fd \
+    48 c1 e7 04 48 03 7e 18 48 8b 46 08 80 78 18 00 0f 84 d6 00 00 00 80 78 20 00 0f 85 cc 00 00 00 80 78 \
+    21 00 0f 85 c2 00 00 00 e8 23 db ff ff 48 8b d8 48 89 44 24 20 c6 44 24 28 01 b8 01 00 00 00 f0 0f c1 \
+    43 08 ff c0 8b 4b 0c c1 e9 1f 84 c9 75 0f 83 f8 01 0f 94 c2 48 8b 03 48 8b cb ff 50 30 f7 43 0c 00 00 \
+    00 40 74 04 f0 ff 43 0c 48 8b 03 33 d2 48 8b cb ff 50 18 90 48 83 7f 20 00 75 1a 44 0f b7 c5 48 8d 54 \
+    24 48 48 8b ce e8 00 00 00 00";
 /// `mov rax,[rbx]; mov [rbp-0x10],rax; mov eax,[rbx+0xc]; mov [rbp-0x8],eax;
-/// mov eax,[rdx+0x4]; mov [rbp-0x4],eax`: the stream fill the `gimmickinfo`
-/// accessor emits on 26636972, ending where the loader call starts. Against
-/// the loader call's `lea r9,[rbp-0x30]` that is buffer +0x20, size +0x28,
-/// cursor +0x2c.
-const FILL: [u8; 19] = [
-    0x48, 0x8B, 0x03, 0x48, 0x89, 0x45, 0xF0, 0x8B, 0x43, 0x0C, 0x89, 0x45, 0xF8, 0x8B, 0x42, 0x04, 0x89, 0x45, 0xFC,
-];
+/// mov [rbp-0x4],edi`: the tail of the stream fill the `gimmickinfo` accessor
+/// emits on 26949954, ending where the loader call starts. Against the loader
+/// call's `lea r9,[rbp-0x30]` that is buffer +0x20, size +0x28, cursor +0x2c,
+/// the cursor a register.
+const FILL: [u8; 16] = [0x48, 0x8B, 0x03, 0x48, 0x89, 0x45, 0xF0, 0x8B, 0x43, 0x0C, 0x89, 0x45, 0xF8, 0x89, 0x7D, 0xFC];
 /// `mov [rsp+0x20],rbx; mov [rsp+0x10],rdx; push rbp; push rsi`: the callee's
 /// 12-byte prologue (the record loader's through 26480954).
 const CALLEE_PROLOGUE: [u8; 12] = [0x48, 0x89, 0x5C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x55, 0x56];
-/// `mov [rsp+0x20],rbx; mov [rsp+0x10],rdx; mov [rsp+0x8],rcx`: the record
-/// loader's prologue on 26636972 (`census::LOADER_PROLOGUE`).
-const LOADER_PROLOGUE: [u8; 15] =
-    [0x48, 0x89, 0x5C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08];
+/// `mov [rsp+0x10],rbx; mov [rsp+0x18],rbp; push rsi; push rdi`: the record
+/// loader's prologue on 26949954 (`census::LOADER_PROLOGUE`).
+const LOADER_PROLOGUE: [u8; 12] = [0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x57];
+
+fn hexv(s: &str) -> Vec<u8> {
+    s.split_whitespace().map(|h| u8::from_str_radix(h, 16).unwrap()).collect()
+}
 
 fn image() -> SynthPe {
     let mut pe = SynthPe::default();
@@ -68,33 +82,36 @@ fn image() -> SynthPe {
     callee.push(0xC3);
     pe.code(CALLEE, &callee).function(CALLEE, CALLEE + 0x40);
 
-    // The getter: sub rsp,0x28; movzx r8d,word [rcx]; mov rcx,[rip+SLOT];
-    // cmp r8d,[rcx+0x28]; jb +12; mov rax,[rip+DEFAULT]; add rsp,0x28; ret;
-    // mov rax,[rcx+0x20]; lea rdx,[r8+r8*2]; cmp qword [rax+rdx*8+8],0;
-    // lea rdx,[rsp+0x30]; call ACCESSOR_FN; add rsp,0x28; ret
-    let mut g = vec![0x48, 0x83, 0xEC, 0x28, 0x44, 0x0F, 0xB7, 0x01, 0x48, 0x8B, 0x0D];
-    g.extend_from_slice(&rel32(SLOT_LOAD + 7, SLOT));
-    g.extend_from_slice(&[0x44, 0x3B, 0x41, 0x28, 0x72, 0x0C, 0x48, 0x8B, 0x05]);
-    g.extend_from_slice(&rel32(GETTER + 28, DEFAULT));
-    g.extend_from_slice(&[0x48, 0x83, 0xC4, 0x28, 0xC3]);
-    g.extend_from_slice(&[0x48, 0x8B, 0x41, 0x20, 0x4B, 0x8D, 0x14, 0x40, 0x48, 0x83, 0x7C, 0xD0, 0x08, 0x00]);
-    g.extend_from_slice(&[0x48, 0x8D, 0x54, 0x24, 0x30, 0xE8]);
-    assert_eq!(GETTER + g.len() as u32 - 1, GETTER_CALL);
-    g.extend_from_slice(&rel32(GETTER_CALL + 5, ACCESSOR_FN));
-    g.extend_from_slice(&[0x48, 0x83, 0xC4, 0x28, 0xC3]);
-    pe.code(GETTER, &g).function(GETTER, GETTER + 0x80);
+    // Two callers voting for SLOT.
+    let mut voters = Vec::new();
+    for k in 0..2u32 {
+        let at = VOTERS + k * 12;
+        voters.extend_from_slice(&[0x48, 0x8B, 0x0D]);
+        voters.extend_from_slice(&rel32(at + 7, SLOT));
+        voters.push(0xE8);
+        voters.extend_from_slice(&rel32(at + 12, GETTER));
+    }
+    pe.code(VOTERS, &voters);
+
+    // The getter, its call at +0xCB into the accessor function.
+    let mut g = hexv(GETTER_BYTES);
+    assert_eq!(GETTER + g.len() as u32 - 5, GETTER_CALL);
+    let n = g.len();
+    g[n - 4..].copy_from_slice(&rel32(GETTER_CALL + 5, ACCESSOR_FN));
+    g.extend_from_slice(&[0x48, 0x83, 0xC4, 0x30, 0x5F, 0xC3]);
+    pe.code(GETTER, &g).function(GETTER, GETTER + 0xE0);
 
     // The accessor function (its start is the getter's call target; no
     // RUNTIME_FUNCTION of its own). The head:
-    // xor r9d,r9d; lea r8,[rip+NAME]; mov rdx,[rcx+8]; lea rcx,[rbp+0x40]; call LOADER
-    pe.code(ACCESSOR_FN, &[0x90; 0x31]);
-    let mut head = vec![0x45, 0x33, 0xC9, 0x4C, 0x8D, 0x05];
+    // mov r9,[r9]; lea r8,[rip+NAME]; mov rdx,[r14+0x10]; lea rcx,[rbp+0x50]; call LOADER
+    pe.code(ACCESSOR_FN, &[0x90; 0x69]);
+    let mut head = vec![0x4D, 0x8B, 0x09, 0x4C, 0x8D, 0x05];
     head.extend_from_slice(&rel32(HEAD + 10, NAME));
-    head.extend_from_slice(&[0x48, 0x8B, 0x51, 0x08, 0x48, 0x8D, 0x4D, 0x40, 0xE8]);
+    head.extend_from_slice(&[0x49, 0x8B, 0x56, 0x10, 0x48, 0x8D, 0x4D, 0x50, 0xE8]);
     head.extend_from_slice(&rel32(ACCESSOR_CALL + 5, LOADER));
     pe.code(HEAD, &head);
-    // lea r9,[rbp-0x30]; movzx r8d,r14w; mov rdx,rdi; mov rcx,rsi; call LOADER
-    let mut call = vec![0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC6, 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCE, 0xE8];
+    // lea r9,[rbp-0x30]; movzx r8d,r15w; mov rdx,rsi; mov rcx,r14; call LOADER
+    let mut call = vec![0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC7, 0x48, 0x8B, 0xD6, 0x49, 0x8B, 0xCE, 0xE8];
     call.extend_from_slice(&rel32(LOADER_CALL + 19, LOADER));
     pe.code(LOADER_CALL - FILL.len() as u32, &FILL);
     pe.code(LOADER_CALL, &call);
@@ -251,22 +268,22 @@ fn census_finds_the_planted_site_end_to_end() {
     let s = text(&o);
     assert_eq!(o.status.code(), Some(0), "{s}");
     assert!(s.contains("census: 1 getter(s), 1 accessor site(s), 1 loader call(s)"), "{s}");
-    assert!(s.contains("registers mov rcx / cmp r8d: 1"), "{s}");
-    assert!(s.contains("manager: count +0x28, entries +0x20, stride 24, object +0x8: 1"), "{s}");
-    assert!(s.contains("slot load -> accessor call: 0x2c: 1"), "{s}");
-    assert!(s.contains("prologue standalone 48 83 EC 28 44 0F B7 01: 1"), "{s}");
-    assert!(s.contains("function start from a getter's call at 1, head offset into the function 0x31: 1"), "{s}");
+    assert!(s.contains("registers mov ebp,edx; mov rsi,rcx: 1"), "{s}");
+    assert!(s.contains("manager: count +0x20, entries +0x18, stride 48, object +0x20: 1"), "{s}");
+    assert!(s.contains("getter start -> accessor call: 0xcb: 1"), "{s}");
+    assert!(s.contains("slot vote: 2 `mov rcx,[rip+slot]; call` pair(s) exe-wide"), "{s}");
+    assert!(s.contains("function start from a getter's call at 1, head offset into the function 0x69: 1"), "{s}");
     assert!(s.contains("tails: lea rcx,[rbp+d8]: 1"), "{s}");
-    assert!(s.contains("0 accessor(s) without a getter; 0 with getters disagreeing on the slot; 1 distinct slot(s)"), "{s}");
-    assert!(s.contains("loader calls: 1/1 found, 1 open with LOADER_PROLOGUE (15 bytes)"), "{s}");
-    assert!(s.contains("distance from the head: 0x8d: 1"), "{s}");
-    assert!(s.contains("0x7b..0x7b"), "{s}");
-    assert!(s.contains(&format!("gimmickinfo: accessor function +{ACCESSOR_FN:#x}, head +{HEAD:#x} (+0x31 in)")), "{s}");
-    assert!(s.contains(&format!("getter +{GETTER:#x} slot load +{SLOT_LOAD:#x}, slot +{SLOT:#x}, call +{GETTER_CALL:#x}")), "{s}");
+    assert!(s.contains("0 accessor(s) without a getter; 0 without a settled slot; 0 with getters disagreeing on the slot; 1 distinct slot(s)"), "{s}");
+    assert!(s.contains("loader calls: 1/1 found, 1 open with LOADER_PREFIX, 1 with LOADER_PROLOGUE (12 bytes)"), "{s}");
+    assert!(s.contains("distance from the head: 0x9a: 1"), "{s}");
+    assert!(s.contains("0x88..0x88"), "{s}");
+    assert!(s.contains(&format!("gimmickinfo: accessor function +{ACCESSOR_FN:#x}, head +{HEAD:#x} (+0x69 in)")), "{s}");
+    assert!(s.contains(&format!("getter +{GETTER:#x}, slot +{SLOT:#x} (2 vote(s)), call +{GETTER_CALL:#x}")), "{s}");
     assert!(s.contains(&format!("-> loader +{LOADER:#x}, prologue = LOADER_PROLOGUE")), "{s}");
-    assert!(s.contains("stream fill: buffer +0x20 size +0x28 cursor +0x2c at 1 of 1 sites\n"), "{s}");
-    assert!(s.contains("    stream fill: buffer +0x20 size +0x28 cursor +0x2c\n"), "{s}");
-    assert!(s.contains("fill 0x20/0x28/0x2c"), "the --sites column: {s}");
+    assert!(s.contains("stream fill: buffer +0x20 size +0x28 cursor +0x2c, cursor from a register (one record) at 1 of 1 sites\n"), "{s}");
+    assert!(s.contains("    stream fill: buffer +0x20 size +0x28 cursor +0x2c, cursor from a register (one record)\n"), "{s}");
+    assert!(s.contains("fill 0x20/0x28/0x2c reg"), "the --sites column: {s}");
     assert!(!s.contains("NOT in the name list"), "{s}");
 
     // A list without the name: the site is reported as unknown.
@@ -297,19 +314,19 @@ fn report_exits_one_when_dirty_and_zero_when_clean() {
     let f = Fixture::new();
     let names = f.names();
     let dirty = f.file("dirty.txt", &format!("{GOOD_SIGS}{DEAD_SIG}"));
-    let o = f.run(&["report", "--sigs", p(&dirty), "--names", p(&names)], "26636972");
+    let o = f.run(&["report", "--sigs", p(&dirty), "--names", p(&names)], "26949954");
     let s = text(&o);
     assert_eq!(o.status.code(), Some(1), "{s}");
-    assert!(s.starts_with("# retarget report: build 26636972"), "{s}");
+    assert!(s.starts_with("# retarget report: build 26949954"), "{s}");
     assert!(s.contains("To re-derive: moved."), "{s}");
     assert!(s.contains("Verdict: work to do"), "{s}");
 
     let good = f.file("good.txt", GOOD_SIGS);
-    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&names)], "26636972");
+    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&names)], "26949954");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(text(&o).contains("Verdict: clean"));
     assert!(
-        text(&o).contains("| `StreamLayout` | `hook.rs` (parsed at install), `gimmick_real.rs`, `expect.rs` | gimmickinfo buffer +0x20 size +0x28 cursor +0x2c;"),
+        text(&o).contains("| `StreamLayout` | `hook.rs` (parsed at install), `gimmick_real.rs`, `expect.rs` | gimmickinfo buffer +0x20 size +0x28 cursor +0x2c, cursor from a register (one record);"),
         "{}",
         text(&o)
     );

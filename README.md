@@ -3,7 +3,9 @@
 # Crimson Desert mods
 
 Cargo workspace for my [Crimson Desert
-Enhanced](https://store.steampowered.com/) mods (Steam build 26636972). They
+Enhanced](https://store.steampowered.com/) mods (Steam build 26949954, seen
+working in game 2026-11-29; the dispatch settings have not been tried on this
+build yet). They
 load as one `.asi` plugin through [Ultimate ASI
 Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) (`winmm.dll` in the
 game's `bin64`).
@@ -26,7 +28,7 @@ game's `bin64`).
 
 | Mod | Version | What it does |
 | --- | --- | --- |
-| [desert-tooling](crates/desert-tooling) | 0.16.2 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
+| [desert-tooling](crates/desert-tooling) | 0.17.0 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
 
 One `DesertTooling.asi`, one `DesertTooling.ini`, one `DesertTooling.log`. It
 carries three subsystems, each with its own section in that ini and its own tag
@@ -53,8 +55,8 @@ Manager without an ASI loader. Never mount it alongside the plugin.
 Grab the zip from the latest release, or build it yourself, then copy
 `DesertTooling.asi` and `DesertTooling.ini` into the game's `bin64`.
 
-- **Desert Tooling**: [desert-tooling-v0.16.2](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.16.2)
-- **Desert Gatherer (DMM pack)**: [desert-gatherer-dmm-v1.7](https://github.com/KiefBC/desert-modding/releases/tag/desert-gatherer-dmm-v1.7)
+- **Desert Tooling**: [desert-tooling-v0.17.0](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.17.0)
+- **Desert Gatherer (DMM pack)**: [desert-gatherer-dmm-v1.8](https://github.com/KiefBC/desert-modding/releases/tag/desert-gatherer-dmm-v1.8)
 
 Older versions are on the [releases page](https://github.com/KiefBC/desert-modding/releases).
 
@@ -74,14 +76,16 @@ plugin refuses to install anything if it finds one still loaded, and says which
 file to delete.
 
 Editing the gathering multipliers from the in-game menu takes effect on the
-**next gather**, not the next game start: the game still reads its whole gather
-table once, about nine seconds after launch, but the plugin rewrites the records
-it already loaded right after the ini change is picked up. How, and what the log
-shows:
+**next gather**, not the next game start: the plugin rewrites the gather
+records the game has in memory right after the ini change is picked up, and
+every record the game loads or reloads afterwards passes through the plugin's
+hook (on build 26949954 the game reads the whole table at launch and can
+reload a record it has freed; no reload has been seen in play yet). How, and
+what the log shows:
 <https://github.com/KiefBC/desert-modding/blob/main/crates/desert-tooling/README.md#how-a-changed-multiplier-becomes-live>.
 
-The `[Dispatch]` settings edit tables the game re-reads from its own files every
-launch, so they are not saved into your game: turn them back and the missions go
+The `[Dispatch]` settings edit the mission and reward records as the game
+loads them from its own files, so they are not saved into your game: turn them back and the missions go
 back, and removing the plugin leaves nothing to undo. The reward multiplier banks
 nothing either: a reward still waiting on you is worked out from the table at
 the moment it lands, so set `Rewards` back to 1 and it pays vanilla. **Nor, on
@@ -89,12 +93,13 @@ any build measured so far, does anything else.** The game has code to bank a sin
 percentage figure for a finished mission in the save, part of it a bonus for
 sending more workers than the mission needed, the one thing `AnyOperatorCount`
 could have inflated, since it tells the game every mission needs only one
-worker. Both switches that code sits behind are **off** on build 26361232, as
-they were on 25246367 and 25116796 before it: no mission defers a payout, and the figure
+worker. Both switches that code sits behind were **off** on every build read in
+game (25116796, 25246367, 26361232, 26636972 and 26949954): no mission
+defers a payout, and the figure
 ignores the worker count entirely. The plugin reads both at startup and says so
 on the `[banking]` line of `DesertTooling.log`; check it after a game update,
 because an update can flip them. If a future build did, it would be bounded to
-the 142 of 936 missions that can repeat, it would clear itself as those rewards
+the 143 of 939 missions that can repeat, it would clear itself as those rewards
 landed, and it would not be a corrupted save; `Speed` and `NoSkillRequirement`
 leave nothing behind at all either way. `DesertTooling.ini` says all of this
 above the key.

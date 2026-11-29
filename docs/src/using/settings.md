@@ -54,7 +54,7 @@ Auto-loot and the yield multipliers in one section. It used to be two, `[Looter]
 | `SurveyLines` | 200 | 16..2000 | Debug | actor lines one F11 survey prints |
 | `BagTab` | 1 | -1..15 | Debug | which inventory tab counts as the bag; -1 = the tab with the largest capacity |
 | `DryRun` | 0 | 0/1 | Debug | yield multipliers only (`Pouches` and `Breakables` included): log what would change and write nothing. Auto-loot still runs |
-| `DumpTable` | 0 | 0/1 | Debug | write the vanilla `gimmickinfo` table to `DesertTooling.gimmickinfo.bin`; needs `DryRun=1` |
+| `DumpTable` | 0 | 0/1 | Debug | write the vanilla `gimmickinfo` table to `DesertTooling.gimmickinfo.bin` when the game reads it at launch (needs `DryRun=1`). Not tried on 26949954: the game still reads the whole table at launch there, so it should work as before; it refuses with one log line if the first load holds a single record. `just extract-tables` reads the same bytes from the archives |
 
 ## `[Overlay]`
 
@@ -78,17 +78,17 @@ The menu notes on this section: `Theme` changes live; everything else here is re
 
 | key | default | range | tab | meaning |
 |---|---|---|---|---|
-| `Enabled` | 1 | 0/1 | Dispatch | master switch; off before launch, nothing is read for the whole session |
+| `Enabled` | 1 | 0/1 | Dispatch | master switch. 0 = the two loader hooks stay installed but return at once, so records load vanilla, and the loaded ones this session changed are put back; back to 1, it applies to every record loaded afterwards. Live either way (through 26636972, off before launch meant nothing was read for the session) |
 | `Speed` | 1 | 1..100 | Dispatch | divide every mission's duration by this; never below 6 in-game minutes, about half a real minute |
 | `NoSkillRequirement` | 0 | 0/1 | Dispatch | clear the skill a mission demands of a worker |
 | `AnyOperatorCount` | 0 | 0/1 | Dispatch | let every mission start with a single worker |
 | `Rewards` | 1 | 1..100 | Dispatch | multiply how much of each item a mission pays |
 | `LogRecords` | 1 | 0/1 | Debug | one log line per dispatch mission |
 | `DumpRewards` | 1 | 0/1 | Debug | dump the reward rows the missions name |
-| `MaxLines` | 4000 | 0..20000 | Debug | ceiling on the lines one pass writes; summaries are never capped |
+| `MaxLines` | 4000 | 0..20000 | Debug | ceiling on the mission and reward lines one pass writes; the rest print on later passes, and the summaries are never capped |
 | `DryRun` | 0 | 0/1 | Debug | log every mission and reward change and write nothing (`[Harvest] Pouches`/`Breakables` follow `[Harvest] DryRun`) |
 | `Debug` | 0 | 0/1 | Debug | also log empty nodes, every change, and every skip reason |
-| `DumpRaw` | 0 | 0/1 | Debug | raw hex of every mission and reward row |
+| `DumpRaw` | 0 | 0/1 | Debug | accepted and does nothing since 26949954 (through 26636972: raw hex of every mission and reward row) |
 | `DumpBuffs` | 0 | 0/1 | Debug | read-only census of the buff and stat tables, tagged `[buffs]` |
 
 ## Multipliers at 1 are vanilla

@@ -1,14 +1,18 @@
 //! The vanilla yields of every gather record the loader has handed us, kept so
 //! a multiplier changed mid-session has something to act on.
 //!
-//! The game reads its gimmickinfo table exactly once, about nine seconds after
-//! launch, and never calls the loader again for a slot it has already filled
-//! (`docs/reference-internals.md` section 16). The hook's edit therefore lands
-//! once and the raw bytes are freed a couple of seconds later, so by the time
-//! the ini changes the vanilla numbers exist nowhere: the parsed object holds
-//! whatever multiplier was in force at boot, and dividing it back out is not
-//! the same thing. This table is where they are kept instead, recorded on the
-//! way past, from the same bytes the hook was about to edit.
+//! Through 26636972 the game read its gimmickinfo table exactly once, about
+//! nine seconds after launch, and never called the loader again for a slot it
+//! had already filled (`docs/reference-internals.md` section 16). Since
+//! 26949954 a record can also be loaded lazily and evicted 30 s after its
+//! last access, each reload passing through the hook again with fresh vanilla
+//! bytes from disk (the boot pass still parses the whole table, and no
+//! reload was seen on either launch of 2026-11-29); either way, a record that is parsed right now holds
+//! whatever multiplier was in force when it loaded, and dividing it back out
+//! is not the same thing. This table is where the vanilla numbers are kept
+//! instead, recorded on the way past, from the same bytes the hook was about
+//! to edit. A record seen many times (every reload) keeps its one slot and is
+//! rewritten in place with the same numbers.
 //!
 //! # Shape
 //!
@@ -225,7 +229,10 @@ mod tests {
         specs
             .iter()
             .enumerate()
-            .map(|(n, &(item, min, max))| OutputBlock { offset: n * desert_core::gimmick::BLOCK, item, min, max })
+            .map(|(n, &(item, min, max))| {
+                let offset = n * desert_core::gimmick::BLOCK_MIN;
+                OutputBlock { offset, min_at: offset + desert_core::gimmick::BLOCK_MIN - desert_core::gimmick::BLOCK_TAIL, item, min, max }
+            })
             .collect()
     }
 
@@ -275,6 +282,27 @@ mod tests {
         assert!(t.remember(7, 5, &blocks(&[(9, 3, 4), (10, 1, 1)])));
         assert_eq!(t.len(), 1);
         assert_eq!(only(&t, 7), Remembered { key: 7, idx: 5, blocks: vec![(9, 3, 4), (10, 1, 1)] });
+    }
+
+    /// Since 26949954 a record is reloaded every time it is evicted and asked
+    /// for again, so the hook remembers the same key, index and vanilla
+    /// numbers over and over: one slot, never a second, whatever the count.
+    #[test]
+    fn a_record_reloaded_many_times_keeps_one_slot() {
+        let t = Table::new();
+        let b = blocks(&[(757006, 4, 7), (757006, 2, 3)]);
+        for _ in 0..10_000 {
+            assert!(t.remember(17_020_006, 4321, &b));
+        }
+        assert_eq!(t.len(), 1);
+        assert_eq!(only(&t, 17_020_006), Remembered { key: 17_020_006, idx: 4321, blocks: vec![(757006, 4, 7), (757006, 2, 3)] });
+        // And the reloads of other records do not disturb it.
+        for k in 1..=200u32 {
+            assert!(t.remember(k, k as u16, &blocks(&[(1, 1, 1)])));
+            assert!(t.remember(k, k as u16, &blocks(&[(1, 1, 1)])));
+        }
+        assert_eq!(t.len(), 201);
+        assert_eq!(only(&t, 17_020_006).blocks, vec![(757006, 4, 7), (757006, 2, 3)]);
     }
 
     #[test]

@@ -227,10 +227,12 @@ pub fn render_doc(d: &Value) -> String {
     if loose {
         l.a("* Blocks come from the plugin's detector");
         l.a("  (`desert_core::gimmick::output_lists`) **with its pad clause");
-        l.a("  removed**: a `u32 count` then `count` 69-byte blocks, walked");
-        l.a("  greedily and non-overlapping, item id read at **`block+1`** and");
-        l.a("  required to match its copy at `+61`. The shipped detector also");
-        l.a("  requires `+5` to equal `+64`. Dropping that one clause takes the");
+        l.a("  removed**: a `u32 count` then `count` blocks (59 bytes plus any");
+        l.a("  inline condition trees), walked greedily and non-overlapping, item");
+        l.a("  id read at **`block+1`** and required to match its copy at `t+38`");
+        l.a("  (`t` is where the three conditions end, `+13` with none). The");
+        l.a("  shipped detector also requires `+5` to equal `t+42`. Dropping that");
+        l.a("  one clause takes the");
         l.a(format!(
             "  walk from {EXPECT_LISTS} lists / {EXPECT_BLOCKS} blocks / {EXPECT_ITEMS} items to **{} /",
             uv(tot, "output_lists")
@@ -241,17 +243,17 @@ pub fn render_doc(d: &Value) -> String {
             uv(tot, "distinct_items")
         ));
         l.a(format!(
-            "* **`+64` is not a pad.** `+5` is zero on all {EXPECT_LOOSE_BLOCKS} blocks of both"
+            "* **`t+42` is not a pad.** `+5` is zero on all {EXPECT_LOOSE_BLOCKS} blocks of both"
         ));
-        l.a("  populations, so that half of the clause is vacuous; `+64` is zero");
+        l.a("  populations, so that half of the clause is vacuous; `t+42` is zero");
         l.a(format!(
             "  on all {EXPECT_BLOCKS} shipped blocks and **nonzero on all {EXPECT_LOOSE_ONLY_BLOCKS} extras** (95"
         ));
         l.a("  distinct values). The deserialiser settles what it is:");
-        l.a("  `FUN_141a37180`, the block parser, consumes exactly `+0..+63` and");
+        l.a("  `FUN_141a37180`, the block parser, consumes the block up to them and");
         l.a("  never reads these four bytes, while `FUN_1414a7cc0`, the list");
         l.a("  loop, reads them after each block and stores them at `entry+0x08`");
-        l.a("  of its `0x10`-stride entries. So `+64` is **the list entry's own");
+        l.a("  of its `0x10`-stride entries. So `t+42` is **the list entry's own");
         l.a("  key field**, which gather records leave zero and these records");
         l.a("  populate. It is not the high half of a wide item id, and it is");
         l.a("  not the variant tag at `+9` - both populations carry tags 0 and 4.");
@@ -263,8 +265,10 @@ pub fn render_doc(d: &Value) -> String {
     } else {
         l.a("* Blocks come from the same detector the plugin uses");
         l.a("  (`desert_core::gimmick::output_lists`): a `u32 count` then `count`");
-        l.a("  69-byte blocks, walked greedily and non-overlapping. The item id is");
-        l.a("  read at **`block+1`**, echoed at `+61` - not `+5`/`+65`, which are");
+        l.a("  blocks (59 bytes plus any inline condition trees), walked greedily and");
+        l.a("  non-overlapping. The item id is read at **`block+1`**, echoed at `t+38`");
+        l.a("  (`t` is where the three conditions end, `+13` with none) - not");
+        l.a("  `+5`/`t+42`, which are");
         l.a(format!(
             "  zero padding on all {EXPECT_BLOCKS} blocks (findings section 5). Both of the"
         ));
@@ -274,11 +278,13 @@ pub fn render_doc(d: &Value) -> String {
         ));
         l.a("  earlier overcount came from.");
     }
-    l.a("* A block is attributed to its record by the **key echo**: a real record");
-    l.a("  header repeats its own `u32` key just before a later digits-only id");
-    l.a("  sub-field. Nested string fields use the same `u32 len, bytes, NUL`");
-    l.a("  shape as record names, so a plain backwards scan mis-attributes -");
-    l.a("  `key = 16777216` is the usual false positive (findings section 7).");
+    l.a("* A block is attributed to the record the table's header file says it");
+    l.a("  falls in: on build 26949954 the header carries every record's name,");
+    l.a("  offset and size, and the body carries no names at all. (On older");
+    l.a("  bodies the walk used the **key echo**: a real record header repeats");
+    l.a("  its own `u32` key just before a later digits-only id sub-field, and a");
+    l.a("  plain backwards scan mis-attributes to nested string fields, findings");
+    l.a("  section 7.)");
     l.a("* The name inference weights a token by how many *different* items its");
     l.a("  records mention it for, so a container word (`food` across a dozen");
     l.a("  `dropset_food_*` props) loses to the goods word. That is what stops");
@@ -286,7 +292,8 @@ pub fn render_doc(d: &Value) -> String {
     l.a("  decorated record name, so the game's own bare `peony_01` wins over");
     l.a("  `gimmick_equip_gimmick_Peony_backpack`.");
     l.a("* Amounts are **vanilla**, straight out of the clean body. They are the");
-    l.a("  `u64` min at `block+42` and max at `block+50`, the pair");
+    l.a("  `u64` min at `t+20` and max at `t+28` (`block+33`/`+41` with no");
+    l.a("  condition), the pair");
     l.a("  `gimmick::multiply` scales.");
     l.a("");
     l.a("## Summary");
@@ -527,10 +534,10 @@ pub fn render_doc(d: &Value) -> String {
         l.a("them is in a `collect.rs` row** (a row has to pay a block the plugin");
         l.a("edits), and no gatherer slider reaches any of them: they are chests, dig");
         l.a("sites, dungeon loot, a claw machine and the Marni teleporters.");
-        l.a("`+64` is the list entry's key field described above, and it is");
+        l.a("`t+42` is the list entry's key field described above, and it is");
         l.a("nonzero on every block here - that is exactly what excludes them.");
         l.a("");
-        l.a("| record | key | blocks | `+64` values | family |");
+        l.a("| record | key | blocks | `t+42` values | family |");
         l.a("| --- | --- | --- | --- | --- |");
         for li in lo_lists {
             let ks: Vec<u64> = av(li, "entries").iter().map(|e| uv(e, "entry_key")).collect();
@@ -575,7 +582,7 @@ pub fn render_doc(d: &Value) -> String {
                 uv(li, "blocks")
             ));
             l.a("");
-            l.a("| item | amount | inferred name | conf | `+64` | also seen by the mod |");
+            l.a("| item | amount | inferred name | conf | `t+42` | also seen by the mod |");
             l.a("| --- | --- | --- | --- | --- | --- |");
             for e in av(li, "entries") {
                 let it = items.iter().find(|x| uv(x, "id") == uv(e, "item")).unwrap();
@@ -655,7 +662,7 @@ pub fn render_doc(d: &Value) -> String {
         l.a("most of it cuts in the loose walk's favour.");
         l.a("");
         l.a(format!(
-            "* The `+64` values **repeat**: {} distinct values",
+            "* The `t+42` values **repeat**: {} distinct values",
             distinct_k.len()
         ));
         l.a(format!(

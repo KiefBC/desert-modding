@@ -16,8 +16,9 @@ use desert_tools::paths;
 
 const BIN: &str = env!("CARGO_BIN_EXE_gen-collect-names");
 /// The water well's output list in the calibrated body (`table.rs`
-/// `CALIBRATION`'s second anchor): 3374134 on 26361232, 4382086 on 25477059.
-const WELL_LIST: usize = 3379211; // 3374134 through 26480954
+/// `CALIBRATION`'s second anchor): 3264834 on 26949954, 3379211 on 26636972,
+/// 3374134 on 26361232..26480954, 4382086 on 25477059.
+const WELL_LIST: usize = 3264834;
 /// The four tables the generator reads.
 const TABLES: [&str; 4] = ["gimmickinfo", "iteminfo", "interactioninfo", "knowledgeinfo"];
 
@@ -54,13 +55,14 @@ fn copy_tables(dir: &Path, edit: impl FnOnce(&mut Vec<u8>)) {
 }
 
 /// Point the well's one block at `item`, both copies (`+1` and its echo at
-/// `+61`), so the block stays one the detector admits and the walk still
-/// calibrates.
+/// `+51`: the block carries no condition), so the block stays one the
+/// detector admits and the walk still calibrates.
 fn set_well_item(body: &mut [u8], item: u32) {
     let block = WELL_LIST + 4;
     assert_eq!(u32::from_le_bytes(body[block + 1..block + 5].try_into().unwrap()), 22008);
+    assert_eq!(u32::from_le_bytes(body[block + 51..block + 55].try_into().unwrap()), 22008);
     body[block + 1..block + 5].copy_from_slice(&item.to_le_bytes());
-    body[block + 61..block + 65].copy_from_slice(&item.to_le_bytes());
+    body[block + 51..block + 55].copy_from_slice(&item.to_le_bytes());
 }
 
 fn run(args: &[&std::ffi::OsStr]) -> Output {

@@ -49,7 +49,7 @@
 //!   * The class names are the **logical** CamelCase names (`GimmickInfo`,
 //!     `DropSetInfo`), not the lowercase table names the accessor census keys
 //!     on (`gimmickinfo`, `dropsetinfo`). Section 19.2's inventory carries both.
-//!   * 579 classes (26636972) appear here against about 150 static-info **tables**, because
+//!   * 574 classes (26949954) appear here against about 135 static-info **tables**, because
 //!     nested record types (`DropInfoData` inside `GimmickInfo`) get their own
 //!     messages and are not tables of their own.
 //!   * A name is evidence of a field the deserializer reads, nothing more. It
@@ -112,8 +112,26 @@ const MSG_RE: &str = r"(?-u)([A-Za-z0-9_:\-]{2,80})\xec\x9d\x98 _([A-Za-z0-9_]{1
 /// `SkillInfo`/`SkillGroupInfo`'s key lists renamed, and new
 /// `BitmapPositionInfo`, `FrameEventAttribute`, `PatrolGroupSetData` and
 /// `UIMapTextureInfo` fields. The four relations below all still hold.
-const EXPECT_PAIRS: usize = 5045;
-const EXPECT_CLASSES: usize = 579;
+///
+/// Build 26949954 (2026-11-29) has 5043 pairs and 574 classes: 214 pairs gone
+/// and 212 new. 151 of the gone are `stringKey`, the record name every table
+/// record used to open with, and 147 of the new are `staticInfoIndex`, the
+/// `u32` index that took its place after the key (the name moved into the
+/// header file; `desert_tools::staticinfo`); the four short are the four
+/// tables that left, `DialogSetInfo`, `FactionEventProcessInfo`,
+/// `FrameEventAttrGroupInfo` and `RecoverableLostItemInfo`, which with
+/// `DialogTextData` and the five `FrameEventAttribute_*` are the ten classes
+/// gone. Five are new (`GamePlayTriggerSubZoneData`, `GimmickAnimationData`,
+/// `GimmickMoveSyncDesc`, `UIBaseData_ScriptObjectData`,
+/// `UIPropertyConditionToken`). The condition keys of `DropInfoData` and
+/// `FactionDependencyConditionData` lost their `Info` suffix as they became
+/// inline conditions; `GimmickInfo` gained `syncChannelWithPlayer` and
+/// `isAttackThrowable` (222 -> 224), `ItemInfo` `discardSingleCount`,
+/// `CharacterInfo` `interactionCategoryGroupInfoForPlayer`; `DropSetInfo`
+/// lost `isToVehicle` and `InteractionInfo` `dialogSetInfo` (for
+/// `targetInteractionInfoList`). The four relations below all still hold.
+const EXPECT_PAIRS: usize = 5043;
+const EXPECT_CLASSES: usize = 574;
 
 /// (description, class, fields that must be present)
 const ANCHORS: &[(&str, &str, &[&str])] = &[

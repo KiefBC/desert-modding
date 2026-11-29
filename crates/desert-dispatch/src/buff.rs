@@ -478,7 +478,7 @@ pub const MAX_CAPPED_NAMED: usize = 32;
 /// Most entries walked in one pass, whatever the per-record counts say. This
 /// is the bound that actually holds: per-record caps multiply out, and one
 /// misread count would otherwise wedge this thread for the session with nothing
-/// in the log to say why. Same argument as [`crate::node::MAX_TOTAL_OPS`].
+/// in the log to say why.
 pub const MAX_TOTAL_ENTRIES: usize = 262_144;
 /// Most `statusinfo` records the census walks in one pass.
 pub const MAX_STATUS_RECORDS: usize = 8_192;
@@ -1180,7 +1180,8 @@ pub fn stat_line(record: usize, name: Option<&str>, f: &StatusFields) -> String 
 ///
 /// Each one is a place where the offsets above stopped matching what the game
 /// actually has, which is the first thing to look at when the verdict comes
-/// back bad. Same shape and the same purpose as [`crate::node::Skips`].
+/// back bad. Same shape and the same purpose as the mission census's skip
+/// counters had through 26636972.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Skips {
     /// The record slot is still null: the game has not parsed that record.

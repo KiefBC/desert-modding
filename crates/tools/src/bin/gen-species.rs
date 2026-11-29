@@ -263,21 +263,30 @@ impl Source {
     }
 }
 
-/// Every record of a table as `(key, bytes)`. The header's key, which equals
-/// the body's on every table read here (`decode::record_start` checks it).
-fn records_of(name: &str, t: &Table) -> Result<Vec<(u32, Vec<u8>)>> {
-    let recs = t.split().with_context(|| format!("{name}: the header does not split the body"))?;
-    recs.iter()
+/// One record: its `u32` key, its name (the header's on 26949954, the
+/// record's own before), its bytes and where its fields start. The prefix
+/// (`desert_tools::records::prefix`) is checked against the header's key and
+/// the record's index by `Table::rows`.
+struct Rec {
+    key: u32,
+    name: String,
+    bytes: Vec<u8>,
+    fields: usize,
+}
+
+/// Every record of a table.
+fn records_of(name: &str, t: &Table) -> Result<Vec<Rec>> {
+    let rows = t.rows().with_context(|| format!("{name}: the header does not split the body"))?;
+    rows.into_iter()
         .map(|r| {
             let key = u32::try_from(r.key).with_context(|| format!("{name}: key {} is wider than u32", r.key))?;
-            let bytes = t.body.get(r.offset..r.end).with_context(|| format!("{name}: record {} out of range", r.index))?;
-            Ok((key, bytes.to_vec()))
+            Ok(Rec { key, name: r.name, bytes: r.bytes, fields: r.fields })
         })
         .collect()
 }
 
 fn keys_of(src: &Source, name: &str) -> Result<HashSet<u32>> {
-    Ok(records_of(name, &src.read(name)?)?.into_iter().map(|(k, _)| k).collect())
+    Ok(records_of(name, &src.read(name)?)?.into_iter().map(|r| r.key).collect())
 }
 
 /// Report up to a handful of failures and bail, the all-or-nothing check.
@@ -305,11 +314,11 @@ fn run(cli: &Cli) -> Result<()> {
 
     // interactioninfo: key -> name.
     let mut interactions: HashMap<u32, String> = HashMap::new();
-    for (key, rec) in records_of(INTERACTION, &src.read(INTERACTION)?)? {
-        let Some((name, _)) = decode::record_start(&rec, key) else {
-            bail!("{INTERACTION}: record {key} has no readable name");
-        };
-        interactions.insert(key, name);
+    for r in records_of(INTERACTION, &src.read(INTERACTION)?)? {
+        if r.name.is_empty() || !r.name.bytes().all(|c| (0x20..=0x7E).contains(&c)) {
+            bail!("{INTERACTION}: record {} has no readable name", r.key);
+        }
+        interactions.insert(r.key, r.name);
     }
     let catch: Vec<u32> = interactions.iter().filter(|(_, n)| *n == INSECT_CATCH).map(|(&k, _)| k).collect();
     let [insect_catch] = catch.as_slice() else {
@@ -326,12 +335,12 @@ fn run(cli: &Cli) -> Result<()> {
     let tribe_recs = records_of(TRIBE, &src.read(TRIBE)?)?;
     let mut tribes: HashMap<u32, decode::Tribe> = HashMap::new();
     let mut fails = Vec::new();
-    for (key, rec) in &tribe_recs {
-        match decode::tribe(rec, *key) {
+    for r in &tribe_recs {
+        match decode::tribe(&r.bytes, r.fields) {
             Ok(t) => {
-                tribes.insert(*key, t);
+                tribes.insert(r.key, t);
             }
-            Err(e) => fails.push(format!("{key}: {e}")),
+            Err(e) => fails.push(format!("{}: {e}", r.key)),
         }
     }
     for (key, t) in &tribes {
@@ -375,10 +384,10 @@ fn run(cli: &Cli) -> Result<()> {
     let char_recs = records_of(CHARACTER, &src.read(CHARACTER)?)?;
     let mut chars = Vec::with_capacity(char_recs.len());
     let mut fails = Vec::new();
-    for (key, rec) in &char_recs {
-        match decode::character(rec, *key, &refs) {
+    for r in &char_recs {
+        match decode::character(&r.bytes, r.key, r.fields, &r.name, &refs) {
             Ok(c) => chars.push(c),
-            Err(e) => fails.push(format!("{key}: {e}")),
+            Err(e) => fails.push(format!("{}: {e}", r.key)),
         }
     }
     refuse(CHARACTER, &fails, char_recs.len())?;
@@ -393,10 +402,10 @@ fn run(cli: &Cli) -> Result<()> {
     let group_recs = records_of(CHARACTER_GROUP, &src.read(CHARACTER_GROUP)?)?;
     let mut groups = Vec::with_capacity(group_recs.len());
     let mut fails = Vec::new();
-    for (key, rec) in &group_recs {
-        match decode::character_group(rec, *key, &group_refs) {
+    for r in &group_recs {
+        match decode::character_group(&r.bytes, r.fields, &r.name, &group_refs) {
             Ok(g) => groups.push(g),
-            Err(e) => fails.push(format!("{key}: {e}")),
+            Err(e) => fails.push(format!("{}: {e}", r.key)),
         }
     }
     refuse(CHARACTER_GROUP, &fails, group_recs.len())?;

@@ -967,9 +967,13 @@ pub struct NodeIdentity {
 
 pub fn node_identity(m: &MainModule, actor: usize) -> Option<NodeIdentity> {
     let index = gimmick_record_index(m, actor)?;
-    let rec = crate::looter::tables::gimmick_record(m, index);
-    let key = rec.and_then(crate::looter::tables::gimmick_record_key);
-    let name = rec.and_then(crate::looter::tables::gimmick_record_name);
+    // The manager entry's key and name first: since 26949954 records load
+    // lazily and the entry holds both whether or not this one is loaded. The
+    // parsed record's key is the fallback.
+    let key = crate::looter::tables::gimmick_key(m, index).or_else(|| {
+        crate::looter::tables::gimmick_record(m, index).and_then(crate::looter::tables::gimmick_record_key)
+    });
+    let name = crate::looter::tables::gimmick_name(m, index);
     let family = key
         .and_then(crate::collect::family_by_key)
         .or_else(|| name.as_deref().and_then(crate::collect::family_by_name));

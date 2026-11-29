@@ -20,15 +20,48 @@
 //! record starts `u32 key`, `u32 name_len`, `name_len` ASCII bytes, `0x00`,
 //! then its fields. **On 26361232 the header changed shape**: `u32 name_len`,
 //! the name with no terminator, `u32 key`, `0x00`, `u32 path_len`, a prefab
-//! path, a `u8` flag; see [`HeaderShape`]. Everything after the header (the
-//! output lists and their blocks) is found by signature and did not care. The
+//! path, a `u8` flag; see [`HeaderShape`]. **On 26949954 it changed again**:
+//! `u32 key`, `u32` the record's own index, `0x00`, the path and the flag, the
+//! name moved into the table header (`u16 count`, then per record `u32 key,
+//! u32 name_len, name, u32 offset, u32 size`). Everything after the header
+//! (the output lists and their blocks) is found by signature, which carried
+//! every build until 26949954 made the blocks variable-length (below). The
 //! body in the game's archive (`gamedata/binarystaticinfo__/bin/gimmickinfo.staticinfobody`,
 //! which `crates/tools` reads) is byte-identical to what the game loads into
 //! memory.
 //!
 //! Inside a gather record, resource outputs are stored as one or more lists: a
-//! `u32 count` followed by `count` blocks of exactly [`BLOCK`] bytes
-//! (`DropInfoData` on disk):
+//! `u32 count` followed by `count` blocks (`DropInfoData` on disk). **Since
+//! 26949954 a block has no fixed length**: its three condition fields
+//! (`ownerCondition`, `playerCondition`, `gimmickCachedTargetCondition`)
+//! went from `u16` row indices to serialised objects, one byte `0` when
+//! absent and a variable-length structure after a `1` when present. So a
+//! block is a fixed head, a variable middle and a fixed tail, and the tail is
+//! found by searching forward for it ([`block_at`]):
+//!
+//! ```text
+//! head (BLOCK_HEAD bytes)
+//!   +0   u8   1           the list entry is present
+//!   +1   u32  item        keyRaw, low dword: the item key
+//!   +5   u32  0           keyRaw, high dword; zero on gather blocks
+//!   +9   u8   kind        dropResultType; 0 = item
+//! middle (BLOCK_MIN_MIDDLE bytes and up)
+//!        3 x condition    0, or 1 and the condition's own bytes
+//!        u32  tag         dropTagNameHash
+//!        u64  percent     \ 0 on gather blocks
+//!        u64  subPercent  /
+//! tail (BLOCK_TAIL bytes), offsets from the tail's start
+//!   +0   u64  min         \ vanilla 1..=8
+//!   +8   u64  max         /
+//!   +16  u16  0xFFFF      enchantLevel
+//!   +18  u32  item        the kind-0 value: the same item key again
+//!   +22  u32  0           the list entry's own key; zero on gather blocks
+//! ```
+//!
+//! On 26949954 the well's block is the shortest shape, 59 bytes (all three
+//! conditions absent); `Dulse_01`'s are 76 (one present, 17 bytes).
+//!
+//! Through 26636972 the block was fixed-length, [`BLOCK_26636972`] bytes:
 //!
 //! ```text
 //! +0    u8   flag       always 1
@@ -50,13 +83,13 @@
 //! is unchanged (min `+0x20`, max `+0x28`, the new byte at `+0x61`). The
 //! offsets in the 2026-09-12 note below are the 68-byte ones of that day.
 //!
-//! **Corrected 2026-09-12.** This diagram, [`ITEM_AT`] and [`ITEM_TAIL_AT`] all
+//! **Corrected 2026-09-12.** This diagram, [`ITEM_AT`] and the tail item offset all
 //! had the item id 4 bytes too high (at `+5` and `+64`, which are the two zero
 //! pads), and so did the block builders in this file's own tests and in
 //! `crates/desert-core/tests/props.rs`, which is why nothing caught it. Confirmed over
 //! **all 896** output blocks of build 25246367's clean table: `u32@+1 != 0`
 //! 896/896, `u32@+1 == u32@+60` 896/896, `u32@+5 == 0` 896/896, `u32@+64 == 0`
-//! 896/896. [`MIN_AT`], [`MAX_AT`], [`BLOCK`] and the `FF FF` are unaffected, so
+//! 896/896. The min, the max, the block length and the `FF FF` were unaffected, so
 //! [`multiply`], which writes only the two scalars, was never wrong; what was
 //! wrong is [`OutputBlock::item`], always read as 0, and so every item id
 //! `desert_harvest::gatherer::remember` stored and `hook::reapply` cross-checks
@@ -71,71 +104,102 @@
 //!
 //! # The loader
 //!
-//! The record loader is RVA `0x3DC7F0` on build 26636972 (`0x3D9280` on
-//! 26480954, `0x3d89a0` on 26345091, `FUN_14038ba40` on 25477059). Its prologue
-//! is shared by every static-info table's copy of the loader template, so it
-//! cannot be signature-scanned directly. [`resolve_record_loader_for`] instead
-//! goes through its caller, the table's **accessor function**, which is one of
-//! 151 copies of another template; the copy for `gimmickinfo` is the one whose
-//! `lea r8,[rip+disp]` points at the C string `"gimmickinfo\0"` (that string
-//! occurs exactly once in the exe).
+//! The record loader is RVA `0x3E7730` on build 26949954 (`0x3DC7F0` on
+//! 26636972, `0x3D9280` on 26480954, `0x3d89a0` on 26345091, `FUN_14038ba40`
+//! on 25477059). Its prologue is shared by other static-info tables' copies of
+//! the loader template, so it cannot be signature-scanned directly.
+//! [`resolve_record_loader_for`] instead goes through its caller, the table's
+//! **accessor function**, one of 139 lazy-load copies of another template; the
+//! copy for `gimmickinfo` is the one whose `lea r8,[rip+disp]` points at the C
+//! string `"gimmickinfo\0"` (that string occurs exactly once in the exe).
 //!
-//! # Getters and accessor functions (build 26636972)
+//! # Getters, accessors and slots (build 26949954)
 //!
-//! Each table's manager object lives in a global pointer **slot**. Since
-//! 26636972 the code around it is two functions: one to four small
-//! **getters** (record index in, parsed object or a default out), which load
-//! the slot and bounds-check the index, and the **accessor function** they
-//! call when the record is not parsed yet, which names the table, loads its
-//! file and calls the record loader. The addresses are `gimmickinfo`'s, to be
-//! read beside a disassembly and never relied on:
+//! 26949954 rewrote the static-info system: a table can be loaded **lazily,
+//! one record at a time, and evicted** 30 s after its last access (see
+//! [`crate::manager`]). That is the path this section describes and the scan
+//! walks; it is not the only one. On both launches of 2026-11-29 the game
+//! parsed `gimmickinfo`, `FactionNode` and `dropsetinfo` whole at boot,
+//! through the same record loaders, from one stream over the table body
+//! with the cursor at each record's file offset, and the lazy path was not
+//! seen to run for them afterwards. Each table has one **getter** (manager and index in,
+//! parsed object out), which bounds-checks the index, parses the record on a
+//! miss by calling the table's **accessor function**, and restamps the
+//! record's expiry. The accessor names the table, reads that one record's
+//! bytes out of the table file and calls the record loader on them. The
+//! addresses are `gimmickinfo`'s, to be read beside a disassembly and never
+//! relied on:
 //!
 //! ```text
-//! getter +3dac70
-//!   48 8B 0D rel32        mov  rcx,[rip+slot]     <- the manager slot (+7246398)
-//!   44 3B 41 28           cmp  r8d,[rcx+0x28]     ; record count, manager+0x28
-//!   ...                                           ; entries at manager+0x20, 24 bytes each
-//!   E8 rel32              call +3e0cc0            ; the accessor function
+//! caller (1259 of the 1417 `E8` calls to gimmickinfo's getter)
+//!   48 8B 0D rel32        mov  rcx,[rip+slot]     <- the manager slot (+73F2200)
+//!   E8 rel32              call +3ead20            ; the getter
 //!
-//! accessor function +3e0cc0  (mgr = rcx, status* = rdx, idx = r8w)
-//!   +00  48 89 5C 24 10 55 56 57 41 54 ... mov rbp,rsp; sub rsp,0x60
-//!        movzx r14d,r8w; mov rdi,rdx; mov rsi,rcx; ...
-//!   +31  45 33 C9         xor  r9d,r9d            <- the head
+//! getter +3ead20  (mgr = rcx, idx = edx)
+//!   48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30
+//!   8B EA 48 8B F1        mov ebp,edx; mov rsi,rcx
+//!   3B 51 20              cmp edx,[rcx+0x20]      ; record count, manager+0x20
+//!   ...  lea rdi,[rbp*2]; add rdi,rbp; shl rdi,4; add rdi,[rsi+0x18]
+//!   ...  cmp qword [rdi+0x20],0                   ; entries at +0x18, 48 bytes, object at +0x20
+//!   +cb  E8 rel32         call +3ecff0            ; the accessor function, on a miss
+//!
+//! accessor function +3ecff0  (mgr = rcx, status* = rdx, idx = r8w)
+//!   +00  48 89 5C 24 10 55 56 57 ... mov rbp,rsp; sub rsp,0x70
+//!        movzx r15d,r8w; mov rsi,rdx; mov r14,rcx; entry = [rcx+0x18] + idx*48
+//!        cmp [entry],0 (no record)  [rsp+0x20] = entry.size  [rsp+0x28] = entry.offset
+//!   +69  4D 8B 09         mov  r9,[r9]            <- the head
 //!        4C 8D 05 rel32   lea  r8,[rip+name]      ; -> "gimmickinfo"
-//!        48 8B 51 08      mov  rdx,[rcx+0x8]      ; end of the head
-//!        48 8D 4D 40      lea  rcx,[rbp+0x40]     <- the tail
-//!        E8 rel32         call file-load
+//!        49 8B 56 10      mov  rdx,[r14+0x10]     ; end of the head
+//!        48 8D 4D 50      lea  rcx,[rbp+0x50]     <- the tail
+//!        E8 rel32         call file-load          ; reads entry.size bytes at entry.offset
 //!   ...  the stream fill, rbp-relative (see "The stream layout")
 //!        4C 8D 4D D0      lea  r9,[rbp-0x30]      <- the loader call
-//!        45 0F B7 C6      movzx r8d,r14w
-//!        48 8B D7         mov  rdx,rdi
-//!        48 8B CE         mov  rcx,rsi
-//!        E8 rel32         call +3dc7f0            ; the loader
+//!        45 0F B7 C7      movzx r8d,r15w
+//!        48 8B D6         mov  rdx,rsi
+//!        49 8B CE         mov  rcx,r14
+//!        E8 rel32         call +3e7730            ; the loader
 //! ```
 //!
-//! [`AccessorSites::scan`] walks the image **once**, for the getter's slot
-//! load and bounds check (`48 8B 0D ?? ?? ?? ?? 44 3B 41 28`,
-//! [`CENSUS_GETTERS`] = 159 hits), follows each getter's first `call` within
-//! [`CALL_WINDOW`] bytes that lands on a function with an accessor head in
-//! its first [`HEAD_WINDOW`] bytes (0x30 or 0x31 in, measured), and keeps one
-//! site per accessor function. The head comes in two encodings ([`ACCESSORS`]),
-//! with [`CENSUS_SITES`] copies each: `lea r8,[rip+name]` names the table
-//! directly (131), `mov r8,[rip+cell]` through a pointer **cell** holding the
-//! name's **virtual address** (20), which is the only reason
-//! [`resolve_manager_slot_based`] needs an `image_base` at all. Where two to
-//! four getters reach one accessor they all load the same slot, and the
-//! resolvers refuse a table whose getters disagree.
+//! [`AccessorSites::scan`] walks the image **once** for two patterns at the
+//! same time ([`crate::pattern::find_all_multi`]): the getter's prologue and
+//! bounds check ([`GETTER_PATTERN`], [`CENSUS_GETTERS`] = 139 hits, every one
+//! a getter) and the caller's `mov rcx,[rip+slot]; call rel32`
+//! ([`CALL_PATTERN`], about 25,500 hits, almost none of them a getter call).
+//! Each getter is followed to the first `call` within [`CALL_WINDOW`] whose
+//! target has an accessor head in its first [`HEAD_WINDOW`] bytes (`+0xC0` to
+//! `+0xCB` in, and the head `+0x66` to `+0x71` into the accessor, measured),
+//! and each getter's **slot** is the vote of the call-pattern hits whose call
+//! lands on it: they must all load one slot and there must be at least
+//! [`MIN_SLOT_VOTES`] of them. `gimmickinfo` has 1259 such votes, 136 of the
+//! 139 getters have at least one, and every vote cast is unanimous; the five
+//! with fewer than two (`gamebalanceinfo`, `sheetmusicinfo`, `KeyMap` with
+//! none, `ValidScheduleAction`, `materialrelationinfo` with one) are
+//! unreachable by slot, their tables reachable only by loader.
 //!
-//! **History.** Through 26480954 there were no getters: each accessor was a
-//! run inside a larger function, with its slot load (`mov rbx,[rip+slot];
-//! cmp r32,[rbx+0x8]`) within 0x60 bytes *before* an inline head
-//! `xor r9d,r9d; lea|mov r8,name; mov rdx,[rbx+0x10]` in four encodings (`45 33
-//! C9` and `45 31 C9`, each with `lea` or `mov`), a tail `lea rcx,[r11+0x10]`
-//! (`lea rcx,[rsp+0x70]` through 25477059), a loader call `lea r9,[rsp+0x30];
-//! [index load]; lea rdx,[rsp+d]; mov rcx,rbx; call`, an rsp-relative stream
-//! fill and a 12-byte loader prologue ending `push rbp; push rsi`. That was 154
-//! copies on 26345091 through 26480954 and 149 through 25477059. The manager
-//! kept its count at `+0x08` then, not `+0x28` (see [`crate::manager`]).
+//! The head comes in two encodings ([`ACCESSORS`]), with [`CENSUS_SITES`]
+//! copies each: `lea r8,[rip+name]` names the table directly (122), `mov
+//! r8,[rip+cell]` through a pointer **cell** holding the name's **virtual
+//! address** (17), which is the only reason [`resolve_manager_slot_based`]
+//! needs an `image_base` at all. A second accessor shape, with `mov
+//! rdx,[rsi+0x10]` and the tail `lea rcx,[rbp+0x67]`, loads a whole table at
+//! once for the 140 tables that are also (or only) read eagerly; it has no
+//! getter and the scan never reaches it. It is presumably what fills the
+//! whole-table streams the loader hooks saw at boot (above); that link has
+//! not been checked in the disassembly.
+//!
+//! **History.** On 26636972 the slot was loaded *inside* the getter (`mov
+//! rcx,[rip+slot]; cmp r8d,[rcx+0x28]`, 159 getters, one to four per
+//! accessor), the head was `xor r9d,r9d; lea|mov r8,name; mov rdx,[rcx+0x8]`
+//! 0x30 or 0x31 bytes in with the tail `lea rcx,[rbp+0x40]`, 151 accessors
+//! (131 `lea`, 20 `mov`), and a table was parsed once, whole, out of one
+//! stream holding its whole body. Through 26480954 there were no getters:
+//! each accessor was a run inside a larger function, with its slot load (`mov
+//! rbx,[rip+slot]; cmp r32,[rbx+0x8]`) within 0x60 bytes *before* an inline
+//! head in four encodings (`45 33 C9` and `45 31 C9`, each with `lea` or
+//! `mov`), a tail `lea rcx,[r11+0x10]` (`lea rcx,[rsp+0x70]` through
+//! 25477059), an rsp-relative stream fill and a 12-byte loader prologue
+//! ending `push rbp; push rsi`. That was 154 copies on 26345091 through
+//! 26480954 and 149 through 25477059.
 //!
 //! # The loader call
 //!
@@ -153,70 +217,88 @@
 //!
 //! It is searched forward from the accessor's own file-load `call`, at most
 //! [`B_WINDOW`] bytes and never past the next accessor head, and its target
-//! must open with [`LOADER_PREFIX`]. On 26636972 all 151 have one: 126
-//! `movzx r8d,r14w`, 24 `mov r8d,r14d`, 1 `movzx r8d,r14b`, every one with
-//! `mov rdx,rdi; mov rcx,rsi`. Two (`AutoSpawnFilterInfo` and `KeyMap`, as on
-//! every build since 26361232) land on a `jmp` thunk rather than a loader, so
-//! 149 resolve;
-//! a table whose call is missing is an error for that table only, and for
-//! `gimmickinfo` the gatherer treats it as fatal.
+//! must open with [`LOADER_PREFIX`]. On 26949954 all 139 have one, 138 of
+//! them 0x88 bytes past the file-load call and one 0x95; two (as on every
+//! build since 26361232) land on a `jmp` thunk rather than a loader, so 137
+//! resolve. A table whose call is missing is an error for that table only,
+//! and for `gimmickinfo` the gatherer treats it as fatal.
 //!
 //! # The stream layout
 //!
 //! The loader's fourth argument is a stream object the accessor builds on its
 //! own frame at `[rbp+d8]` (the `lea r9` above) just before the call, and the
-//! gatherer reads three of its fields: the table body's address, its size and
-//! the cursor. Through 25477059 they were at `+0x10`/`+0x18`/`+0x1c`; since
+//! gatherer reads three of its fields: the buffer's address, its size and the
+//! cursor. Through 25477059 they were at `+0x10`/`+0x18`/`+0x1c`; since
 //! 26361232 the object has two more zeroed qwords and they are at
 //! `+0x20`/`+0x28`/`+0x2c`, which read the hook a zero buffer and a zero size
 //! for a whole dry run before anyone noticed. So the offsets are read off the
-//! accessor's fill sequence ([`parse_stream_fill`], [`AccessorSites::stream_layout`])
-//! rather than assumed. On 26636972 the fill is rbp-relative (it was
-//! rsp-relative through 26480954) and still encodes [`StreamLayout::NEW`].
+//! accessor's fill sequence ([`parse_stream_fill`], [`AccessorSites::stream_fill`])
+//! rather than assumed. On 26949954 the offsets are still
+//! [`StreamLayout::NEW`], but what they hold changed: the buffer holds **one
+//! record** (the file-load call read `entry.size` bytes at `entry.offset`), the
+//! size is that record's size, and the cursor is stored as a register holding
+//! zero ([`CursorFill::Register`]) where through 26636972 it was loaded from the
+//! entry's file offset ([`CursorFill::FileOffset`]).
 //!
 //! # The manager slot
 //!
 //! [`resolve_manager_slot`] returns the **RVA** of the slot a named table's
-//! getters load, so the looter carries no addresses as constants. It scans
+//! callers load, so the looter carries no addresses as constants. It scans
 //! without an image base, so it reaches only the `lea` accessors;
 //! [`resolve_manager_slot_based`] is handed one and reaches both encodings,
 //! `FactionNode` and `Skill` included. [`resolve_manager_slot`] is deliberately
 //! left without one rather than being made a wrapper with an extra argument:
 //! the looter calls it on every startup and has no image base to hand at that
-//! point, and the two tables it asks about are both `lea` copies.
+//! point, and the tables it asks about are all `lea` copies.
 
 use crate::pattern::Pattern;
 
-/// Bytes per resource-output block.
-/// 69 since 26636972 (68 through 26480954; see the module docs).
-pub const BLOCK: usize = 69;
-/// Offset of the `u64` minimum inside a block.
-pub const MIN_AT: usize = 42;
-/// Offset of the `u64` maximum inside a block.
-pub const MAX_AT: usize = 50;
-/// Offset of the `u32` item id inside a block. Immediately after the flag byte,
-/// and followed by four bytes of zero padding at [`PAD_AT`], which is where
-/// this constant wrongly pointed until 2026-09-12 (see the module docs).
+/// Bytes per resource-output block through 26636972 (68 through 26480954;
+/// see the module docs). History only: blocks have no fixed length since
+/// 26949954.
+pub const BLOCK_26636972: usize = 69;
+/// Bytes of a block's fixed head: the present flag, `keyRaw` and the kind.
+pub const BLOCK_HEAD: usize = 10;
+/// Offset of the `u32` item id inside a block, `keyRaw`'s low dword.
+/// Immediately after the flag byte, and followed by four bytes of zero
+/// padding at [`PAD_AT`], which is where this constant wrongly pointed until
+/// 2026-09-12 (see the module docs).
 pub const ITEM_AT: usize = 1;
-/// Offset of the block's second copy of the item id, after the `FF FF` and the
-/// one byte 26636972 inserted behind it (`+60` through 26480954). The signature demands the two copies agree, which is what makes
-/// either of them usable as an identity check against a parsed block object
-/// later (`docs/reference-internals.md` section 16: the parsed block carries
-/// the item id at `block+0x68`, and the parsed list entry's `entry+0x08` is
-/// *not* a second copy of it: that field is the raw block's [`PAD_TAIL_AT`],
-/// which reads zero on every gather block and nonzero on the 16 lists
-/// `block_ok` excludes). What that field *is* has no name: section 16.1 called
-/// it `DropInfoData._dropTagNameHash`, and that was wrong - the tag hash is at
-/// raw block +22, parsed `block+0x0C` (`docs/findings/2026-09-13-buff-stat-census.md`
-/// section 4.1, nonzero on 606 of 606 gather blocks).
-pub const ITEM_TAIL_AT: usize = 61;
-/// The two four-byte zero pads, one after each copy of the item id. Both read
-/// `0` on all 896 blocks of the clean body and the signature only requires them
-/// to *agree*, not to be zero; `block_ok`'s own comment records the 16 lists
-/// that requirement is what excludes.
+/// The four bytes after the item id, `keyRaw`'s high dword. Zero on every
+/// gather block; the signature only requires it to agree with
+/// [`TAIL_PAD_AT`].
 pub const PAD_AT: usize = ITEM_AT + 4;
-/// The second of the two pads. See [`PAD_AT`].
-pub const PAD_TAIL_AT: usize = ITEM_TAIL_AT + 4;
+/// Offset of the block's kind byte, `dropResultType` (0 = an item).
+pub const KIND_AT: usize = 9;
+/// Fewest bytes between the head and the tail: three absent conditions, the
+/// tag hash, `percent` and `subPercent`.
+pub const BLOCK_MIN_MIDDLE: usize = 3 + 4 + 8 + 8;
+/// Bytes of a block's fixed tail: min, max, `FF FF`, the item again, the
+/// entry key.
+pub const BLOCK_TAIL: usize = 26;
+/// Offset of the `u64` minimum from the tail's start.
+pub const TAIL_MIN_AT: usize = 0;
+/// Offset of the `u64` maximum from the tail's start.
+pub const TAIL_MAX_AT: usize = 8;
+/// Offset of the `FF FF` (`enchantLevel`) from the tail's start.
+pub const TAIL_ENCHANT_AT: usize = 16;
+/// Offset of the block's second copy of the item id from the tail's start.
+/// The signature demands the two copies agree, which is what makes either of
+/// them usable as an identity check against a parsed block object later (the
+/// parsed block carries the item id at `block+0x80` since 26949954,
+/// `block+0x68` before; the parsed list entry's `entry+0x08` is *not* a
+/// second copy of it: that field is the raw block's [`TAIL_PAD_AT`], which
+/// reads zero on every gather block). On the fixed blocks through 26636972
+/// this copy was at block `+61` (`+60` through 26480954).
+pub const TAIL_ITEM_AT: usize = 18;
+/// The second of the two pads, from the tail's start. See [`PAD_AT`].
+pub const TAIL_PAD_AT: usize = TAIL_ITEM_AT + 4;
+/// The shortest block: [`BLOCK_HEAD`] + [`BLOCK_MIN_MIDDLE`] + [`BLOCK_TAIL`].
+pub const BLOCK_MIN: usize = BLOCK_HEAD + BLOCK_MIN_MIDDLE + BLOCK_TAIL;
+/// The longest block the tail search looks across. The longest gather block
+/// on 26949954 is far shorter; the bound is what keeps a false head from
+/// costing more than this.
+pub const BLOCK_MAX: usize = 0x400;
 
 /// Largest plausible block count in one output list. Vanilla lists are far
 /// smaller; the bound is what keeps the scanner from walking off a random `u32`.
@@ -224,32 +306,36 @@ pub const MAX_COUNT: u32 = 64;
 /// Largest plausible yield. Vanilla min/max are 1..=8.
 pub const MAX_QTY: u64 = 100_000;
 
-/// Bytes [`crate::hook`] steals from the `gimmickinfo` loader's prologue. The
-/// first 15 bytes are `mov [rsp+0x20],rbx; mov [rsp+0x10],rdx; mov
-/// [rsp+0x8],rcx`: three whole position-independent instructions, no
-/// RIP-relative operand, no branch. 12 through 26480954, where the third
-/// instruction was `push rbp; push rsi`.
-pub const LOADER_STOLEN: usize = 15;
-/// The bytes those 15 must be, checked before patching (a wrong patch is a
-/// crash to desktop; a refusal is just a degraded plugin). Six of the 151
-/// loaders open this way on 26636972, `gimmickinfo`'s among them; the other
-/// 143 continue `push rbp; push rsi` after [`LOADER_PREFIX`].
-pub const LOADER_PROLOGUE: [u8; LOADER_STOLEN] = [
-    0x48, 0x89, 0x5C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08,
-];
-/// What every loader of the template opens with, `mov [rsp+0x20],rbx; mov
-/// [rsp+0x10],rdx`: the check that a loader call's target **is** a loader.
-/// [`LOADER_PROLOGUE`] is the stricter check a hook makes before patching one.
-pub const LOADER_PREFIX: [u8; 10] = [0x48, 0x89, 0x5C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10];
 
-/// One encoding of the accessor function's head: `xor r9d,r9d`, the table
-/// name into `r8`, `mov rdx,[rcx+0x8]`. What follows is the tail, which
+/// Bytes [`crate::hook`] steals from the `gimmickinfo` loader's prologue:
+/// `mov [rsp+0x10],rbx; mov [rsp+0x18],rbp; push rsi; push rdi`, four whole
+/// position-independent instructions, no RIP-relative operand, no branch, and
+/// exactly [`crate::trampoline::MIN_STOLEN`]. 15 on 26636972 (`mov
+/// [rsp+0x20],rbx; mov [rsp+0x10],rdx; mov [rsp+0x8],rcx`), 12 through
+/// 26480954 (`...; push rbp; push rsi`).
+pub const LOADER_STOLEN: usize = 12;
+/// The bytes those 12 must be, checked before patching (a wrong patch is a
+/// crash to desktop; a refusal is just a degraded plugin). Four of the 137
+/// loaders open this way on 26949954, `gimmickinfo`'s among them.
+pub const LOADER_PROLOGUE: [u8; LOADER_STOLEN] =
+    [0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x57];
+/// What every loader of the template opens with, `mov [rsp+0x10],rbx`: the
+/// check that a loader call's target **is** a loader. 137 of the 139 targets
+/// on 26949954 (the other two are `jmp` thunks); the next instruction already
+/// differs between them (`mov [rsp+0x20],r9` in 129, `mov [rsp+0x18],rbp` in
+/// 7, `mov [rsp+0x18],r8d` in 1). It was the 10 bytes `mov [rsp+0x20],rbx;
+/// mov [rsp+0x10],rdx` on 26636972. [`LOADER_PROLOGUE`] is the stricter check
+/// a hook makes before patching one.
+pub const LOADER_PREFIX: [u8; 5] = [0x48, 0x89, 0x5C, 0x24, 0x10];
+
+/// One encoding of the accessor function's head: `mov r9,[r9]`, the table
+/// name into `r8`, `mov rdx,[r14+0x10]`. What follows is the tail, which
 /// [`parse_accessor_tail`] reads.
 struct Accessor {
     /// Short name for the two bytes that vary, used in the error messages.
     label: &'static str,
-    /// The head bytes, [`A_HEAD_LEN`] of them, from the `xor` through the
-    /// `mov rdx,[rcx+0x8]`.
+    /// The head bytes, [`A_HEAD_LEN`] of them, from the `mov r9,[r9]` through
+    /// the `mov rdx,[r14+0x10]`.
     head: &'static str,
     /// `true` when the RIP target is a pointer **cell** holding the name's
     /// virtual address (`mov r8,[rip+cell]`), `false` when the target is the
@@ -257,15 +343,14 @@ struct Accessor {
     indirect: bool,
 }
 
-/// The accessor head in both encodings the compiler emits on 26636972, with
-/// each one's copy count beside it ([`CENSUS_SITES`]). The `45 31 C9` form of
-/// the `xor` that earlier builds also used is gone.
+/// The lazy accessor head in both encodings the compiler emits on 26949954,
+/// with each one's copy count beside it ([`CENSUS_SITES`]).
 ///
 /// [`A_DISP_AT`] and [`A_RIP_AT`] hold for both: they differ only in the
 /// opcode byte that chooses `lea` over `mov`.
 const ACCESSORS: [Accessor; 2] = [
-    Accessor { label: "lea r8", head: "45 33 C9 4C 8D 05 ?? ?? ?? ?? 48 8B 51 08", indirect: false }, // 131
-    Accessor { label: "mov r8", head: "45 33 C9 4C 8B 05 ?? ?? ?? ?? 48 8B 51 08", indirect: true },  // 20
+    Accessor { label: "lea r8", head: "4D 8B 09 4C 8D 05 ?? ?? ?? ?? 49 8B 56 10", indirect: false }, // 122
+    Accessor { label: "mov r8", head: "4D 8B 09 4C 8B 05 ?? ?? ?? ?? 49 8B 56 10", indirect: true },  // 17
 ];
 /// The labels of [`ACCESSORS`], in order, for a census printed by a caller.
 pub const ACCESSOR_LABELS: [&str; 2] = [ACCESSORS[0].label, ACCESSORS[1].label];
@@ -276,45 +361,63 @@ pub const A_HEAD_LEN: usize = 14;
 /// instruction).
 const A_DISP_AT: usize = 6;
 const A_RIP_AT: usize = 10;
-/// How far into an accessor function its head may start. 0x30 or 0x31 on
-/// every copy on 26636972 (24 and 127 of them).
+/// How far into an accessor function its head may start. 0x66 to 0x71 on
+/// 26949954 (0x69 in 69 of the 139, 0x6A in 44, 0x68 in 22).
 pub const HEAD_WINDOW: usize = 0x80;
 
-/// The getter's slot load and bounds check, `mov rcx,[rip+slot]; cmp
-/// r8d,[rcx+0x28]`: the one pattern the scan walks the image for. Exactly
-/// [`CENSUS_GETTERS`] hits on 26636972, every one a getter.
-pub const GETTER_PATTERN: &str = "48 8B 0D ?? ?? ?? ?? 44 3B 41 28";
-/// Offset of the slot load's disp32 and of the next instruction (its RIP).
-const GETTER_DISP_AT: usize = 3;
-const GETTER_RIP_AT: usize = 7;
-/// Length of [`GETTER_PATTERN`]; the `call` is searched for after it.
-const GETTER_LEN: usize = 11;
-/// How far past the start of the slot load the getter's `call` to its accessor
-/// may sit. 0x26 to 0x37 bytes in on 26636972 (0x37 in 142 of the 159). The
-/// first `E8` byte is not always the call (in `gimmickinfo`'s getter one sits
-/// inside a disp32 0x11 bytes in), so every `E8` in the window is tried in
-/// order and the first that lands on an accessor head is taken.
-pub const CALL_WINDOW: usize = 0x60;
+/// The getter's prologue and bounds check: `mov [rsp+8],rbx; mov
+/// [rsp+0x18],rbp; mov [rsp+0x20],rsi; push rdi; sub rsp,0x30; mov ebp,edx;
+/// mov rsi,rcx; cmp edx,[rcx+0x20]`, the two register moves wildcarded. The
+/// compare is the record count at [`crate::manager::MGR_COUNT`]. Exactly
+/// [`CENSUS_GETTERS`] hits on 26949954, every one a getter.
+pub const GETTER_PATTERN: &str =
+    "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30 8B ?? 48 8B ?? 3B 51 20";
+/// Length of [`GETTER_PATTERN`]; the entry-layout code and the `call` are
+/// searched for after it.
+const GETTER_LEN: usize = 28;
+/// How far past the start of a getter its `call` to the accessor may sit.
+/// 0xC0 to 0xCB on 26949954 (0xCB in 113 of the 139). Every `E8` in the
+/// window is tried in order and the first that lands on an accessor head is
+/// taken: the getter makes three other calls before it.
+pub const CALL_WINDOW: usize = 0x100;
 
-/// Getters on 26636972: one per [`GETTER_PATTERN`] hit, 2 to 4 sharing an
-/// accessor for a few tables.
-pub const CENSUS_GETTERS: usize = 159;
-/// Accessor functions on 26636972, per [`ACCESSORS`] encoding: 131 `lea`, 20
-/// `mov`, 151 tables in all, each passing a different name.
-pub const CENSUS_SITES: [usize; 2] = [131, 20];
+/// A caller handing a getter its manager: `mov rcx,[rip+slot]; call rel32`.
+/// The second pattern of the scan's one walk; each hit whose call lands on a
+/// getter is one vote for that getter's slot.
+pub const CALL_PATTERN: &str = "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ??";
+/// Offset of the slot load's disp32 and of the next instruction (its RIP),
+/// and of the call's rel32 and the end of the pair.
+const CALL_SLOT_DISP_AT: usize = 3;
+const CALL_SLOT_RIP_AT: usize = 7;
+const CALL_REL_AT: usize = 8;
+const CALL_LEN: usize = 12;
+/// Fewest unanimous votes a slot is accepted on. On 26949954 three getters
+/// have no caller of that shape and two have one (`ValidScheduleAction`,
+/// `materialrelationinfo`), so 134 of the 139 settle; every vote cast is
+/// unanimous, and the tables the plugin reads have over a hundred each.
+pub const MIN_SLOT_VOTES: usize = 2;
 
-/// Cap on the getter hits collected. The real count is 159; a scan that hits
-/// this cap has stopped being a census and the error messages say so by
-/// printing the counts.
-const MAX_SITES: usize = 4096;
+/// Getters on 26949954: one per [`GETTER_PATTERN`] hit, one per lazy accessor.
+pub const CENSUS_GETTERS: usize = 139;
+/// Lazy accessor functions on 26949954, per [`ACCESSORS`] encoding: 122
+/// `lea`, 17 `mov`, 139 tables in all, each passing a different name.
+pub const CENSUS_SITES: [usize; 2] = [122, 17];
+/// [`CALL_PATTERN`] hits on 26949954 (`retarget census` prints the live
+/// count); the cost of the vote, kept in memory for one scan.
+pub const CENSUS_CALLS: usize = 25_489;
+
+/// Cap on the hits collected per pattern. The real counts are 139 and about
+/// 25,500; a scan that hits this cap has stopped being a census and the error
+/// messages say so by printing the counts.
+const MAX_SITES: usize = 1 << 20;
 
 /// How an accessor's file-load call gets its first argument, the instruction
 /// right after the head. The disp8 is carried but never constrained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessorTail {
-    /// `48 8D 4D d8`: `lea rcx,[rbp+d8]`, every copy on 26636972 (`d8` is
-    /// `0x40`). It was `lea rcx,[r11+0x10]` on 26345091 through 26480954 and
-    /// `lea rcx,[rsp+0x70]` before that.
+    /// `48 8D 4D d8`: `lea rcx,[rbp+d8]`, every lazy copy on 26949954 (`d8`
+    /// is `0x50`; `0x40` on 26636972). It was `lea rcx,[r11+0x10]` on
+    /// 26345091 through 26480954 and `lea rcx,[rsp+0x70]` before that.
     RbpDisp8(u8),
 }
 
@@ -333,9 +436,9 @@ pub fn parse_accessor_tail(b: &[u8]) -> Option<(AccessorTail, usize)> {
 /// for an image laid out by RVA).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccessorSite {
-    /// Offset of the head, the `xor r9d,r9d`.
+    /// Offset of the head, the `mov r9,[r9]`.
     pub at: usize,
-    /// Offset of the accessor function, the target of its getters' `call`.
+    /// Offset of the accessor function, the target of its getter's `call`.
     pub func: usize,
     /// The tail [`parse_accessor_tail`] read.
     pub tail: AccessorTail,
@@ -344,33 +447,66 @@ pub struct AccessorSite {
     pub call_at: usize,
 }
 
-/// One getter: where its slot load is, the slot it loads and the accessor
-/// function it calls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One getter: where it starts, the accessor function it calls, the entry
+/// layout it indexes and the votes its callers cast for its slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Getter {
-    /// Offset of the `mov rcx,[rip+slot]`.
+    /// Offset of the getter function, the [`GETTER_PATTERN`] hit.
     pub at: usize,
-    /// RVA of the manager slot.
-    pub slot: usize,
     /// Offset of the accessor function its `call` reaches.
     pub accessor: usize,
-    /// The manager entry layout the getter's own bounds-checked lookup
-    /// encodes ([`parse_getter_entries`]), `None` when it does not parse.
+    /// The manager entry layout the getter's own lookup encodes
+    /// ([`parse_getter_entries`]), `None` when it does not parse.
     pub entries: Option<EntryLayout>,
+    /// `(slot RVA, callers loading it)` over every [`CALL_PATTERN`] hit
+    /// whose call lands on this getter, most votes first.
+    pub votes: Vec<(usize, usize)>,
 }
 
-/// How a manager lays out its entries, as a getter indexes them: bytes per
-/// entry and where the parsed object pointer sits in one.
+impl Getter {
+    /// The slot this getter's callers agree on: unanimous, with at least
+    /// [`MIN_SLOT_VOTES`] votes.
+    pub fn slot(&self) -> Result<usize, String> {
+        match self.votes.as_slice() {
+            [(slot, n)] if *n >= MIN_SLOT_VOTES => Ok(*slot),
+            [(slot, n)] => Err(format!(
+                "the getter at +0x{:X} has {n} caller(s) loading slot +0x{slot:X}, fewer than {MIN_SLOT_VOTES}",
+                self.at
+            )),
+            [] => Err(format!(
+                "no `mov rcx,[rip+slot]; call` caller reaches the getter at +0x{:X}",
+                self.at
+            )),
+            many => Err(format!(
+                "the callers of the getter at +0x{:X} load {} different slots: {:x?}",
+                self.at,
+                many.len(),
+                many.iter().take(4).collect::<Vec<_>>()
+            )),
+        }
+    }
+
+    /// Total votes cast.
+    pub fn vote_count(&self) -> usize {
+        self.votes.iter().map(|&(_, n)| n).sum()
+    }
+}
+
+/// How a manager lays out its entries, as a getter indexes them: where the
+/// entries pointer sits in the manager, bytes per entry and where the parsed
+/// object pointer sits in one.
 ///
-/// 155 of the 159 getters on 26636972 read [`EntryLayout::MANAGER`] (24 bytes,
-/// object at `+8`: `lea r,[r8+r8*2]` ... `cmp qword [rax+r*8+8],0`); 4, for
-/// `AIEventTableInfo`, `NpcFriendlyInfo` and `characterappearanceindexinfo`,
-/// read 32 bytes with the object at `+0x10` (`shl r,5; add r,[rcx+0x20]; cmp
-/// qword [r+0x10],0`). The count at `+0x28` and the entries at `+0x20` are the
-/// same in all 159. [`crate::manager`] reads only the first layout, so the
-/// resolvers refuse a table whose getters encode any other.
+/// 138 of the 139 getters on 26949954 read [`EntryLayout::MANAGER`] (entries
+/// at `+0x18`, 48 bytes, object at `+0x20`: `lea r,[x*2]; add r,x; shl r,4;
+/// add r,[m+0x18]` ... `cmp qword [r+0x20],0`); one, `AIEventTableInfo`'s,
+/// reads 56 bytes with the object at `+0x28` (`imul r,x,0x38`).
+/// [`crate::manager`] reads only the first layout, so the resolvers refuse a
+/// table whose getter encodes any other. On 26636972 it was 155 getters at
+/// 24 bytes (object `+8`) and 4 at 32 (object `+0x10`), entries at `+0x20`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntryLayout {
+    /// Offset of the entries pointer inside the manager.
+    pub entries: usize,
     /// Bytes per entry.
     pub stride: usize,
     /// Offset of the parsed object pointer inside an entry.
@@ -379,54 +515,73 @@ pub struct EntryLayout {
 
 impl EntryLayout {
     /// The layout [`crate::manager`] reads.
-    pub const MANAGER: Self =
-        Self { stride: crate::manager::ENTRY_STRIDE, object: crate::manager::ENTRY_OBJECT };
+    pub const MANAGER: Self = Self {
+        entries: crate::manager::MGR_ENTRIES,
+        stride: crate::manager::ENTRY_STRIDE,
+        object: crate::manager::ENTRY_OBJECT,
+    };
 }
 
-/// `lea r64,[x+x*2]` at the start of `b`: REX.W, `8D`, ModRM mod 00 r/m 100,
-/// a SIB with scale 2 whose index and base are the same register.
-fn is_lea_times_3(b: &[u8]) -> bool {
-    matches!(b, [rex @ 0x48..=0x4F, 0x8D, m, sib, ..]
-        if m & 0xC7 == 0x04
-            && sib & 0xC0 == 0x40
-            && (sib >> 3) & 7 == sib & 7
-            && (rex >> 1) & 1 == rex & 1)
+/// The full register number of ModRM's r/m field under `rex`.
+fn modrm_rm(rex: u8, m: u8) -> u8 {
+    ((rex & 1) << 3) | (m & 7)
 }
 
-/// `shl r64,5` at the start of `b`: `48|49 C1 E0+r 05`.
-fn is_shl_5(b: &[u8]) -> bool {
-    matches!(b, [0x48 | 0x49, 0xC1, m, 0x05, ..] if m & 0xF8 == 0xE0)
+/// The full register number of ModRM's reg field under `rex`.
+fn modrm_reg(rex: u8, m: u8) -> u8 {
+    (((rex >> 2) & 1) << 3) | ((m >> 3) & 7)
 }
 
 /// The manager entry layout a getter's lookup encodes, read off `code`, the
-/// bytes from the end of its slot load and bounds check to its `call`.
+/// bytes from the end of its bounds check to its `call` to the accessor.
 ///
-/// The object offset is the disp8 of the first `cmp qword [m+d8],0` (`REX.W
-/// 83 /7 ib 00`, mod 01). The stride is 24 when that compare indexes by 8 off
-/// a `lea r,[x+x*2]` (a SIB with scale 8, or a base register a `lea` times 3
-/// fed), and 32 when its base came out of a `shl r,5` and no `lea` times 3
-/// precedes it. Anything else is `None`. Never panics.
+/// The entries offset is the disp8 of the first `add r64,[b+d8]` (`REX.W 03
+/// /r`, mod 01, no SIB); `r` is the entry register from there on. The object
+/// offset is the disp8 of the first `cmp qword [r+d8],0` after it. The stride
+/// is the `imm8` of an `imul r,x,imm8` before the `add`, or 48 for a `shl r,4`
+/// before it that a `lea` scaling by 2 (`[x*2]` or `[x+x*2]`) precedes.
+/// Anything else is `None`. Never panics.
 pub fn parse_getter_entries(code: &[u8]) -> Option<EntryLayout> {
     let tail = |i: usize| code.get(i..).unwrap_or_default();
-    let (at, sib, disp) = (0..code.len()).find_map(|i| match tail(i) {
-        [0x48..=0x4F, 0x83, m, sib, d, 0x00, ..] if m & 0xC0 == 0x40 && m & 0x38 == 0x38 && m & 7 == 4 => {
-            Some((i, Some(*sib), *d))
-        }
-        [0x48..=0x4F, 0x83, m, d, 0x00, ..] if m & 0xC0 == 0x40 && m & 0x38 == 0x38 && m & 7 != 4 => {
-            Some((i, None, *d))
+    let (at, reg, entries) = (0..code.len()).find_map(|i| match tail(i) {
+        [rex @ 0x48..=0x4F, 0x03, m, d, ..] if m >> 6 == 1 && m & 7 != 4 => {
+            Some((i, modrm_reg(*rex, *m), usize::from(*d)))
         }
         _ => None,
     })?;
     let before = code.get(..at)?;
-    let lea3 = (0..before.len()).any(|i| is_lea_times_3(before.get(i..).unwrap_or_default()));
-    let shl5 = (0..before.len()).any(|i| is_shl_5(before.get(i..).unwrap_or_default()));
-    let stride = match (sib, lea3, shl5) {
-        (Some(sib), true, _) if sib & 0xC0 == 0xC0 => 24,
-        (None, true, false) => 24,
-        (None, false, true) => 32,
+    let at_before = |i: usize| before.get(i..).unwrap_or_default();
+    let imul = (0..before.len()).find_map(|i| match at_before(i) {
+        [rex @ 0x48..=0x4F, 0x6B, m, imm, ..] if m >> 6 == 3 && modrm_reg(*rex, *m) == reg => {
+            Some(usize::from(*imm))
+        }
+        _ => None,
+    });
+    let shl4 = (0..before.len()).find(|&i| {
+        matches!(at_before(i), [rex @ 0x48..=0x4F, 0xC1, m, 0x04, ..]
+            if m >> 6 == 3 && (m >> 3) & 7 == 4 && modrm_rm(*rex, *m) == reg)
+    });
+    let lea2 = |end: usize| {
+        (0..end).any(|i| {
+            matches!(at_before(i), [rex @ 0x48..=0x4F, 0x8D, m, sib, ..]
+                if m & 7 == 4 && m >> 6 == 0 && sib >> 6 == 1 && modrm_reg(*rex, *m) == reg)
+        })
+    };
+    let stride = match (imul, shl4) {
+        (Some(s), None) => s,
+        (None, Some(s)) if lea2(s) => 48,
         _ => return None,
     };
-    Some(EntryLayout { stride, object: usize::from(disp) })
+    let after = code.get(at..)?;
+    let object = (0..after.len()).find_map(|i| match after.get(i..).unwrap_or_default() {
+        [rex @ 0x48..=0x4F, 0x83, m, d, 0x00, ..]
+            if m >> 6 == 1 && (m >> 3) & 7 == 7 && m & 7 != 4 && modrm_rm(*rex, *m) == reg =>
+        {
+            Some(usize::from(*d))
+        }
+        _ => None,
+    })?;
+    Some(EntryLayout { entries, stride, object })
 }
 
 /// How the index reaches `r8d` inside a loader call, when it is set there at
@@ -435,13 +590,13 @@ pub fn parse_getter_entries(code: &[u8]) -> Option<EntryLayout> {
 pub enum IndexLoad {
     /// Nothing between `lea r9` and `mov rdx`.
     None,
-    /// `44|45 0F B7 C0+r`: `movzx r8d,r16`, 126 copies on 26636972 (124 of
-    /// the 149 whose call reaches a loader).
+    /// `44|45 0F B7 C0+r`: `movzx r8d,r16`, 113 of the 137 resolved loader
+    /// calls on 26949954.
     Movzx,
     /// `44|45 0F B6 C0+r`: `movzx r8d,r8b`, 1 copy.
     MovzxByte,
-    /// `44|45 8B C0+r`: `mov r8d,r32`, the tables indexed by a full `u32`, 24
-    /// copies.
+    /// `44|45 8B C0+r`: `mov r8d,r32`, the tables indexed by a full `u32`, 23
+    /// copies on 26949954.
     Mov,
 }
 
@@ -451,7 +606,7 @@ pub struct LoaderCall {
     /// What sits between the `lea r9` and the `mov rdx`.
     pub index: IndexLoad,
     /// The disp8 of `lea r9,[rbp+d8]`: where the stream object starts in the
-    /// accessor's frame (`-0x30` on every copy on 26636972).
+    /// accessor's frame (`-0x30` on every copy on 26949954 and 26636972).
     pub r9_disp: i8,
     /// Offset of the call's `E8` from the start of the parsed bytes; the
     /// rel32 follows it.
@@ -495,41 +650,72 @@ pub fn parse_loader_call(b: &[u8]) -> Option<LoaderCall> {
 }
 
 /// How far past the accessor's file-load `E8` a loader call may **start**.
-/// Measured on 26636972 over all 151 accessors: 0x7A or 0x7B (the `lea r9`
-/// 140 or 141 bytes past the head). The 0x74..0x7E of 26345091 through
-/// 26480954 set it at 0xC0, and it stays there.
+/// Measured on 26949954 over all 139 accessors: 0x88 (138) or 0x95 (1). It
+/// was 0x7A or 0x7B on 26636972 and 0x74..0x7E on 26345091 through 26480954.
 pub const B_WINDOW: usize = 0xC0;
 
 /// Where the loader's fourth argument, the stream object, keeps the three
-/// fields the gatherer reads: the raw table body's address, its size and the
-/// cursor parked at the start of the record being loaded. Offsets within the
-/// stream object, which lives in the accessor's frame at `[rbp+r9_disp]`
-/// (`[rsp+r9_disp]` through 26480954).
+/// fields the gatherer reads: the buffer's address, its size and the cursor.
+/// Offsets within the stream object, which lives in the accessor's frame at
+/// `[rbp+r9_disp]` (`[rsp+r9_disp]` through 26480954).
 ///
 /// `(0x10, 0x18, 0x1c)` through 25477059 (and, unmeasured, 26345091 and
-/// 26356046); `(0x20, 0x28, 0x2c)` on 26361232, where the object grew by 0x10
-/// in front of the buffer pointer (two new zeroed qwords at `+0x10`/`+0x18`).
-/// That move left the gatherer silently inert for one build, which is why the
-/// layout is now read off the accessor's own fill sequence
+/// 26356046); `(0x20, 0x28, 0x2c)` since 26361232, where the object grew by
+/// 0x10 in front of the buffer pointer (two new zeroed qwords at
+/// `+0x10`/`+0x18`). That move left the gatherer silently inert for one build,
+/// which is why the layout is read off the accessor's own fill sequence
 /// ([`parse_stream_fill`]) rather than assumed.
+///
+/// Through 26636972 the buffer was the whole table body and the cursor the
+/// record's file offset. On 26949954 the lazy accessor's fill makes the
+/// buffer the one record being loaded, the size its size and the cursor 0
+/// ([`CursorFill`]), but the loader is also reached at boot with the old
+/// whole-table shape at these same offsets (seen in game 2026-11-29), so a
+/// hook has to read both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamLayout {
-    /// `ptr`, the raw table body.
+    /// `ptr`, the buffer.
     pub buf: u32,
-    /// `u32`, the table body's size.
+    /// `u32`, the buffer's size.
     pub size: u32,
-    /// `u32`, the record being loaded's file offset at hook time.
+    /// `u32`, the read cursor at hook time.
     pub cursor: u32,
 }
 
 impl StreamLayout {
     /// The layout through build 25477059.
     pub const OLD: Self = Self { buf: 0x10, size: 0x18, cursor: 0x1C };
-    /// The layout since build 26361232, unchanged on 26636972.
+    /// The layout since build 26361232, unchanged on 26636972 and 26949954.
     pub const NEW: Self = Self { buf: 0x20, size: 0x28, cursor: 0x2C };
     /// Every layout seen so far, newest first: what a runtime probe tries when
     /// the fill sequence does not parse.
     pub const KNOWN: [Self; 2] = [Self::NEW, Self::OLD];
+}
+
+/// Where the stream's cursor comes from, as the fill sequence stores it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorFill {
+    /// A dword load and store, `mov eax,[entry+d8]; mov [rbp+d8],eax`: the
+    /// record's file offset in a whole-table buffer. Through 26636972 at
+    /// every site the scan walks; on 26949954 at none of them, though a
+    /// stream of this shape still reaches the loader at boot from a path the
+    /// scan does not walk.
+    FileOffset,
+    /// A plain register store, `mov [rbp+d8],r32`, of a register the
+    /// accessor zeroed: the cursor starts at 0 in a one-record buffer. On
+    /// 26949954 (`mov [rbp-0x4],edi`, `edi` from `xor edi,edi`). The register
+    /// being zero is not provable from the fill alone; the hook checks the
+    /// live cursor is 0 (or, for a whole-table stream, the entry's offset).
+    /// This says what *this accessor* fills, not what every call of the
+    /// loader is handed.
+    Register,
+}
+
+/// What [`parse_stream_fill`] read: the offsets, and what the cursor holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamFill {
+    pub layout: StreamLayout,
+    pub cursor: CursorFill,
 }
 
 /// `mov rax,[base]` with no displacement: an optional REX (`48`, or `49` for
@@ -571,26 +757,40 @@ fn rbp_store(b: &[u8], wide: bool) -> Option<i8> {
     }
 }
 
+/// `mov [rbp+d8],r32` for any register (`[40..47] 89 /r`, mod 01, r/m 101):
+/// `(disp8, length)`. A REX.W store is a qword and not this.
+fn rbp_dword_store(b: &[u8]) -> Option<(i8, usize)> {
+    match b {
+        [0x40..=0x47, 0x89, m, d, ..] if m & 0xC7 == 0x45 => Some((*d as i8, 4)),
+        [0x89, m, d, ..] if m & 0xC7 == 0x45 => Some((*d as i8, 3)),
+        _ => None,
+    }
+}
+
 /// Read the stream layout off the instructions that fill the stream object,
 /// as the accessor emits them between its file-load call and the loader call.
-/// The `gimmickinfo` copy on 26636972:
+/// The tail of the `gimmickinfo` copy on 26949954:
 ///
 /// ```text
-/// 48 8B 5D 58     mov rbx,[rbp+0x58]       ; the holder
+/// 48 8B 5D 40     mov rbx,[rbp+0x40]       ; the holder
 /// 48 8B 03        mov rax,[rbx]            ; holder -> buffer
 /// 48 89 45 F0     mov [rbp-0x10],rax       ; buf = d8 - r9_disp
 /// 8B 43 0C        mov eax,[rbx+0xc]        ; same holder
 /// 89 45 F8        mov [rbp-0x8],eax        ; size
-/// 44 89 6D FC     mov [rbp-0x4],r13d       ; (cursor zeroed first)
-/// 8B 42 04        mov eax,[rdx+0x4]        ; entry[idx].file_offset
-/// 89 45 FC        mov [rbp-0x4],eax        ; cursor
+/// 89 7D FC        mov [rbp-0x4],edi        ; cursor = edi, zeroed at entry
 /// ```
 ///
-/// The stores are the same in every copy; the loads are register-allocated
-/// per copy, so the holder may be any base register without a SIB or RIP
-/// operand, and the cursor may come through `[r+d8]` or a SIB `[b+i+d8]`. The
-/// size is the one `mov eax,[holder+0xC]; mov [rbp+d8],eax` pair, the cursor
-/// the one other such pair. Through 26480954 the stores were rsp-relative
+/// and on 26636972, the same up to the cursor, which was zeroed and then
+/// loaded from the entry: `44 89 6D FC  mov [rbp-0x4],r13d; 8B 42 04  mov
+/// eax,[rdx+0x4]; 89 45 FC  mov [rbp-0x4],eax`.
+///
+/// The loads are register-allocated per copy, so the holder may be any base
+/// register without a SIB or RIP operand. The buffer is the one holder load
+/// followed by a qword store; the size the one `mov eax,[holder+0xC]; mov
+/// [rbp+d8],eax` pair. The cursor is the one other dword field of the object
+/// stored into (`mov [rbp+d8],r32`): [`CursorFill::FileOffset`] when one of
+/// its stores is a `mov eax,[r+d8]` load-and-store pair, else
+/// [`CursorFill::Register`]. Through 26480954 the stores were rsp-relative
 /// (`mov [rsp+d8],rax`, `48 89 44 24 d8`); that form is no longer read.
 ///
 /// `code` is the bytes from the end of the accessor's file-load call to the
@@ -598,7 +798,7 @@ fn rbp_store(b: &[u8], wide: bool) -> Option<i8> {
 /// `lea r9,[rbp+d8]`, where the stream object starts. Each field must be found
 /// exactly once, and each store must land at or past `r9_disp`. `None` for
 /// anything else. Never panics.
-pub fn parse_stream_fill(code: &[u8], r9_disp: i8) -> Option<StreamLayout> {
+pub fn parse_stream_fill(code: &[u8], r9_disp: i8) -> Option<StreamFill> {
     let field = |d: i8| -> Option<u32> { u32::try_from(i32::from(d) - i32::from(r9_disp)).ok() };
     let tail = |i: usize| code.get(i..).unwrap_or_default();
 
@@ -615,6 +815,7 @@ pub fn parse_stream_fill(code: &[u8], r9_disp: i8) -> Option<StreamLayout> {
         }
     }
     let (holder, buf_d) = buf?;
+    let buf_f = field(buf_d)?;
 
     // Every dword load-and-store pair, identified by where its store sits: a
     // disp8 of 0x40..0x47 just before a load also reads as a REX prefix, and
@@ -630,15 +831,34 @@ pub fn parse_stream_fill(code: &[u8], r9_disp: i8) -> Option<StreamLayout> {
             _ => pairs.push((i + n, reg, disp, d)),
         }
     }
-    // The size off the same holder at +0xC; the cursor is the one other pair.
-    let (sizes, cursors): (Vec<_>, Vec<_>) =
-        pairs.iter().partition(|&&(_, reg, disp, _)| reg == holder && disp == 0x0C);
-    match (sizes.as_slice(), cursors.as_slice()) {
-        ([(_, _, _, s)], [(_, _, _, c)]) => {
-            Some(StreamLayout { buf: field(buf_d)?, size: field(*s)?, cursor: field(*c)? })
+    // The size off the same holder at +0xC, exactly once.
+    let sizes: Vec<i8> =
+        pairs.iter().filter(|&&(_, reg, disp, _)| reg == holder && disp == 0x0C).map(|p| p.3).collect();
+    let [size_d] = sizes.as_slice() else { return None };
+    let size_f = field(*size_d)?;
+
+    // Every other dword store into the object: the cursor's field must be
+    // the one left, however many times it is stored.
+    let mut others: Vec<u32> = Vec::new();
+    for i in 0..code.len() {
+        // `89 /r` right after a REX.W byte is the tail of a qword store
+        // (`mov [rbp-0x18],rdi`, `48 89 7D E8`), not a dword store of its own.
+        if i > 0 && matches!(code.get(i - 1), Some(0x48..=0x4F)) && code.get(i) == Some(&0x89) {
+            continue;
         }
-        _ => None,
+        let Some((d, _)) = rbp_dword_store(tail(i)) else { continue };
+        let Some(f) = field(d) else { continue };
+        if f == size_f || (buf_f..buf_f + 8).contains(&f) || others.contains(&f) {
+            continue;
+        }
+        others.push(f);
     }
+    let [cursor_f] = others.as_slice() else { return None };
+    let loaded = pairs.iter().any(|&(_, reg, disp, d)| field(d) == Some(*cursor_f) && !(reg == holder && disp == 0x0C));
+    Some(StreamFill {
+        layout: StreamLayout { buf: buf_f, size: size_f, cursor: *cursor_f },
+        cursor: if loaded { CursorFill::FileOffset } else { CursorFill::Register },
+    })
 }
 
 /// What one candidate [`StreamLayout`] reads out of a live stream object.
@@ -651,16 +871,20 @@ pub struct StreamReading {
     pub cursor: Option<u32>,
 }
 
-/// Pick the one candidate layout a live stream validates, for when
-/// [`parse_stream_fill`] did not parse: its buffer pointer is non-null, its
-/// size is `1..=cap`, and its cursor equals `expected_cursor`
-/// (the record's manager entry, `entry[idx].file_offset`). Returns the winner and why it won, or why
-/// none did. Two candidates validating is an ambiguity, not a choice.
-pub fn choose_layout(
-    candidates: &[StreamReading],
-    expected_cursor: u32,
-    cap: u32,
-) -> Result<(StreamLayout, String), String> {
+/// Pick the one candidate layout a live one-record stream validates, for
+/// when [`parse_stream_fill`] did not parse: its buffer pointer is non-null,
+/// its size equals `expected_size` (the record's manager entry,
+/// `entry[idx].size`) and its cursor is 0. Returns the winner and why it won,
+/// or why none did. Two candidates validating is an ambiguity, not a choice.
+///
+/// Known gap since the first 26949954 launch: the first call there is a boot
+/// whole-table stream (size the table body's, cursor the record's offset),
+/// which this rule validates for no layout. It only matters if the fill
+/// parse fails, which it has not on this build.
+///
+/// Through 26636972 the rule was a size in `1..=cap` and a cursor equal to
+/// `entry[idx].file_offset`: the buffer was the whole table body then.
+pub fn choose_layout(candidates: &[StreamReading], expected_size: u32) -> Result<(StreamLayout, String), String> {
     let mut why_not = Vec::new();
     let mut winners = Vec::new();
     for r in candidates {
@@ -668,12 +892,12 @@ pub fn choose_layout(
         let verdict = match (r.buf, r.size, r.cursor) {
             (Some(0) | None, _, _) => Err("buffer pointer null or unreadable".to_string()),
             (_, None, _) | (_, _, None) => Err("size or cursor unreadable".to_string()),
-            (Some(_), Some(s), _) if s == 0 || s > cap => Err(format!("size 0x{s:X} not in 1..=0x{cap:X}")),
-            (Some(_), Some(_), Some(c)) if c != expected_cursor => {
-                Err(format!("cursor 0x{c:X} != entry[idx].file_offset 0x{expected_cursor:X}"))
+            (Some(_), Some(s), _) if s == 0 || s != expected_size => {
+                Err(format!("size 0x{s:X} != entry[idx].size 0x{expected_size:X}"))
             }
-            (Some(b), Some(s), Some(c)) => {
-                Ok(format!("buffer 0x{b:X} non-null, size 0x{s:X} in range, cursor 0x{c:X} matches entry[idx].file_offset"))
+            (Some(_), Some(_), Some(c)) if c != 0 => Err(format!("cursor 0x{c:X} is not 0")),
+            (Some(b), Some(s), Some(_)) => {
+                Ok(format!("buffer 0x{b:X} non-null, size 0x{s:X} matches entry[idx].size, cursor 0"))
             }
         };
         match verdict {
@@ -700,28 +924,29 @@ pub const ITEM_TABLE: &[u8] = b"iteminfo";
 /// The name the `FactionNode` accessor passes. Reachable only through the
 /// indirect (`mov r8`) encoding, so only [`resolve_manager_slot_based`] finds
 /// it. Its records carry the dispatch-mission ("faction operation")
-/// sub-records `desert-dispatch` reads. Slot `0x7248518` on 26636972.
+/// sub-records `desert-dispatch` reads. Slot `0x73F3BF8` on 26949954
+/// (`0x7248518` on 26636972).
 pub const FACTION_NODE_TABLE: &[u8] = b"FactionNode";
 /// The name the `dropsetinfo` accessor passes: the dispatch-mission reward
-/// table. A `lea` copy on 26636972 (slot `0x724AD60`); it was a `45 31 C9` +
-/// `lea` copy on 25477059, invisible to this module until the scan covered
-/// every encoding.
+/// table. A `lea` copy on 26949954 (slot `0x73F6468`; `0x724AD60` on
+/// 26636972); it was a `45 31 C9` + `lea` copy on 25477059, invisible to this
+/// module until the scan covered every encoding.
 pub const DROPSET_TABLE: &[u8] = b"dropsetinfo";
 /// The name the `buffinfo` accessor passes: the game's buff table, whose
 /// records carry the `BuffData` objects that move a drop rate. A `lea` copy;
-/// slot `0x724E130` on 26636972. Walked **read-only** by the dispatch
+/// slot `0x73FA5F0` on 26949954 (`0x724E130` on 26636972). Walked **read-only** by the dispatch
 /// subsystem's buff census (`DumpBuffs`), which writes nothing and installs
 /// nothing.
 pub const BUFF_TABLE: &[u8] = b"buffinfo";
 /// The name the `statusinfo` accessor passes: the stat table the buffs above
 /// name by row index, and where `AddMoneyDropRate` is a record rather than an
-/// enum value. Also a `lea` copy; slot `0x72463C8` on 26636972. Same census,
+/// enum value. Also a `lea` copy; slot `0x73F2228` on 26949954 (`0x72463C8` on 26636972). Same census,
 /// same read-only pass.
 pub const STATUS_TABLE: &[u8] = b"statusinfo";
 /// The name the `characterinfo` accessor passes: the species table, indexed by
 /// the `u16` row a creature's `ClientStatusActorComponent+0x30` holds. A `lea`
-/// copy, so the base-less scan reaches it; on 26636972 two getters call its
-/// accessor and both load slot `0x7246310`. Its accessor body was obfuscated
+/// copy, so the base-less scan reaches it; slot `0x73F2178` on 26949954
+/// (on 26636972 two getters called its accessor, both loading `0x7246310`). Its accessor body was obfuscated
 /// code on 26345091 and 26356046; only the slot is used here. Read-only, by
 /// `desert-harvest`'s species set.
 pub const CHARACTER_TABLE: &[u8] = b"characterinfo";
@@ -734,13 +959,21 @@ fn u64_at(b: &[u8], o: usize) -> Option<u64> {
     b.get(o..o.checked_add(8)?)?.try_into().ok().map(u64::from_le_bytes)
 }
 
-/// Which of the two record-header layouts a table uses.
+/// Which of the three record-header layouts a table uses.
 ///
 /// ```text
 /// KeyFirst   u32 key, u32 name_len, name, 0x00                     through 25477059
-/// NameFirst  u32 name_len, name, u32 key, 0x00, u32 path_len, path, through 26361232
+/// NameFirst  u32 name_len, name, u32 key, 0x00, u32 path_len, path, 26361232 through 26636972
+///            u8 flag (0 or 1)
+/// KeyOnly    u32 key, u32 index, 0x00, u32 path_len, path,         26949954
 ///            u8 flag (0 or 1)
 /// ```
+///
+/// 26949954 moved the name out of the record and into the table's header file
+/// (`key, u32 name_len, name, u32 offset, u32 size` per record) and put the
+/// record's own index in the table after the key; every static-info table
+/// read on that build opens its records `key, u32 index, 0x00`. A `KeyOnly`
+/// [`RecordHeader::name`] is empty.
 ///
 /// On 26361232 every record of the 14210 in the table body is `NameFirst`:
 /// the name has no terminator, the key follows it, and a prefab path (all but
@@ -751,18 +984,21 @@ fn u64_at(b: &[u8], o: usize) -> Option<u64> {
 pub enum HeaderShape {
     KeyFirst,
     NameFirst,
+    KeyOnly,
 }
 
 /// The fixed part at the front of every record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordHeader {
     pub key: u32,
+    /// Empty on `KeyOnly`: the record no longer carries its name.
     pub name: String,
-    /// The prefab path, `NameFirst` only.
+    /// The prefab path, `NameFirst` and `KeyOnly`.
     pub path: Option<String>,
     pub shape: HeaderShape,
     /// Offset of the first byte past the whole header (the NUL on
-    /// `KeyFirst`, the flag byte on `NameFirst`): where the fields start.
+    /// `KeyFirst`, the flag byte on `NameFirst` and `KeyOnly`): where the
+    /// fields start.
     pub body: usize,
 }
 
@@ -819,20 +1055,47 @@ pub fn parse_header_as(rec: &[u8], shape: HeaderShape) -> Option<RecordHeader> {
             }
             Some(RecordHeader { key, name, path: Some(path), shape, body: flag + 1 })
         }
+        HeaderShape::KeyOnly => {
+            let key = u32_at(rec, 0)?;
+            // `+4` is the record's own index in the table; it is not checked
+            // here because a record is parsed without knowing where it sits.
+            if *rec.get(8)? != 0 {
+                return None;
+            }
+            let plen = u32_at(rec, 9)? as usize;
+            if !(1..=255).contains(&plen) {
+                return None;
+            }
+            let path = printable(rec, 13, plen)?;
+            if !path.starts_with('/') {
+                return None;
+            }
+            let flag = 13 + plen;
+            if *rec.get(flag)? > 1 {
+                return None;
+            }
+            Some(RecordHeader { key, name: String::new(), path: Some(path), shape, body: flag + 1 })
+        }
     }
 }
 
-/// The one shape the start of `rec` validates as, `None` when neither does or
-/// when both do (a `KeyFirst` key below 256 can read as a `NameFirst` name
-/// length; the full validation is what settles it, and a tie is not guessed).
+/// The one shape the start of `rec` validates as, `None` when none does or
+/// when more than one does (a `KeyFirst` key below 256 can read as a
+/// `NameFirst` name length; the full validation is what settles it, and a tie
+/// is not guessed). `KeyOnly` cannot tie with either: where `KeyFirst` wants
+/// a printable name it has a zero byte and a path length, and a `NameFirst`
+/// name would have to run through its index.
 pub fn detect_header_shape(rec: &[u8]) -> Option<HeaderShape> {
-    let kf = parse_header_as(rec, HeaderShape::KeyFirst).is_some();
-    let nf = parse_header_as(rec, HeaderShape::NameFirst).is_some();
-    match (kf, nf) {
-        (true, false) => Some(HeaderShape::KeyFirst),
-        (false, true) => Some(HeaderShape::NameFirst),
-        _ => None,
+    let mut found = None;
+    for shape in [HeaderShape::KeyFirst, HeaderShape::NameFirst, HeaderShape::KeyOnly] {
+        if parse_header_as(rec, shape).is_some() {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(shape);
+        }
     }
+    found
 }
 
 /// Parse a record header from the start of `rec`, in whichever shape it
@@ -843,105 +1106,85 @@ pub fn parse_header(rec: &[u8]) -> Option<RecordHeader> {
     parse_header_as(rec, detect_header_shape(rec)?)
 }
 
-/// Is there a well-formed output block at `at`?
-fn block_ok(rec: &[u8], at: usize) -> bool {
-    let end = match at.checked_add(BLOCK) {
-        Some(e) => e,
-        None => return false,
-    };
-    let b = match rec.get(at..end) {
-        Some(b) => b,
-        None => return false,
-    };
-    // b is exactly BLOCK long, so it converts to a fixed-size array and the
-    // compiler, not a runtime check, proves the constant offsets below.
-    let b: &[u8; BLOCK] = match b.try_into() {
-        Ok(b) => b,
-        Err(_) => return false,
-    };
-    if b[0] != 1 || b[58] != 0xFF || b[59] != 0xFF {
-        return false;
-    }
-    // The two copies of the item id must agree. Until 2026-09-12 this compared
-    // `PAD_AT` against `PAD_TAIL_AT` instead, believing them to be the item id,
-    // so what it really tested was that two runs of zeroes matched.
-    if b[ITEM_AT..ITEM_AT + 4] != b[ITEM_TAIL_AT..ITEM_TAIL_AT + 4] {
-        return false;
-    }
-    // And the two pads must agree, which the old check is kept as. It is not
-    // redundant and not cosmetic: measured over the whole 22 MB clean body,
-    // dropping it grows the detector's population from 573 lists / 896 blocks to
-    // 589 / 1038. The 16 extra lists are byte-for-byte the same shape (flag 1,
-    // `FF FF`, plausible item ids agreeing across `+1` and `+60`, 68-byte stride;
-    // `+61` and 69 bytes since 26636972, where 581 lists / 904 blocks pass)
-    // and differ only in that every one of their blocks carries a **nonzero**
-    // `u32` at `PAD_TAIL_AT` while `PAD_AT` is zero. That field is *not* the
-    // high half of a wide item id (that reading was checked and ruled out on
-    // 2026-09-12). It is the list entry's own key, `_dropTagNameHash`, which
-    // the parsed loop reads into `entry+0x08` (section 16.1), and records that
-    // share a value share a drop group. Reading it as a pad is right for every
-    // record the plugin edits and wrong in general. None of
-    // them is one of the 275 gather records the old offset pack edited; they are chests,
-    // dig sites and dungeon loot: `Temple_Chest_01` (key 16060036),
-    // `dff_chest_24` (16060043), `gimmick_item_dropset_treasurebox_01`
-    // (1005213), `clawmachine_capsule_01` (1007407), `Action_dig_01`
-    // (120040092), `gimmick_Dig_land_0001` (1005245), the
-    // `gimmick_abyssone_bridge_gate_*` set and `gimmick_marni_teleportation_*`.
-    // (An earlier revision of this comment named `player` and
-    // `UnnamedTrigger_0` here. Both are false headers: a backwards scan for a
-    // record start finds them because nested string fields use the same
-    // `u32 len, bytes, NUL` shape as a record name. `player` is preceded by the
-    // `u32` 1 and `UnnamedTrigger_0` by 0x01000000, neither a record key. See
-    // `docs/findings/2026-09-12-water-wells.md` section 7.)
-    // Whether they are gatherable outputs this mod
-    // ought to multiply is an open question and deliberately not answered here:
-    // this clause is what keeps the population exactly what it has always been,
-    // so the item-offset correction changes no yield anywhere.
-    if b[PAD_AT..PAD_AT + 4] != b[PAD_TAIL_AT..PAD_TAIL_AT + 4] {
-        return false;
-    }
-    let (min, max) = match (u64_at(b, MIN_AT), u64_at(b, MAX_AT)) {
-        (Some(a), Some(b)) => (a, b),
-        _ => return false,
-    };
-    min >= 1 && min <= max && max <= MAX_QTY
+/// Where one block sits in a record: its first byte, the start of its tail
+/// and one past its last byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Span {
+    start: usize,
+    tail: usize,
+    end: usize,
 }
 
-/// Is there a well-formed output list (a `u32 count` then `count` blocks) at
-/// `at`? Returns the count on success.
-fn list_at(rec: &[u8], at: usize) -> Option<u32> {
+/// Is there a well-formed output block at `at`, and where does it end?
+///
+/// The head must be the present flag `1`; the tail is the first position at
+/// least [`BLOCK_MIN_MIDDLE`] bytes past the head, at most [`BLOCK_MAX`] from
+/// the start, where `FF FF` is followed by the head's item id and by a pad
+/// equal to the head's. That tail's min and max must then satisfy `1 <= min
+/// <= max <=` [`MAX_QTY`], or there is no block here at all (the search does
+/// not go on past a tail that matched on identity).
+///
+/// Until 2026-09-12 the item check compared the two pads instead, believing
+/// them to be the item id, so what it really tested was that two runs of
+/// zeroes matched. The pad check is kept as well and is not cosmetic: on the
+/// 22 MB clean body of 25246367, dropping it grew the detector's population
+/// from 573 lists / 896 blocks to 589 / 1038, all 16 extra lists being chests,
+/// dig sites and dungeon loot whose every block carries a **nonzero** entry
+/// key at the tail pad (`Temple_Chest_01`, `dff_chest_24`,
+/// `gimmick_item_dropset_treasurebox_01`, `clawmachine_capsule_01`,
+/// `Action_dig_01`, `gimmick_Dig_land_0001`, the `gimmick_abyssone_bridge_gate_*`
+/// set and `gimmick_marni_teleportation_*`; `docs/findings/2026-09-12-water-wells.md`
+/// section 7). Whether those are gatherable outputs this mod ought to multiply
+/// is deliberately not answered here: this clause is what keeps the
+/// population what it has always been.
+fn block_at(rec: &[u8], at: usize) -> Option<Span> {
+    if rec.get(at) != Some(&1) {
+        return None;
+    }
+    let item = u32_at(rec, at.checked_add(ITEM_AT)?)?;
+    let pad = u32_at(rec, at.checked_add(PAD_AT)?)?;
+    let first = at.checked_add(BLOCK_HEAD + BLOCK_MIN_MIDDLE)?;
+    let last = at.checked_add(BLOCK_MAX - BLOCK_TAIL)?.min(rec.len().checked_sub(BLOCK_TAIL)?);
+    let tail = (first..=last).find(|&t| {
+        rec.get(t + TAIL_ENCHANT_AT..t + TAIL_ENCHANT_AT + 2) == Some(&[0xFF, 0xFF][..])
+            && u32_at(rec, t + TAIL_ITEM_AT) == Some(item)
+            && u32_at(rec, t + TAIL_PAD_AT) == Some(pad)
+    })?;
+    let (min, max) = (u64_at(rec, tail + TAIL_MIN_AT)?, u64_at(rec, tail + TAIL_MAX_AT)?);
+    (min >= 1 && min <= max && max <= MAX_QTY).then_some(Span { start: at, tail, end: tail + BLOCK_TAIL })
+}
+
+/// The blocks of a well-formed output list (a `u32 count` then `count`
+/// blocks, each starting where the last one ended) at `at`.
+fn list_blocks(rec: &[u8], at: usize) -> Option<Vec<Span>> {
     let count = u32_at(rec, at)?;
     if count == 0 || count > MAX_COUNT {
         return None;
     }
-    // The whole list has to fit, and every block in it has to check out.
-    let span = (count as usize).checked_mul(BLOCK)?;
-    let end = at.checked_add(4)?.checked_add(span)?;
-    if end > rec.len() {
-        return None;
+    let mut pos = at.checked_add(4)?;
+    let mut out = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let s = block_at(rec, pos)?;
+        pos = s.end;
+        out.push(s);
     }
-    for n in 0..count as usize {
-        if !block_ok(rec, at + 4 + n * BLOCK) {
-            return None;
-        }
-    }
-    Some(count)
+    Some(out)
 }
 
-/// `(offset of the u32 count, count)` for every valid output list in `rec`, in
-/// order.
+/// Every valid output list in `rec`, in order, with its blocks.
 ///
 /// Scans byte by byte (the lists are not at a fixed place in a record and the
 /// record's other fields are not parsed) and skips past a whole list once one
 /// matches, so lists never overlap.
-pub fn output_lists(rec: &[u8]) -> Vec<(usize, u32)> {
+fn lists(rec: &[u8]) -> Vec<(usize, Vec<Span>)> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i + 4 <= rec.len() {
-        match list_at(rec, i) {
-            Some(count) => {
-                out.push((i, count));
-                i += 4 + count as usize * BLOCK;
+        match list_blocks(rec, i) {
+            Some(blocks) => {
+                let end = blocks.last().map_or(i + 1, |b| b.end);
+                out.push((i, blocks));
+                i = end;
             }
             None => i += 1,
         }
@@ -949,17 +1192,23 @@ pub fn output_lists(rec: &[u8]) -> Vec<(usize, u32)> {
     out
 }
 
+/// `(offset of the u32 count, count)` for every valid output list in `rec`, in
+/// order. See [`block_at`] for what a valid block is.
+pub fn output_lists(rec: &[u8]) -> Vec<(usize, u32)> {
+    lists(rec).into_iter().map(|(at, b)| (at, b.len() as u32)).collect()
+}
+
 /// One resource-output block, read out rather than rewritten.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputBlock {
     /// Offset of the block's first byte inside the record slice this was read
-    /// from, so `offset + MIN_AT` / `offset + MAX_AT` are the two scalars
-    /// [`multiply`] would edit.
+    /// from.
     pub offset: usize,
-    /// The block's item id, taken from [`ITEM_TAIL_AT`], the copy the parsed
-    /// entry keeps at `entry+0x08`, which is what `desert_harvest::gatherer`'s live
-    /// re-apply cross-checks against. The signature has already proved it equal
-    /// to the copy at [`ITEM_AT`].
+    /// Offset of the block's `u64` minimum; the maximum follows it. These are
+    /// the two scalars [`multiply`] would edit.
+    pub min_at: usize,
+    /// The block's item id, taken from the tail's copy. The signature has
+    /// already proved it equal to the copy at [`ITEM_AT`].
     pub item: u32,
     /// The vanilla minimum, exactly as the table holds it.
     pub min: u64,
@@ -979,20 +1228,18 @@ pub struct OutputBlock {
 /// not the current one).
 pub fn output_blocks(rec: &[u8]) -> Vec<OutputBlock> {
     let mut out = Vec::new();
-    for (at, count) in output_lists(rec) {
-        for n in 0..count as usize {
-            let offset = at + 4 + n * BLOCK;
-            // `output_lists` only reports a list whose every block fits and
-            // passes the signature, so these three reads always succeed; the
-            // `else` is what keeps that from being an assumption.
+    for (_, blocks) in lists(rec) {
+        for s in blocks {
+            // `block_at` read all three already; the `else` is what keeps
+            // that from being an assumption.
             let (Some(item), Some(min), Some(max)) = (
-                u32_at(rec, offset + ITEM_TAIL_AT),
-                u64_at(rec, offset + MIN_AT),
-                u64_at(rec, offset + MAX_AT),
+                u32_at(rec, s.tail + TAIL_ITEM_AT),
+                u64_at(rec, s.tail + TAIL_MIN_AT),
+                u64_at(rec, s.tail + TAIL_MAX_AT),
             ) else {
                 continue;
             };
-            out.push(OutputBlock { offset, item, min, max });
+            out.push(OutputBlock { offset: s.start, min_at: s.tail + TAIL_MIN_AT, item, min, max });
         }
     }
     out
@@ -1018,11 +1265,10 @@ pub fn multiply(rec: &[u8], mult: u32) -> Vec<Edit> {
         return edits;
     }
     let m = mult as u64;
-    for (at, count) in output_lists(rec) {
-        for n in 0..count as usize {
-            let b = at + 4 + n * BLOCK;
-            for field in [MIN_AT, MAX_AT] {
-                let off = b + field;
+    for (_, blocks) in lists(rec) {
+        for s in blocks {
+            for field in [TAIL_MIN_AT, TAIL_MAX_AT] {
+                let off = s.tail + field;
                 if let Some(old) = u64_at(rec, off) {
                     edits.push(Edit { offset: off, old, new: old.saturating_mul(m) });
                 }
@@ -1117,7 +1363,8 @@ static LOGGED_REJECTED_TAIL: core::sync::atomic::AtomicBool =
 static LOGGED_ORPHANS: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
-/// Every getter and accessor function in one image.
+/// Every getter and accessor function in one image, and the votes for every
+/// getter's slot.
 ///
 /// Finding them depends on the image and **nothing else**: the table name is
 /// consulted only afterwards, to pick which accessor is the one wanted. So the
@@ -1127,17 +1374,17 @@ static LOGGED_ORPHANS: core::sync::atomic::AtomicBool =
 /// times at startup, 0.88 to 1.81 s of its boot measured over six launches on
 /// build 25246367.
 ///
-/// Scan once, resolve as often as wanted. The getters and sites are a few
-/// hundred entries, so keeping them costs nothing beside finding them again.
+/// Scan once, resolve as often as wanted. The walk carries both patterns, the
+/// getters' and the callers' ([`GETTER_PATTERN`], [`CALL_PATTERN`]), so the
+/// slot vote costs no second pass: its ~25,500 hits are reduced to the votes
+/// that land on one of the 139 getters during the scan and the rest dropped.
 ///
 /// The image base is part of the **scan**, not of each lookup: without one
 /// the `mov r8` encoding is unreadable (its name is only reachable through a
 /// VA), so its accessors are not kept and never appear in a census or an
-/// error. The looter resolves `iteminfo` and `gimmickinfo` without a base and
-/// declines it for exactly that reason. Through 26480954 the head was what the
-/// image walk searched for, so a base-less scan also walked for half as many
-/// patterns; since 26636972 the walk is for the getter in either case, and
-/// the base decides only which accessor functions are kept.
+/// error. The looter resolves `iteminfo`, `gimmickinfo` and `characterinfo`
+/// without a base and declines it for exactly that reason. The walk itself
+/// is the same either way.
 pub struct AccessorSites {
     /// The image these came from, as `(pointer, length)`. Checked on every
     /// lookup: a site is an offset into one particular image and means nothing
@@ -1153,16 +1400,18 @@ pub struct AccessorSites {
     /// why the census is filtered by the same flag rather than by emptiness.
     sites: [Vec<AccessorSite>; 2],
     /// Every getter whose call reached an accessor head, kept or not,
-    /// ascending by slot-load offset.
+    /// ascending by offset.
     getters: Vec<Getter>,
-    /// Getters whose slot would not resolve or whose calls reached no
-    /// accessor head, ascending.
+    /// Getters (their offsets) whose calls reached no accessor head,
+    /// ascending.
     orphans: Vec<usize>,
     /// Every head kept, recognised tail or not, ascending: where one
     /// accessor's loader-call search must stop.
     heads: Vec<usize>,
     /// Heads whose tail [`parse_accessor_tail`] did not recognise, ascending.
     rejected: Vec<usize>,
+    /// [`CALL_PATTERN`] hits the walk found, voting or not.
+    calls: usize,
 }
 
 /// One accessor site with everything the resolvers derive from it, for a
@@ -1175,21 +1424,22 @@ pub struct SiteReport {
     pub site: AccessorSite,
     /// RVA of the name the accessor passes, when it could be read.
     pub name_rva: Option<usize>,
-    /// `(offset of the first getter's slot load, RVA of the slot every getter
-    /// of this accessor loads)`.
+    /// `(offset of the getter, RVA of the slot its callers load)`.
     pub slot: Result<(usize, usize), String>,
-    /// How many getters call this accessor.
+    /// How many getters call this accessor (one on 26949954).
     pub getters: usize,
+    /// Votes cast for the slot, across those getters.
+    pub votes: usize,
     /// The entry layout those getters agree on, `None` if one does not parse
     /// or they disagree.
     pub entries: Option<EntryLayout>,
     /// `(offset of the loader call, its shape, RVA of its target)`. The target
     /// is known to open with [`LOADER_PREFIX`].
     pub loader: Result<(usize, LoaderCall, usize), String>,
-    /// The stream layout the fill sequence before that loader call encodes
+    /// What the fill sequence before that loader call encodes
     /// ([`parse_stream_fill`]); `None` without a loader call or a fill that
     /// parses.
-    pub stream: Option<StreamLayout>,
+    pub stream: Option<StreamFill>,
 }
 
 /// The one accessor head within the first [`HEAD_WINDOW`] bytes of `func`,
@@ -1211,8 +1461,8 @@ fn head_in(img: &[u8], func: usize, pats: &[Pattern; 2]) -> Option<(usize, usize
 }
 
 /// The accessor function the getter at `at` calls: the first `E8` within
-/// [`CALL_WINDOW`] of the slot load whose target has an accessor head, as
-/// `(function, encoding, head)`.
+/// [`CALL_WINDOW`] of its start whose target has an accessor head, as
+/// `(function, encoding, head, entry layout)`.
 fn follow_getter(
     img: &[u8],
     at: usize,
@@ -1238,38 +1488,60 @@ fn follow_getter(
 }
 
 impl AccessorSites {
-    /// Find every getter in `img` in **one** walk of it, follow each to its
-    /// accessor function, and keep one site per function: both encodings with
-    /// a base, the `lea` one without. A head whose tail is not a known shape
-    /// is kept out of the sites, counted in [`Self::rejected`] and logged
-    /// once; a getter that reaches no head is counted in [`Self::orphans`] and
-    /// logged once.
+    /// Find every getter in `img` and every caller handing one its manager, in
+    /// **one** walk of it; follow each getter to its accessor function, count
+    /// its callers' votes for its slot, and keep one site per function: both
+    /// encodings with a base, the `lea` one without. A head whose tail is not
+    /// a known shape is kept out of the sites, counted in [`Self::rejected`]
+    /// and logged once; a getter that reaches no head is counted in
+    /// [`Self::orphans`] and logged once.
     ///
     /// The only error is a malformed pattern constant, which is a bug in this
     /// file rather than anything about the image.
     pub fn scan(img: &[u8], image_base: Option<usize>) -> Result<Self, String> {
         let getter = Pattern::parse(GETTER_PATTERN).ok_or("the getter pattern is malformed")?;
+        let call = Pattern::parse(CALL_PATTERN).ok_or("the caller pattern is malformed")?;
         let parse = |t: &Accessor| {
             Pattern::parse(t.head).ok_or_else(|| format!("the accessor head \"{}\" is malformed", t.label))
         };
         let pats = [parse(&ACCESSORS[0])?, parse(&ACCESSORS[1])?];
+
+        let mut walk = crate::pattern::find_all_multi(&[getter, call], img, MAX_SITES).into_iter();
+        let getter_hits = walk.next().unwrap_or_default();
+        let call_hits = walk.next().unwrap_or_default();
 
         let mut getters = Vec::new();
         let mut orphans = Vec::new();
         // function -> (encoding, head), one entry per accessor however many
         // getters reach it.
         let mut funcs: std::collections::BTreeMap<usize, (usize, usize)> = Default::default();
-        for at in getter.find_all(img, MAX_SITES) {
-            let slot = disp32_at(img, at + GETTER_DISP_AT)
-                .and_then(|d| rip_target(at + GETTER_RIP_AT, d))
-                .filter(|&s| s < img.len());
-            match (slot, follow_getter(img, at, &pats)) {
-                (Some(slot), Some((func, enc, head, entries))) => {
-                    getters.push(Getter { at, slot, accessor: func, entries });
+        for &at in &getter_hits {
+            match follow_getter(img, at, &pats) {
+                Some((func, enc, head, entries)) => {
+                    getters.push(Getter { at, accessor: func, entries, votes: Vec::new() });
                     funcs.insert(func, (enc, head));
                 }
-                _ => orphans.push(at),
+                None => orphans.push(at),
             }
+        }
+
+        // The vote: every caller pair whose call lands on a getter.
+        let index: std::collections::HashMap<usize, usize> =
+            getters.iter().enumerate().map(|(i, g)| (g.at, i)).collect();
+        let mut tally: Vec<std::collections::BTreeMap<usize, usize>> = vec![Default::default(); getters.len()];
+        for &c in &call_hits {
+            let target = disp32_at(img, c + CALL_REL_AT).and_then(|rel| rip_target(c + CALL_LEN, rel));
+            let Some(&gi) = target.and_then(|t| index.get(&t)) else { continue };
+            let slot = disp32_at(img, c + CALL_SLOT_DISP_AT)
+                .and_then(|d| rip_target(c + CALL_SLOT_RIP_AT, d))
+                .filter(|&s| s < img.len());
+            if let (Some(slot), Some(t)) = (slot, tally.get_mut(gi)) {
+                *t.entry(slot).or_insert(0) += 1;
+            }
+        }
+        for (g, t) in getters.iter_mut().zip(tally) {
+            g.votes = t.into_iter().collect();
+            g.votes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         }
 
         let mut sites: [Vec<AccessorSite>; 2] = Default::default();
@@ -1325,6 +1597,7 @@ impl AccessorSites {
             orphans,
             heads,
             rejected,
+            calls: call_hits.len(),
         })
     }
 
@@ -1348,7 +1621,7 @@ impl AccessorSites {
     }
 
     /// How many sites each encoding has, in [`ACCESSOR_LABELS`] order. The
-    /// indirect encoding, without a base, is 0. [`CENSUS_SITES`] on 26636972.
+    /// indirect encoding, without a base, is 0. [`CENSUS_SITES`] on 26949954.
     pub fn counts(&self) -> [usize; 2] {
         let mut out = [0; 2];
         for (o, s) in out.iter_mut().zip(self.sites.iter()) {
@@ -1358,20 +1631,25 @@ impl AccessorSites {
     }
 
     /// Every getter whose call reached an accessor head, whichever encoding,
-    /// ascending. [`CENSUS_GETTERS`] of them on 26636972.
+    /// ascending. [`CENSUS_GETTERS`] of them on 26949954.
     pub fn getters(&self) -> &[Getter] {
         &self.getters
     }
 
-    /// Getters (their slot-load offsets) that reached no accessor head. Zero
-    /// on 26636972; anything else is the next codegen change arriving.
+    /// Getters (their offsets) that reached no accessor head. Zero on
+    /// 26949954; anything else is the next codegen change arriving.
     pub fn orphans(&self) -> &[usize] {
         &self.orphans
     }
 
-    /// Heads whose tail is not the known shape. Zero on 26636972.
+    /// Heads whose tail is not the known shape. Zero on 26949954.
     pub fn rejected(&self) -> &[usize] {
         &self.rejected
+    }
+
+    /// [`CALL_PATTERN`] hits the one walk found, about [`CENSUS_CALLS`].
+    pub fn call_hits(&self) -> usize {
+        self.calls
     }
 
     /// Every site with its slot, its name and its loader call, ascending by
@@ -1384,12 +1662,14 @@ impl AccessorSites {
             for site in list {
                 let loader = self.loader_call(img, site);
                 let stream = loader.as_ref().ok().and_then(|&(b, _, _)| stream_fill_at(img, site, b));
+                let mine = self.getters.iter().filter(|g| g.accessor == site.func);
                 out.push(SiteReport {
                     encoding,
                     site: *site,
                     name_rva: accessor_name_rva(img, site.at, t, self.image_base),
                     slot: self.slot_of(site.func),
-                    getters: self.getters.iter().filter(|g| g.accessor == site.func).count(),
+                    getters: mine.clone().count(),
+                    votes: mine.map(Getter::vote_count).sum(),
                     entries: self.entries_of(site.func),
                     loader,
                     stream,
@@ -1402,20 +1682,21 @@ impl AccessorSites {
     /// [`resolve_manager_slot_based`] against sites already found, and
     /// [`resolve_manager_slot`] when these were scanned without a base.
     ///
-    /// Refuses a table whose getters do not all encode
-    /// [`EntryLayout::MANAGER`]: a slot handed out here is read through
-    /// [`crate::manager`], and a 32-byte-entry manager read at 24 would be
-    /// every record but the first read from the wrong place.
+    /// Refuses a table whose getter does not encode [`EntryLayout::MANAGER`]:
+    /// a slot handed out here is read through [`crate::manager`], and a
+    /// 56-byte-entry manager read at 48 would be every record but the first
+    /// read from the wrong place.
     pub fn manager_slot(&self, img: &[u8], table: &[u8]) -> Result<usize, String> {
         let func = named_accessor(self, img, table)?.func;
         let (_, slot) = self.slot_of(func)?;
         match self.entries_of(func) {
             Some(EntryLayout::MANAGER) => Ok(slot),
             Some(l) => Err(format!(
-                "the getters of \"{}\" index {}-byte entries with the object at +0x{:X}, which \
-                 desert_core::manager does not read",
+                "the getter of \"{}\" indexes {}-byte entries at +0x{:X} with the object at +0x{:X}, \
+                 which desert_core::manager does not read",
                 String::from_utf8_lossy(table),
                 l.stride,
+                l.entries,
                 l.object
             )),
             None => Err(format!(
@@ -1425,16 +1706,19 @@ impl AccessorSites {
         }
     }
 
-    /// Every slot whose getters all encode [`EntryLayout::MANAGER`], ascending
-    /// and without repeats: the managers [`crate::manager`] may walk. For a
-    /// caller that reaches managers some other way than by table name (the
-    /// looter's RTTI census) and must not read a 32-byte one at 24.
+    /// Every slot whose getters all encode [`EntryLayout::MANAGER`] and whose
+    /// vote is settled, ascending and without repeats: the managers
+    /// [`crate::manager`] may walk. For a caller that reaches managers some
+    /// other way than by table name (the looter's RTTI census) and must not
+    /// read a 56-byte one at 48.
     pub fn readable_slots(&self) -> Vec<usize> {
-        let mut slots: Vec<usize> = self.getters.iter().map(|g| g.slot).collect();
+        let slotted: Vec<(usize, &Getter)> =
+            self.getters.iter().filter_map(|g| g.slot().ok().map(|s| (s, g))).collect();
+        let mut slots: Vec<usize> = slotted.iter().map(|&(s, _)| s).collect();
         slots.sort_unstable();
         slots.dedup();
         slots.retain(|&s| {
-            self.getters.iter().filter(|g| g.slot == s).all(|g| g.entries == Some(EntryLayout::MANAGER))
+            slotted.iter().filter(|&&(x, _)| x == s).all(|(_, g)| g.entries == Some(EntryLayout::MANAGER))
         });
         slots
     }
@@ -1447,25 +1731,26 @@ impl AccessorSites {
         layouts.all(|l| l == Some(first)).then_some(first)
     }
 
-    /// The slot every getter of the accessor function at `func` loads, as
-    /// `(first getter's slot-load offset, slot RVA)`. An error when no getter
-    /// calls it or when its getters disagree.
+    /// The slot the getters of the accessor function at `func` are handed,
+    /// as `(first getter's offset, slot RVA)`. An error when no getter calls
+    /// it, when a getter's vote is not settled or when two getters disagree.
     fn slot_of(&self, func: usize) -> Result<(usize, usize), String> {
         let mine: Vec<&Getter> = self.getters.iter().filter(|g| g.accessor == func).collect();
-        match mine.as_slice() {
-            [] => Err(format!("no getter calls the accessor function at +0x{func:X}")),
-            [first, rest @ ..] => {
-                if rest.iter().all(|g| g.slot == first.slot) {
-                    Ok((first.at, first.slot))
-                } else {
-                    Err(format!(
-                        "the {} getters of the accessor function at +0x{func:X} load different \
-                         slots: {:x?}",
-                        mine.len(),
-                        mine.iter().map(|g| (g.at, g.slot)).collect::<Vec<_>>()
-                    ))
-                }
-            }
+        let Some(first) = mine.first() else {
+            return Err(format!("no getter calls the accessor function at +0x{func:X}"));
+        };
+        let mut slots = Vec::new();
+        for g in &mine {
+            slots.push((g.at, g.slot()?));
+        }
+        let s0 = first.slot()?;
+        if slots.iter().all(|&(_, s)| s == s0) {
+            Ok((first.at, s0))
+        } else {
+            Err(format!(
+                "the {} getters of the accessor function at +0x{func:X} are handed different slots: {slots:x?}",
+                mine.len()
+            ))
         }
     }
 
@@ -1555,11 +1840,11 @@ fn accessors_naming(
     Ok(named)
 }
 
-/// How many accessors of each encoding are in `img`, as `"lea r8=131, ..."`,
-/// for the resolvers' error messages, plus the getter count and the
-/// rejected-tail and orphan-getter counts when there are any. A count that has
-/// drifted from [`CENSUS_SITES`] / [`CENSUS_GETTERS`] is the first thing to
-/// look at after a game update.
+/// How many accessors of each encoding are in `img`, as `"lea r8=122, ..."`,
+/// for the resolvers' error messages, plus the getter count, the caller-hit
+/// count and the rejected-tail and orphan-getter counts when there are any. A
+/// count that has drifted from [`CENSUS_SITES`] / [`CENSUS_GETTERS`] is the
+/// first thing to look at after a game update.
 fn accessor_census(sites: &AccessorSites) -> String {
     let mut s = ACCESSORS
         .iter()
@@ -1568,7 +1853,7 @@ fn accessor_census(sites: &AccessorSites) -> String {
         .map(|(t, hits)| format!("{}={}", t.label, hits.len()))
         .collect::<Vec<_>>()
         .join(", ");
-    s.push_str(&format!(", getters={}", sites.getters.len()));
+    s.push_str(&format!(", getters={}, callers={}", sites.getters.len(), sites.calls));
     if !sites.rejected.is_empty() {
         s.push_str(&format!(", unknown tail={}", sites.rejected.len()));
     }
@@ -1613,13 +1898,13 @@ fn named_accessor(
 ///
 /// `img` is the image laid out by RVA (`MainModule::bytes()` in the game, or
 /// [`crate::pe::file_to_image`] on the exe file). The result is an RVA, not a
-/// virtual address: callers add the module base themselves. On build 26636972
-/// this answers `0x7246370` for `iteminfo` and `0x7246398` for `gimmickinfo`
-/// (`0x71C1080` and `0x71C10A8` on 26480954).
+/// virtual address: callers add the module base themselves. On build 26949954
+/// this answers `0x73F21D8` for `iteminfo` and `0x73F2200` for `gimmickinfo`
+/// (`0x7246370` and `0x7246398` on 26636972).
 ///
-/// The slot is the one every getter of the named accessor function loads
-/// (see the module docs). Scans the image on every call. A caller resolving
-/// more than one table should hold an [`AccessorSites`] and call
+/// The slot is the one the callers of the named accessor's getter load (see
+/// the module docs). Scans the image on every call. A caller resolving more
+/// than one table should hold an [`AccessorSites`] and call
 /// [`AccessorSites::manager_slot`] instead.
 pub fn resolve_manager_slot(img: &[u8], table: &[u8]) -> Result<usize, String> {
     AccessorSites::scan(img, None)?.manager_slot(img, table)
@@ -1651,7 +1936,7 @@ pub fn resolve_manager_slot_based(
 /// `img` is the image laid out by RVA (`MainModule::bytes()` in the game, or
 /// [`crate::pe::file_to_image`] on the exe file) and `image_base` is the base
 /// it is (or would be) mapped at. Returns `image_base + rva` of the loader,
-/// which on build 26636972 is `image_base + 0x3DC7F0`.
+/// which on build 26949954 is `image_base + 0x3E7730`.
 ///
 /// This is what the gatherer hooks, and the table it wants is the only one
 /// it ever wants, so the name stays out of its call. [`resolve_record_loader_for`]
@@ -1702,11 +1987,12 @@ impl AccessorSites {
             .ok_or_else(|| format!("image base 0x{image_base:X} + rva 0x{rva:X} overflows"))
     }
 
-    /// The stream layout the accessor naming `table` fills in before its
+    /// What the accessor naming `table` fills into the stream before its
     /// loader call, read by [`parse_stream_fill`]. The gatherer asks for
     /// `gimmickinfo`'s at install time, before the hook goes in, so the hook
-    /// reads the stream at the offsets this build actually uses.
-    pub fn stream_layout(&self, img: &[u8], table: &[u8]) -> Result<StreamLayout, String> {
+    /// reads the stream at the offsets this build actually uses and knows
+    /// whether it holds one record.
+    pub fn stream_fill(&self, img: &[u8], table: &[u8]) -> Result<StreamFill, String> {
         let site = named_accessor(self, img, table)?;
         let (b, _, _) = self.loader_call(img, &site)?;
         stream_fill_at(img, &site, b).ok_or_else(|| {
@@ -1717,12 +2003,17 @@ impl AccessorSites {
             )
         })
     }
+
+    /// [`Self::stream_fill`]'s offsets alone.
+    pub fn stream_layout(&self, img: &[u8], table: &[u8]) -> Result<StreamLayout, String> {
+        self.stream_fill(img, table).map(|f| f.layout)
+    }
 }
 
 /// [`parse_stream_fill`] over the bytes between `site`'s file-load call (its
 /// `E8` and rel32) and the loader call at `b`, with the disp8 of the loader
 /// call's own `lea r9,[rbp+d8]` (`4C 8D 4D d8`, the byte at `b + 3`).
-fn stream_fill_at(img: &[u8], site: &AccessorSite, b: usize) -> Option<StreamLayout> {
+fn stream_fill_at(img: &[u8], site: &AccessorSite, b: usize) -> Option<StreamFill> {
     let r9_disp = *img.get(b.checked_add(3)?)? as i8;
     let code = img.get(site.call_at.checked_add(5)?..b)?;
     parse_stream_fill(code, r9_disp)
@@ -1801,9 +2092,27 @@ impl ParsedLayout {
     /// neighbouring headers of the record's other lists.
     pub const NEW: Self = Self { key: 0x10, head: Some(0x128), list: 0x0, count: 0x8, ..Self::OLD };
 
+    /// Build 26949954, derived offline and **confirmed in game 2026-11-29**
+    /// (`[live] parsed layout: key +0x8, list +0x128 -> +0x0, count +0x128 ->
+    /// +0x8, entry 16, block item +0x80, min +0x38, max +0x40 (probed against
+    /// 294 remembered records)`, then three re-apply passes with `0 skipped`;
+    /// the line says `probed` for a known layout too, since
+    /// [`probe_parsed_layout`] tries [`Self::KNOWN`] first and the caller logs
+    /// its answer in one format). Every
+    /// `*Info` record lost its 8-byte string key, so the deserializer
+    /// `+0x17EFF90` now stores the record's leading `u32` key at `+0x08` (its
+    /// first `mov [rdi+0x8],eax`), `staticInfoIndex` at `+0x0C` and
+    /// `isBlocked` at `+0x10`; `dropInfoDataList` is still at `+0x128`. The
+    /// `DropInfoData` block grew 0x18 bytes in front of its scalars (its three
+    /// condition fields became 8 bytes each, `analysis/field-offsets-26949954`):
+    /// `minValue` `+0x20` -> `+0x38`, `maxValue` `+0x28` -> `+0x40`, and the
+    /// item key (`keyRaw`, read into `[rsi+0x80]` by the block reader at
+    /// `+0x1D5B2A0`) `+0x68` -> `+0x80`.
+    pub const LAZY: Self = Self { key: 0x08, block_item: 0x80, block_min: 0x38, block_max: 0x40, ..Self::NEW };
+
     /// The layouts tried before the general probe, in order. The probe itself
     /// only searches inline headers (`head: None`).
-    pub const KNOWN: [Self; 2] = [Self::OLD, Self::NEW];
+    pub const KNOWN: [Self; 3] = [Self::OLD, Self::NEW, Self::LAZY];
 
     /// `key +0x8, list +0x278, count +0x280, ...` for an inline header, `key
     /// +0x10, list +0x128 -> +0x0, count +0x128 -> +0x8, ...` for one behind a
@@ -2783,23 +3092,38 @@ fn block_offsets(blocks: &[ProbedBlock]) -> Result<BlockCandidates, String> {
 mod tests {
     use super::*;
 
-    /// A block whose fields all check out.
-    ///
-    /// Until 2026-09-12 this wrote the item id at `+5` and `+64`, the two zero
-    /// pads, exactly as the constants then said, so every test below agreed
-    /// with the code about a layout neither of them shared with the game. That
-    /// is why `reads_the_item_id_at_the_offset_the_table_uses` spells the
-    /// offsets out as literals rather than reusing the constants.
+    /// A block whose fields all check out, in the shortest 26949954 shape:
+    /// all three conditions absent.
     fn block(item: u32, min: u64, max: u64) -> Vec<u8> {
-        let mut b = vec![0u8; BLOCK];
-        b[0] = 1;
-        b[ITEM_AT..ITEM_AT + 4].copy_from_slice(&item.to_le_bytes());
-        b[MIN_AT..MIN_AT + 8].copy_from_slice(&min.to_le_bytes());
-        b[MAX_AT..MAX_AT + 8].copy_from_slice(&max.to_le_bytes());
-        b[58] = 0xFF;
-        b[59] = 0xFF;
-        b[ITEM_TAIL_AT..ITEM_TAIL_AT + 4].copy_from_slice(&item.to_le_bytes());
+        block_with(item, min, max, &[0, 0, 0])
+    }
+
+    /// A block with `conds` as its three serialised conditions.
+    ///
+    /// Until 2026-09-12 the block builder wrote the item id at `+5` and `+64`,
+    /// the two zero pads, exactly as the constants then said, so every test
+    /// below agreed with the code about a layout neither of them shared with
+    /// the game. That is why `reads_the_item_id_at_the_offset_the_table_uses`
+    /// uses real bytes rather than this.
+    fn block_with(item: u32, min: u64, max: u64, conds: &[u8]) -> Vec<u8> {
+        let mut b = vec![1u8];
+        b.extend_from_slice(&item.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.push(0); // kind: an item
+        b.extend_from_slice(conds);
+        b.extend_from_slice(&0x5FEA_8821u32.to_le_bytes()); // tag
+        b.extend_from_slice(&[0; 16]); // percent, subPercent
+        b.extend_from_slice(&min.to_le_bytes());
+        b.extend_from_slice(&max.to_le_bytes());
+        b.extend_from_slice(&[0xFF, 0xFF]);
+        b.extend_from_slice(&item.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
         b
+    }
+
+    /// Where the tail starts in a block built by [`block_with`].
+    fn tail_of(conds: usize) -> usize {
+        BLOCK_HEAD + conds + 4 + 16
     }
 
     fn header(key: u32, name: &str) -> Vec<u8> {
@@ -2811,20 +3135,102 @@ mod tests {
         r
     }
 
-    /// Header, a 2-block list, some filler, a 1-block list.
+    /// Header, a 2-block list (the second with a present condition, so the
+    /// two differ in length), some filler, a 1-block list.
     fn record() -> (Vec<u8>, usize, usize) {
         let mut r = header(17030001, "mine_bluestone");
         r.extend_from_slice(&[0xAB; 16]); // fields we do not parse
         let l1 = r.len();
         r.extend_from_slice(&2u32.to_le_bytes());
         r.extend_from_slice(&block(101, 1, 3));
-        r.extend_from_slice(&block(102, 2, 8));
+        r.extend_from_slice(&block_with(102, 2, 8, &COND_17));
         r.extend_from_slice(&[0x00; 24]);
         let l2 = r.len();
         r.extend_from_slice(&1u32.to_le_bytes());
         r.extend_from_slice(&block(103, 5, 5));
         r.extend_from_slice(&[0x7F; 8]);
         (r, l1, l2)
+    }
+
+    /// `Dulse_01`'s three conditions on 26949954: one present (17 bytes after
+    /// its `1`), two absent.
+    const COND_17: [u8; 20] =
+        [0x01, 0x01, 0x03, 0xBD, 0x00, 0xE5, 0x84, 0xD7, 0xF1, 0x03, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x00, 0x00];
+
+    /// A `KeyOnly` header as 26949954 writes it: key, the record's index, a
+    /// zero, the prefab path, the flag.
+    fn ko_header(key: u32, index: u32, path: &str, flag: u8) -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&key.to_le_bytes());
+        r.extend_from_slice(&index.to_le_bytes());
+        r.push(0);
+        r.extend_from_slice(&(path.len() as u32).to_le_bytes());
+        r.extend_from_slice(path.as_bytes());
+        r.push(flag);
+        r
+    }
+
+    #[test]
+    fn parses_the_26949954_headers() {
+        // Record 0 of the 26949954 table body, byte for byte, plus the first
+        // field after the header.
+        let mut r0 = vec![0xBF, 0x52, 0x5D, 0x05, 0, 0, 0, 0, 0, 0x2C, 0, 0, 0];
+        r0.extend_from_slice(b"/object/cd_gimmick/gimmick_pivotactor.prefab");
+        r0.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x00]);
+        let h = parse_header(&r0).unwrap();
+        assert_eq!((h.key, h.name.as_str(), h.shape), (90002111, "", HeaderShape::KeyOnly));
+        assert_eq!(h.path.as_deref(), Some("/object/cd_gimmick/gimmick_pivotactor.prefab"));
+        assert_eq!(h.body, r0.len() - 4, "the body starts past the flag byte");
+        assert_eq!(detect_header_shape(&r0), Some(HeaderShape::KeyOnly));
+        assert_eq!(parse_header_as(&r0, HeaderShape::KeyFirst), None);
+        assert_eq!(parse_header_as(&r0, HeaderShape::NameFirst), None);
+        // The well, at its 26949954 index, and the one path not under /object.
+        let well = ko_header(1001081, 5923, "/object/cd_gimmick/00_common/well/gimmick_well_0001_parts01.prefab", 1);
+        assert_eq!(parse_header(&well).map(|h| (h.key, h.body, h.shape)), Some((1001081, well.len(), HeaderShape::KeyOnly)));
+        let flowers = ko_header(1012413, 17, "/character/prefab/6_object/tools/cd_gimmick_item_flowers_01.prefab", 0);
+        assert_eq!(parse_header(&flowers).map(|h| h.key), Some(1012413));
+    }
+
+    #[test]
+    fn key_only_edge_cases() {
+        let good = ko_header(1001081, 3, "/object/x.prefab", 0);
+        assert!(parse_header_as(&good, HeaderShape::KeyOnly).is_some());
+        for n in 0..good.len() {
+            assert_eq!(parse_header_as(&good[..n], HeaderShape::KeyOnly), None, "cut at {n}");
+        }
+        // The byte after the index must be zero, the flag 0 or 1, the path
+        // rooted, printable and 1..=255 long.
+        let mut bad = good.clone();
+        bad[8] = 1;
+        assert_eq!(parse_header_as(&bad, HeaderShape::KeyOnly), None);
+        let mut bad = good.clone();
+        *bad.last_mut().unwrap() = 2;
+        assert_eq!(parse_header_as(&bad, HeaderShape::KeyOnly), None);
+        assert_eq!(parse_header_as(&ko_header(1, 0, "object/x", 0), HeaderShape::KeyOnly), None);
+        assert_eq!(parse_header_as(&ko_header(1, 0, "/obj\x01", 0), HeaderShape::KeyOnly), None);
+        assert_eq!(parse_header_as(&ko_header(1, 0, "", 0), HeaderShape::KeyOnly), None);
+        assert!(parse_header_as(&ko_header(1, 0, &format!("/{}", "a".repeat(254)), 0), HeaderShape::KeyOnly).is_some());
+        assert_eq!(parse_header_as(&ko_header(1, 0, &format!("/{}", "a".repeat(255)), 0), HeaderShape::KeyOnly), None);
+    }
+
+    /// No real header of one shape validates as another: a `KeyOnly` record
+    /// has a zero and a path length where `KeyFirst` wants a printable name,
+    /// and `NameFirst` would need its name to run through the index.
+    #[test]
+    fn key_only_never_ties_with_the_other_shapes() {
+        for h in [
+            ko_header(1001081, 5923, "/object/cd_gimmick/00_common/well/gimmick_well_0001_parts01.prefab", 1),
+            ko_header(5, 0, "/o", 0),
+            ko_header(90002111, 0, "/object/cd_gimmick/gimmick_pivotactor.prefab", 1),
+        ] {
+            assert_eq!(detect_header_shape(&h), Some(HeaderShape::KeyOnly));
+            assert_eq!(parse_header_as(&h, HeaderShape::KeyFirst), None);
+            assert_eq!(parse_header_as(&h, HeaderShape::NameFirst), None);
+        }
+        let (kf, _, _) = record();
+        assert_eq!(parse_header_as(&kf, HeaderShape::KeyOnly), None);
+        let nf = nf_header("gimmick_well_0001_parts01", 1001081, "/object/w.prefab", 1);
+        assert_eq!(parse_header_as(&nf, HeaderShape::KeyOnly), None);
     }
 
     #[test]
@@ -2961,68 +3367,73 @@ mod tests {
     #[test]
     fn reads_every_block_of_every_list() {
         let (r, l1, l2) = record();
+        let b2 = l1 + 4 + BLOCK_MIN;
         assert_eq!(
             output_blocks(&r),
             vec![
-                OutputBlock { offset: l1 + 4, item: 101, min: 1, max: 3 },
-                OutputBlock { offset: l1 + 4 + BLOCK, item: 102, min: 2, max: 8 },
-                OutputBlock { offset: l2 + 4, item: 103, min: 5, max: 5 },
+                OutputBlock { offset: l1 + 4, min_at: l1 + 4 + tail_of(3), item: 101, min: 1, max: 3 },
+                OutputBlock { offset: b2, min_at: b2 + tail_of(COND_17.len()), item: 102, min: 2, max: 8 },
+                OutputBlock { offset: l2 + 4, min_at: l2 + 4 + tail_of(3), item: 103, min: 5, max: 5 },
             ]
         );
         assert!(output_blocks(&[]).is_empty());
         assert!(output_blocks(&[0xAB; 200]).is_empty());
     }
 
-    /// Where the item id actually lives, pinned as literals.
+    /// Where the item id and the scalars actually live, on real bytes.
     ///
-    /// Every other test here builds its blocks with `block`, so before
-    /// 2026-09-12 they all agreed with `ITEM_AT`/`ITEM_TAIL_AT` about a layout
-    /// four bytes off from the game's and none of them could have caught it.
-    /// This one writes the bytes by hand at the offsets measured over all 896
-    /// output blocks of build 25246367's clean table and never names the
-    /// constants, so it fails if either moves again. `peony_01`'s first block is
-    /// the real-world case, asserted against the fixture itself in
-    /// `crates/desert-core/tests/gimmick_real.rs`.
+    /// Every other test here builds its blocks with `block_with`, so they
+    /// agree with the constants by construction; before 2026-09-12 that kind
+    /// of agreement hid a layout four bytes off from the game's. This one is
+    /// `Dulse_01`'s first output block out of the 26949954 archive table, byte
+    /// for byte (76 bytes, one condition present), and never names the
+    /// constants. `peony_01`'s first block is asserted against the archive
+    /// table itself in `crates/desert-core/tests/gimmick_real.rs`.
     #[test]
     fn reads_the_item_id_at_the_offset_the_table_uses() {
-        let mut raw = vec![0u8; 4 + BLOCK];
-        raw[0] = 1; // the u32 count
-        let b = 4;
-        raw[b] = 1; // +0  flag
-        raw[b + 1..b + 5].copy_from_slice(&757_006u32.to_le_bytes()); // +1  item
-        // +5 .. +9 stays zero: the padding the constants used to point at.
-        raw[b + 42..b + 50].copy_from_slice(&4u64.to_le_bytes()); // +42 min
-        raw[b + 50..b + 58].copy_from_slice(&7u64.to_le_bytes()); // +50 max
-        raw[b + 58] = 0xFF;
-        raw[b + 59] = 0xFF;
-        // +60 stays zero: the byte 26636972 inserted.
-        raw[b + 61..b + 65].copy_from_slice(&757_006u32.to_le_bytes()); // +61 item
-        // +65 .. +69 stays zero: the other padding.
-
+        let dulse = "01 c2 44 0f 00 00 00 00 00 00 01 01 03 bd 00 e5 84 d7 f1 03 00 00 00 00 00 00 00 01 00 00 \
+            21 88 ea 5f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 \
+            07 00 00 00 00 00 00 00 ff ff c2 44 0f 00 00 00 00 00";
+        let mut raw = 1u32.to_le_bytes().to_vec();
+        raw.extend_from_slice(&hex_bytes(dulse));
+        assert_eq!(raw.len(), 4 + 76);
         assert_eq!(
             output_blocks(&raw),
-            vec![OutputBlock { offset: b, item: 757_006, min: 4, max: 7 }],
-            "peony_01's first block, byte for byte"
+            vec![OutputBlock { offset: 4, min_at: 4 + 50, item: 1_000_642, min: 4, max: 7 }],
+            "Dulse_01's first block, byte for byte"
         );
-        // And the two pads really are zero here, so the block that proves the
-        // item offsets is also the block that proves what is at +5 and +65.
-        assert_eq!(u32_at(&raw, b + 5), Some(0));
-        assert_eq!(u32_at(&raw, b + 65), Some(0));
-        assert_eq!(raw.len(), 4 + 69);
+        assert_eq!(multiply(&raw, 2).iter().map(|e| (e.offset, e.old, e.new)).collect::<Vec<_>>(), [(54, 4, 8), (62, 7, 14)]);
 
-        // The same bytes with the item id written where the constants used to
-        // say it was are not a block at all: the two "copies" are then zero and
-        // the two pads disagree.
+        // The same bytes with the item id written where the constants said
+        // until 2026-09-12 are not a block at all: the copies no longer agree.
         let mut wrong = raw.clone();
-        wrong[b + 1..b + 5].copy_from_slice(&0u32.to_le_bytes());
-        wrong[b + 5..b + 9].copy_from_slice(&757_006u32.to_le_bytes());
-        wrong[b + 61..b + 65].copy_from_slice(&0u32.to_le_bytes());
-        wrong[b + 65..b + 69].copy_from_slice(&757_006u32.to_le_bytes());
-        assert_eq!(
-            output_blocks(&wrong),
-            vec![OutputBlock { offset: b, item: 0, min: 4, max: 7 }],
-            "the old layout still parses, with item 0 - which is the bug"
-        );
+        wrong[5..9].copy_from_slice(&0u32.to_le_bytes());
+        wrong[9..13].copy_from_slice(&1_000_642u32.to_le_bytes());
+        assert!(output_blocks(&wrong).is_empty());
+    }
+
+    /// The tail is searched for, so a block's length is whatever its
+    /// conditions make it, and the next block starts where it ended.
+    #[test]
+    fn blocks_of_every_length_chain() {
+        for conds in [vec![0, 0, 0], COND_17.to_vec(), vec![1, 0xFF, 0xFF, 1, 2, 3, 4, 0, 0], vec![0x01; 200]] {
+            let b = block_with(9, 1, 2, &conds);
+            let mut r = 3u32.to_le_bytes().to_vec();
+            for _ in 0..3 {
+                r.extend_from_slice(&b);
+            }
+            let got = output_blocks(&r);
+            assert_eq!(got.len(), 3, "{} condition bytes", conds.len());
+            for (n, ob) in got.iter().enumerate() {
+                assert_eq!(ob.offset, 4 + n * b.len());
+                assert_eq!(ob.min_at, ob.offset + tail_of(conds.len()));
+            }
+        }
+        // A middle longer than the search reaches is no block.
+        let far = block_with(9, 1, 2, &vec![0x01; BLOCK_MAX]);
+        let mut r = 1u32.to_le_bytes().to_vec();
+        r.extend_from_slice(&far);
+        assert!(output_blocks(&r).is_empty());
     }
 
     /// The blocks and the edits are two views of the same thing, which is what
@@ -3037,11 +3448,12 @@ mod tests {
             let (Some(lo), Some(hi)) = (edits.get(n * 2), edits.get(n * 2 + 1)) else {
                 panic!("edit pair {n} missing")
             };
-            assert_eq!((lo.offset, lo.old), (b.offset + MIN_AT, b.min));
-            assert_eq!((hi.offset, hi.old), (b.offset + MAX_AT, b.max));
+            assert_eq!((lo.offset, lo.old), (b.min_at, b.min));
+            assert_eq!((hi.offset, hi.old), (b.min_at + 8, b.max));
             assert_eq!((lo.new, hi.new), (b.min * 7, b.max * 7));
             // Both copies of the item id agree, so either identifies the block.
             assert_eq!(u32_at(&r, b.offset + ITEM_AT), Some(b.item));
+            assert_eq!(u32_at(&r, b.min_at - TAIL_MIN_AT + TAIL_ITEM_AT), Some(b.item));
         }
     }
 
@@ -3050,27 +3462,12 @@ mod tests {
         let (mut r, l1, l2) = record();
         let edits = multiply(&r, 3);
         assert_eq!(edits.len(), 6, "3 blocks x (min, max)");
-        assert_eq!(
-            edits[0],
-            Edit { offset: l1 + 4 + MIN_AT, old: 1, new: 3 }
-        );
-        assert_eq!(
-            edits[5],
-            Edit { offset: l2 + 4 + MAX_AT, old: 5, new: 15 }
-        );
+        assert_eq!(edits[0], Edit { offset: l1 + 4 + tail_of(3), old: 1, new: 3 });
+        assert_eq!(edits[5], Edit { offset: l2 + 4 + tail_of(3) + 8, old: 5, new: 15 });
         assert_eq!(apply(&mut r, &edits), 6);
         // The lists still parse and now read back multiplied.
         assert_eq!(output_lists(&r), vec![(l1, 2), (l2, 1)]);
-        let after: Vec<(u64, u64)> = output_lists(&r)
-            .iter()
-            .flat_map(|&(at, c)| {
-                (0..c as usize).map(move |n| {
-                    let b = at + 4 + n * BLOCK;
-                    (b + MIN_AT, b + MAX_AT)
-                })
-            })
-            .map(|(a, b)| (u64_at(&r, a).unwrap(), u64_at(&r, b).unwrap()))
-            .collect();
+        let after: Vec<(u64, u64)> = output_blocks(&r).iter().map(|b| (b.min, b.max)).collect();
         assert_eq!(after, vec![(3, 9), (6, 24), (15, 15)]);
     }
 
@@ -3114,24 +3511,25 @@ mod tests {
             r
         };
         assert_eq!(output_lists(&good(&[block(9, 1, 8)], 1)), vec![(0, 1)]);
+        let t = tail_of(3);
 
         let mut b = block(9, 1, 8);
         b[0] = 0; // flag != 1
         assert!(output_lists(&good(&[b], 1)).is_empty());
 
         let mut b = block(9, 1, 8);
-        b[ITEM_TAIL_AT] = 0x0A; // the two copies of the item id disagree
+        b[t + TAIL_ITEM_AT] = 0x0A; // the two copies of the item id disagree
         assert!(output_lists(&good(&[b], 1)).is_empty());
 
         let mut b = block(9, 1, 8);
         b[ITEM_AT] = 0x0A; // ... either way round
         assert!(output_lists(&good(&[b], 1)).is_empty());
 
-        // The two pads have to agree too. Only this clause excludes the 16
-        // otherwise-identical lists in the clean body whose tail pad is nonzero,
-        // so a block that fails it must not be accepted.
+        // The two pads have to agree too. Only this clause excludes the
+        // otherwise-identical lists whose tail pad is nonzero, so a block that
+        // fails it must not be accepted.
         let mut b = block(9, 1, 8);
-        b[PAD_TAIL_AT] = 0x0A;
+        b[t + TAIL_PAD_AT] = 0x0A;
         assert!(output_lists(&good(&[b], 1)).is_empty(), "tail pad set, head pad zero");
         let mut b = block(9, 1, 8);
         b[PAD_AT] = 0x0A;
@@ -3140,14 +3538,14 @@ mod tests {
         // accepted, which is the honest statement of what it checks.
         let mut b = block(9, 1, 8);
         b[PAD_AT] = 0x0A;
-        b[PAD_TAIL_AT] = 0x0A;
+        b[t + TAIL_PAD_AT] = 0x0A;
         assert_eq!(output_lists(&good(&[b], 1)), vec![(0, 1)]);
 
         let mut b = block(9, 1, 8);
-        b[58] = 0xFE; // missing FF FF
+        b[t + TAIL_ENCHANT_AT] = 0xFE; // missing FF FF
         assert!(output_lists(&good(&[b], 1)).is_empty());
         let mut b = block(9, 1, 8);
-        b[59] = 0x00;
+        b[t + TAIL_ENCHANT_AT + 1] = 0x00;
         assert!(output_lists(&good(&[b], 1)).is_empty());
 
         assert!(output_lists(&good(&[block(9, 9, 8)], 1)).is_empty(), "min > max");
@@ -3242,86 +3640,114 @@ mod tests {
         ((to as i64 - from_end as i64) as i32).to_le_bytes()
     }
 
-    /// The `gimmickinfo` getter on build 26636972 (`+0x3DAC70`) up to and
-    /// including its `call` to the accessor, with the slot disp32 and the call
-    /// rel32 zeroed. Note the `E8` inside `mov rax,[rip+default]`'s disp32 at
-    /// `+0x19`: the scan must step over it.
-    const GETTER_26636972: &str = "48 83 ec 28 44 0f b7 01 48 8b 0d 00 00 00 00 44 3b 41 28 72 0c \
-        48 8b 05 fc e8 dd 06 48 83 c4 28 c3 48 8b 41 20 4b 8d 14 40 48 83 7c d0 08 00 48 89 5c 24 \
-        20 48 8d 1c d0 75 20 48 8d 54 24 30 e8 00 00 00 00";
-    /// Where the slot load sits in a getter, and where its `call` does.
-    const G_SLOT_AT: usize = 8;
-    const G_CALL_AT: usize = 0x3F;
+    /// The `gimmickinfo` getter on build 26949954 (`+0x3EAD20`) up to and
+    /// including its `call` to the accessor, with that call's rel32 zeroed.
+    /// Three other calls come before it (to `+0x2930CF0`, `+0x3E88B0` and the
+    /// lock's vtable), which the scan must step over.
+    const GETTER_26949954: &str = "48 89 5c 24 08 48 89 6c 24 18 48 89 74 24 20 57 48 83 ec 30 8b ea 48 8b f1 3b 51 20 \
+        0f 83 0e 01 00 00 48 8b 49 08 e8 a5 5f 54 02 84 c0 0f 84 fd 00 00 00 48 8d 3c 6d 00 00 00 00 48 03 fd \
+        48 c1 e7 04 48 03 7e 18 48 8b 46 08 80 78 18 00 0f 84 d6 00 00 00 80 78 20 00 0f 85 cc 00 00 00 80 78 \
+        21 00 0f 85 c2 00 00 00 e8 23 db ff ff 48 8b d8 48 89 44 24 20 c6 44 24 28 01 b8 01 00 00 00 f0 0f c1 \
+        43 08 ff c0 8b 4b 0c c1 e9 1f 84 c9 75 0f 83 f8 01 0f 94 c2 48 8b 03 48 8b cb ff 50 30 f7 43 0c 00 00 \
+        00 40 74 04 f0 ff 43 0c 48 8b 03 33 d2 48 8b cb ff 50 18 90 48 83 7f 20 00 75 1a 44 0f b7 c5 48 8d 54 \
+        24 48 48 8b ce e8 00 00 00 00";
+    /// Where its `call` to the accessor sits.
+    const G_CALL_AT: usize = 0xCB;
 
-    /// A 32-byte-entry getter on 26636972 (`+0x547D8F`, the same prologue in
-    /// front of its slot load at `+0x547D97`), up to and including its call,
-    /// slot disp32 and call rel32 zeroed.
-    const GETTER32_26636972: &str = "48 83 ec 28 44 0f b7 01 48 8b 0d 00 00 00 00 44 3b 41 28 72 0c \
-        48 8b 05 15 46 c7 06 48 83 c4 28 c3 48 89 5c 24 20 49 8b d8 48 c1 e3 05 48 03 59 20 48 83 7b \
-        10 00 75 20 48 8d 54 24 30 e8 00 00 00 00";
-    const G32_CALL_AT: usize = 0x3D;
+    /// `AIEventTableInfo`'s getter on 26949954 (`+0x1A0CE20`), the one
+    /// 56-byte-entry table: `imul rdi,rbp,0x38` and the object at `+0x28`.
+    const GETTER56_26949954: &str = "48 89 5c 24 08 48 89 6c 24 18 48 89 74 24 20 57 48 83 ec 30 8b ea 48 8b f1 3b 51 20 \
+        0f 83 03 01 00 00 48 8b 49 08 e8 a5 3e f2 00 84 c0 0f 84 f2 00 00 00 48 6b fd 38 48 03 7e 18 48 8b 46 08 \
+        80 78 18 00 0f 84 d6 00 00 00 80 78 20 00 0f 85 cc 00 00 00 80 78 21 00 0f 85 c2 00 00 00 e8 2e ba 9d fe \
+        48 8b d8 48 89 44 24 20 c6 44 24 28 01 b8 01 00 00 00 f0 0f c1 43 08 ff c0 8b 4b 0c c1 e9 1f 84 c9 75 0f \
+        83 f8 01 0f 94 c2 48 8b 03 48 8b cb ff 50 30 f7 43 0c 00 00 00 40 74 04 f0 ff 43 0c 48 8b 03 33 d2 48 8b \
+        cb ff 50 18 90 48 83 7f 28 00 75 1a 44 0f b7 c5 48 8d 54 24 48 48 8b ce e8 00 00 00 00";
+    const G56_CALL_AT: usize = 0xC0;
 
-    /// A 32-byte-entry getter at `at` loading `slot` and calling `func`.
-    fn put_getter32(img: &mut [u8], at: usize, slot: usize, func: usize) {
-        let mut g = hex_bytes(GETTER32_26636972);
-        let s = at + G_SLOT_AT;
-        g[G_SLOT_AT + 3..G_SLOT_AT + 7].copy_from_slice(&rel32(s + 7, slot));
-        g[G32_CALL_AT + 1..G32_CALL_AT + 5].copy_from_slice(&rel32(at + G32_CALL_AT + 5, func));
+    fn put_getter_text(img: &mut [u8], at: usize, text: &str, call_at: usize, func: usize) {
+        let mut g = hex_bytes(text);
+        assert_eq!(g.len(), call_at + 5);
+        g[call_at + 1..call_at + 5].copy_from_slice(&rel32(at + call_at + 5, func));
         put(img, at, &g);
     }
 
-    /// A getter at `at` loading `slot` and calling `func`.
-    fn put_getter(img: &mut [u8], at: usize, slot: usize, func: usize) {
-        let mut g = hex_bytes(GETTER_26636972);
-        let s = at + G_SLOT_AT;
-        g[G_SLOT_AT + 3..G_SLOT_AT + 7].copy_from_slice(&rel32(s + 7, slot));
-        g[G_CALL_AT + 1..G_CALL_AT + 5].copy_from_slice(&rel32(at + G_CALL_AT + 5, func));
-        put(img, at, &g);
+    /// A getter at `at` calling the accessor function `func`.
+    fn put_getter(img: &mut [u8], at: usize, func: usize) {
+        put_getter_text(img, at, GETTER_26949954, G_CALL_AT, func);
     }
 
-    /// The `gimmickinfo` accessor function's opening on 26636972, the 0x31
+    /// `n` callers at `at`, each `mov rcx,[rip+slot]; call getter`.
+    fn put_callers(img: &mut [u8], at: usize, n: usize, slot: usize, getter: usize) {
+        for i in 0..n {
+            let c = at + i * 12;
+            let mut b = vec![0x48, 0x8B, 0x0D];
+            b.extend_from_slice(&rel32(c + 7, slot));
+            b.push(0xE8);
+            b.extend_from_slice(&rel32(c + 12, getter));
+            put(img, c, &b);
+        }
+    }
+
+    /// The `gimmickinfo` accessor function's opening on 26949954, the 0x69
     /// bytes before its head.
-    const ACC_PROLOGUE_26636972: &str = "48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8b ec \
-        48 83 ec 60 45 0f b7 f0 48 8b fa 48 8b f1 45 33 ed 4c 89 6d 58 48 8d 45 58 48 89 44 24 20";
-    const HEAD_AT: usize = 0x31;
+    const ACC_PROLOGUE_26949954: &str = "48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 70 45 0f \
+        b7 f8 48 8b f2 4c 8b f1 4f 8d 14 7f 49 c1 e2 04 4c 03 51 18 33 ff 41 39 3a 75 07 89 3a e9 55 01 00 00 48 \
+        89 7d 40 41 0f b6 52 18 48 8b 41 08 48 8b 48 28 4c 8b 0c d1 48 8d 45 40 48 89 44 24 30 41 8b 42 10 89 44 \
+        24 28 41 8b 42 14 89 44 24 20";
+    const HEAD_AT: usize = 0x69;
 
     /// The same function from the end of its file-load call to its loader
-    /// call's `lea r9,[rbp-0x30]` (`+0x3E0D08` to `+0x3E0D7E`), byte for byte:
+    /// call's `lea r9,[rbp-0x30]` (`+0x3ED070` to `+0x3ED0F3`), byte for byte:
     /// the stream fill [`parse_stream_fill`] reads, at its tail.
+    const FILL_26949954: &str = "8b 45 50 85 c0 74 46 89 06 48 8b 5d 40 48 85 db 0f 84 fa 00 00 00 48 8b cb e8 22 25 \
+        23 01 e8 bd 21 23 01 41 be 0e 02 00 00 65 48 8b 04 25 58 00 00 00 48 8b 08 41 80 3c 0e 00 48 8b cb 0f 84 \
+        c4 00 00 00 e8 98 4d 90 04 e9 bf 00 00 00 4c 8d 2d 4c 38 8e 05 4c 89 6d d0 c6 45 d8 00 48 89 7d e0 48 89 \
+        7d e8 4c 8d 25 ad 37 8e 05 4c 89 65 d0 48 8b 5d 40 48 8b 03 48 89 45 f0 8b 43 0c 89 45 f8 89 7d fc";
+    /// The 26636972 fill (`+0x3E0D08` to `+0x3E0D7E` on that build), whose
+    /// cursor is loaded from the entry: kept so the parser still reads it.
     const FILL_26636972: &str = "8b 45 40 85 c0 74 26 89 07 48 8b 5d 58 48 85 db 0f 84 ea 00 00 00 \
         48 8b cb e8 7a 4d 1b 01 e8 15 4a 1b 01 be fe 01 00 00 e9 ae 00 00 00 4b 8d 0c 76 48 8b 46 20 \
         48 8d 14 c8 4c 8d 25 80 b1 75 05 4c 89 65 d0 c6 45 d8 00 4c 89 6d e0 4c 89 6d e8 4c 8d 3d b9 \
         b0 75 05 4c 89 7d d0 48 8b 5d 58 48 8b 03 48 89 45 f0 8b 43 0c 89 45 f8 44 89 6d fc 8b 42 04 \
         89 45 fc";
     /// Offsets inside a synthetic accessor function: the file-load `E8`, and
-    /// the loader call, 0x7B past it as on 26636972.
+    /// the loader call, 0x88 past it as on 26949954.
     const CALL_OFF: usize = HEAD_AT + A_HEAD_LEN + 4;
-    const B_OFF: usize = CALL_OFF + 5 + 0x76;
+    const B_OFF: usize = CALL_OFF + 5 + 0x83;
+    /// The loader call's length up to its rel32.
+    const LCALL: [u8; 15] = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC7, 0x48, 0x8B, 0xD6, 0x49, 0x8B, 0xCE, 0xE8];
 
-    /// A whole accessor function at `func` as 26636972 assembles it: the
-    /// prologue, the head of the given encoding naming `rip` (the name for
-    /// `lea`, the pointer cell for `mov`), the `lea rcx,[rbp+0x40]` tail and
-    /// file-load call, the real fill and a `movzx` loader call to `loader`.
-    fn put_accessor_fn(img: &mut [u8], func: usize, indirect: bool, rip: usize, loader: usize) {
-        let mut f = hex_bytes(ACC_PROLOGUE_26636972);
-        assert_eq!(f.len(), HEAD_AT);
-        let h = func + HEAD_AT;
-        f.extend_from_slice(&[0x45, 0x33, 0xC9, 0x4C, if indirect { 0x8B } else { 0x8D }, 0x05]);
+    /// A lazy accessor head of either encoding naming `rip` (the name for
+    /// `lea`, the pointer cell for `mov`), at `h`.
+    fn head_bytes(h: usize, indirect: bool, rip: usize) -> Vec<u8> {
+        let mut f = vec![0x4D, 0x8B, 0x09, 0x4C, if indirect { 0x8B } else { 0x8D }, 0x05];
         f.extend_from_slice(&rel32(h + A_RIP_AT, rip));
-        f.extend_from_slice(&[0x48, 0x8B, 0x51, 0x08, 0x48, 0x8D, 0x4D, 0x40, 0xE8]);
+        f.extend_from_slice(&[0x49, 0x8B, 0x56, 0x10]);
+        f
+    }
+
+    /// A whole accessor function at `func` as 26949954 assembles it: the
+    /// prologue, the head, the `lea rcx,[rbp+0x50]` tail and file-load call,
+    /// the real fill and a `movzx` loader call to `loader`.
+    fn put_accessor_fn(img: &mut [u8], func: usize, indirect: bool, rip: usize, loader: usize) {
+        let mut f = hex_bytes(ACC_PROLOGUE_26949954);
+        assert_eq!(f.len(), HEAD_AT);
+        f.extend_from_slice(&head_bytes(func + HEAD_AT, indirect, rip));
+        f.extend_from_slice(&[0x48, 0x8D, 0x4D, 0x50, 0xE8]);
         f.extend_from_slice(&0x0102_0304u32.to_le_bytes());
-        f.extend_from_slice(&hex_bytes(FILL_26636972));
+        f.extend_from_slice(&hex_bytes(FILL_26949954));
         assert_eq!(f.len(), B_OFF);
-        f.extend_from_slice(&[0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC6, 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCE, 0xE8]);
+        f.extend_from_slice(&LCALL);
         f.extend_from_slice(&rel32(func + f.len() + 4, loader));
         put(img, func, &f);
     }
 
-    /// A loader in the 143-copy form (`LOADER_PREFIX`, then `push rbp; push
-    /// rsi`), which the resolver accepts and the gatherer's hook would not.
+    /// A loader in the common form (`LOADER_PREFIX`, then `mov
+    /// [rsp+0x20],r9`), which the resolver accepts and the gatherer's hook
+    /// would not.
     fn put_plain_loader(img: &mut [u8], at: usize) {
         put(img, at, &LOADER_PREFIX);
-        put(img, at + LOADER_PREFIX.len(), &[0x55, 0x56]);
+        put(img, at + LOADER_PREFIX.len(), &[0x4C, 0x89, 0x4C, 0x24, 0x20]);
     }
 
     /// `(table, slot, loader)` for the four tables of [`synthetic_image`], in
@@ -3338,13 +3764,16 @@ mod tests {
     const DECOY_FUNC: usize = 0x1800;
     const DECOY_SLOT: usize = 0x7820;
     /// Where each function's getter is; the decoy's is the last.
-    const GETTERS: [usize; 5] = [0x400, 0x480, 0x500, 0x580, 0x600];
+    const GETTERS: [usize; 5] = [0x400, 0x500, 0x600, 0x700, 0x800];
+    /// Where each getter's callers are, and how many each has.
+    const CALLERS: [usize; 5] = [0x3000, 0x3100, 0x3200, 0x3300, 0x3400];
+    const VOTES: usize = 3;
 
-    /// Four accessor functions, one getter each: `gimmickinfo` and
-    /// `dropsetinfo` named with `lea`, `iteminfo` and `FactionNode` through
-    /// pointer cells holding the names' VAs, plus a `mov` decoy naming
-    /// "decoytable". `gimmickinfo`'s loader opens with [`LOADER_PROLOGUE`], the
-    /// others with only [`LOADER_PREFIX`].
+    /// Four accessor functions, one getter each with [`VOTES`] callers:
+    /// `gimmickinfo` and `dropsetinfo` named with `lea`, `iteminfo` and
+    /// `FactionNode` through pointer cells holding the names' VAs, plus a
+    /// `mov` decoy naming "decoytable". `gimmickinfo`'s loader opens with
+    /// [`LOADER_PROLOGUE`], the others with only [`LOADER_PREFIX`].
     fn synthetic_image() -> Vec<u8> {
         let mut img = vec![0u8; 0x8000];
         put(&mut img, 0x6000, b"gimmickinfo\0");
@@ -3363,9 +3792,10 @@ mod tests {
             (FUNCS[3], true, 0x6908, FOUR[3].1, FOUR[3].2),
             (DECOY_FUNC, true, 0x6910, DECOY_SLOT, 0x5100),
         ];
-        for ((func, indirect, rip, slot, loader), g) in fns.into_iter().zip(GETTERS) {
+        for (((func, indirect, rip, slot, loader), g), c) in fns.into_iter().zip(GETTERS).zip(CALLERS) {
             put_accessor_fn(&mut img, func, indirect, rip, loader);
-            put_getter(&mut img, g, slot, func);
+            put_getter(&mut img, g, func);
+            put_callers(&mut img, c, VOTES, slot, g);
             put_plain_loader(&mut img, loader);
         }
         put(&mut img, FOUR[0].2, &LOADER_PROLOGUE);
@@ -3378,10 +3808,9 @@ mod tests {
         let sites = AccessorSites::scan(&img, Some(SYN_BASE)).unwrap();
         assert_eq!(sites.counts(), [2, 3]);
         assert_eq!(sites.getters().len(), 5);
+        assert_eq!(sites.call_hits(), 5 * VOTES);
         assert!(sites.orphans().is_empty());
         assert!(sites.rejected().is_empty());
-        // The decoy E8 inside the getter's disp32 is really there.
-        assert_eq!(img[GETTERS[0] + 0x19], 0xE8);
         let census = sites.census(&img).unwrap();
         assert_eq!(census.len(), 5);
         let g = census.iter().find(|r| r.site.func == FUNCS[0]).unwrap();
@@ -3390,62 +3819,68 @@ mod tests {
             AccessorSite {
                 at: FUNCS[0] + HEAD_AT,
                 func: FUNCS[0],
-                tail: AccessorTail::RbpDisp8(0x40),
+                tail: AccessorTail::RbpDisp8(0x50),
                 call_at: FUNCS[0] + CALL_OFF,
             }
         );
         assert_eq!(g.encoding, 0);
         assert_eq!(g.name_rva, Some(0x6000));
-        assert_eq!(g.slot, Ok((GETTERS[0] + G_SLOT_AT, FOUR[0].1)));
-        assert_eq!(g.getters, 1);
+        assert_eq!(g.slot, Ok((GETTERS[0], FOUR[0].1)));
+        assert_eq!((g.getters, g.votes), (1, VOTES));
         assert_eq!(g.entries, Some(EntryLayout::MANAGER));
         assert_eq!(sites.readable_slots(), vec![FOUR[0].1, FOUR[1].1, FOUR[2].1, FOUR[3].1, DECOY_SLOT]);
         let (b, call, target) = g.loader.clone().unwrap();
         assert_eq!(b, FUNCS[0] + B_OFF);
-        assert_eq!(b - g.site.call_at, 0x7B);
+        assert_eq!(b - g.site.call_at, 0x88);
         assert_eq!(call, LoaderCall { index: IndexLoad::Movzx, r9_disp: -0x30, call_at: 14 });
         assert_eq!(target, FOUR[0].2);
-        assert_eq!(g.stream, Some(StreamLayout::NEW));
+        assert_eq!(g.stream, Some(StreamFill { layout: StreamLayout::NEW, cursor: CursorFill::Register }));
     }
 
     #[test]
     fn getter_entry_layouts_parse_in_both_strides() {
-        let code = |t: &str, call: usize| hex_bytes(t)[G_SLOT_AT + GETTER_LEN..call].to_vec();
-        assert_eq!(parse_getter_entries(&code(GETTER_26636972, G_CALL_AT)), Some(EntryLayout::MANAGER));
+        let code = |t: &str, call: usize| hex_bytes(t)[GETTER_LEN..call].to_vec();
+        assert_eq!(parse_getter_entries(&code(GETTER_26949954, G_CALL_AT)), Some(EntryLayout::MANAGER));
         assert_eq!(
-            parse_getter_entries(&code(GETTER32_26636972, G32_CALL_AT)),
-            Some(EntryLayout { stride: 32, object: 0x10 })
+            parse_getter_entries(&code(GETTER56_26949954, G56_CALL_AT)),
+            Some(EntryLayout { entries: 0x18, stride: 0x38, object: 0x28 })
         );
-        // The no-SIB stride-24 form (`+0x6B9C7B`): the entry address is built
-        // by `lea rsi,[rax+rdx*8]` off a `lea rdx,[rax+rax*2]`.
-        let nosib = hex_bytes(
-            "72 09 48 8b 0d b1 0b b0 06 eb 40 41 8b c0 48 8d 14 40 48 8b 41 20 48 8d 34 d0 48 83 7e 08 00 75 18",
-        );
-        assert_eq!(parse_getter_entries(&nosib), Some(EntryLayout::MANAGER));
-        // No compare, or no stride evidence, is no layout.
+        // The `lea r,[x+x*2]; shl r,4` form the accessors use.
+        let lea3 = hex_bytes("4f 8d 14 7f 49 c1 e2 04 4c 03 51 18 49 83 7a 20 00");
+        assert_eq!(parse_getter_entries(&lea3), Some(EntryLayout { entries: 0x18, stride: 48, object: 0x20 }));
+        // No compare, no stride evidence, or a shl without the lea is no layout.
         assert_eq!(parse_getter_entries(&[]), None);
-        assert_eq!(parse_getter_entries(&hex_bytes("48 83 7b 10 00")), None);
-        assert_eq!(parse_getter_entries(&hex_bytes("48 8d 14 40 48 c1 e3 05 48 83 7b 10 00")), None);
+        assert_eq!(parse_getter_entries(&hex_bytes("48 03 7e 18 48 83 7f 20 00")), None);
+        assert_eq!(parse_getter_entries(&hex_bytes("48 c1 e7 04 48 03 7e 18 48 83 7f 20 00")), None);
+        // A compare on some other register is not the entry's.
+        assert_eq!(parse_getter_entries(&hex_bytes("48 6b fd 38 48 03 7e 18 48 83 7b 20 00")), None);
+        // The 26636972 shape (entries at +0x20, 24 bytes) parses as what it is.
+        assert_eq!(
+            parse_getter_entries(&hex_bytes("4b 8d 14 40 48 c1 e2 03 48 03 51 20 48 83 7a 08 00")),
+            None,
+            "a shl by 3 is not a 48-byte stride"
+        );
     }
 
-    /// A table whose getters index 32-byte entries is never handed out as a
-    /// slot `crate::manager` would read at 24, and is not a readable slot.
+    /// A table whose getter indexes 56-byte entries is never handed out as a
+    /// slot `crate::manager` would read at 48, and is not a readable slot.
     #[test]
-    fn a_32_byte_entry_table_is_refused() {
+    fn a_56_byte_entry_table_is_refused() {
         let mut img = synthetic_image();
-        put_getter32(&mut img, GETTERS[1], FOUR[1].1, FUNCS[1]);
+        put_getter_text(&mut img, GETTERS[1], GETTER56_26949954, G56_CALL_AT, FUNCS[1]);
         let sites = AccessorSites::scan(&img, Some(SYN_BASE)).unwrap();
         let e = sites.manager_slot(&img, DROPSET_TABLE).unwrap_err();
-        assert!(e.contains("32-byte entries with the object at +0x10"), "{e}");
+        assert!(e.contains("56-byte entries at +0x18 with the object at +0x28"), "{e}");
         assert!(!sites.readable_slots().contains(&FOUR[1].1));
         assert!(sites.readable_slots().contains(&FOUR[0].1));
         let r = sites.census(&img).unwrap().into_iter().find(|r| r.site.func == FUNCS[1]).unwrap();
-        assert_eq!(r.entries, Some(EntryLayout { stride: 32, object: 0x10 }));
+        assert_eq!(r.entries, Some(EntryLayout { entries: 0x18, stride: 56, object: 0x28 }));
         // The loader is still reachable: it is the manager read that is refused.
         assert_eq!(sites.record_loader(&img, SYN_BASE, DROPSET_TABLE), Ok(SYN_BASE + FOUR[1].2));
         // And two getters of one accessor disagreeing on the layout is no layout.
         let mut img = synthetic_image();
-        put_getter32(&mut img, 0x700, FOUR[0].1, FUNCS[0]);
+        put_getter_text(&mut img, 0x900, GETTER56_26949954, G56_CALL_AT, FUNCS[0]);
+        put_callers(&mut img, 0x3500, VOTES, FOUR[0].1, 0x900);
         let e = resolve_manager_slot(&img, GIMMICK_TABLE).unwrap_err();
         assert!(e.contains("do not agree on an entry layout"), "{e}");
     }
@@ -3456,6 +3891,8 @@ mod tests {
         assert_eq!(resolve_record_loader(&img, SYN_BASE), Ok(SYN_BASE + FOUR[0].2));
         assert_eq!(img.get(FOUR[0].2..FOUR[0].2 + LOADER_STOLEN), Some(&LOADER_PROLOGUE[..]));
         assert_eq!(resolve_stream_layout(&img, SYN_BASE), Ok(StreamLayout::NEW));
+        let sites = AccessorSites::scan(&img, None).unwrap();
+        assert_eq!(sites.stream_fill(&img, GIMMICK_TABLE).map(|f| f.cursor), Ok(CursorFill::Register));
     }
 
     #[test]
@@ -3506,7 +3943,7 @@ mod tests {
         assert!(resolve_record_loader(&[], SYN_BASE).is_err());
         assert!(resolve_record_loader(&[0x48, 0x8B, 0x0D], SYN_BASE).is_err());
         assert!(resolve_manager_slot(&[], GIMMICK_TABLE).is_err());
-        assert!(resolve_manager_slot_based(&[0x45, 0x33, 0xC9], usize::MAX, ITEM_TABLE).is_err());
+        assert!(resolve_manager_slot_based(&[0x4D, 0x8B, 0x09], usize::MAX, ITEM_TABLE).is_err());
     }
 
     #[test]
@@ -3514,38 +3951,54 @@ mod tests {
         // No getter: the accessor is there and named, nothing calls it, so it
         // is never found at all.
         let mut img = synthetic_image();
-        img[GETTERS[0] + G_SLOT_AT] = 0x00;
+        img[GETTERS[0]] = 0x00;
         let e = resolve_manager_slot(&img, GIMMICK_TABLE).unwrap_err();
         assert!(e.contains("no accessor"), "{e}");
         // ...and one table's getter going missing does not affect another.
         assert_eq!(resolve_manager_slot(&img, DROPSET_TABLE), Ok(FOUR[1].1));
 
-        // The slot is outside the image: the getter is an orphan.
+        // The getter's call reaches no head: the getter is an orphan.
         let mut img = synthetic_image();
-        let disp_at = GETTERS[0] + G_SLOT_AT + 3;
-        img[disp_at..disp_at + 4].copy_from_slice(&0x7000_0000i32.to_le_bytes());
+        let at = GETTERS[0] + G_CALL_AT + 1;
+        img[at..at + 4].copy_from_slice(&rel32(GETTERS[0] + G_CALL_AT + 5, 0x7F00));
         let sites = AccessorSites::scan(&img, None).unwrap();
-        assert_eq!(sites.orphans(), &[GETTERS[0] + G_SLOT_AT]);
+        assert_eq!(sites.orphans(), &[GETTERS[0]]);
         let e = sites.manager_slot(&img, GIMMICK_TABLE).unwrap_err();
         assert!(e.contains("orphan getters=1"), "{e}");
     }
 
-    /// Two to four getters share an accessor for a few real tables. They must
-    /// load one slot; a disagreement is an error, not a pick.
+    /// The slot is a vote: no callers, too few, or callers disagreeing are
+    /// errors for that table, never a pick.
     #[test]
-    fn getters_sharing_an_accessor_must_agree() {
+    fn the_slot_vote_must_be_settled() {
+        // No callers at all.
         let mut img = synthetic_image();
-        put_getter(&mut img, 0x700, FOUR[0].1, FUNCS[0]);
-        let sites = AccessorSites::scan(&img, None).unwrap();
-        assert_eq!(sites.manager_slot(&img, GIMMICK_TABLE), Ok(FOUR[0].1));
-        let census = sites.census(&img).unwrap();
-        assert_eq!(census.iter().find(|r| r.site.func == FUNCS[0]).unwrap().getters, 2);
-
-        let mut img = synthetic_image();
-        put_getter(&mut img, 0x700, 0x7900, FUNCS[0]);
+        img[CALLERS[0]..CALLERS[0] + 12 * VOTES].fill(0);
         let e = resolve_manager_slot(&img, GIMMICK_TABLE).unwrap_err();
-        assert!(e.contains("load different slots"), "{e}");
+        assert!(e.contains("no `mov rcx,[rip+slot]; call` caller"), "{e}");
         assert_eq!(resolve_manager_slot(&img, DROPSET_TABLE), Ok(FOUR[1].1));
+        // One caller, below MIN_SLOT_VOTES.
+        let mut img = synthetic_image();
+        img[CALLERS[0] + 12..CALLERS[0] + 12 * VOTES].fill(0);
+        let e = resolve_manager_slot(&img, GIMMICK_TABLE).unwrap_err();
+        assert!(e.contains("fewer than 2"), "{e}");
+        // Exactly MIN_SLOT_VOTES is enough.
+        let mut img = synthetic_image();
+        img[CALLERS[0] + 12 * MIN_SLOT_VOTES..CALLERS[0] + 12 * VOTES].fill(0);
+        assert_eq!(resolve_manager_slot(&img, GIMMICK_TABLE), Ok(FOUR[0].1));
+        // One caller loading another slot breaks unanimity.
+        let mut img = synthetic_image();
+        put_callers(&mut img, 0x3600, 1, 0x7900, GETTERS[0]);
+        let e = resolve_manager_slot(&img, GIMMICK_TABLE).unwrap_err();
+        assert!(e.contains("load 2 different slots"), "{e}");
+        assert_eq!(resolve_manager_slot(&img, DROPSET_TABLE), Ok(FOUR[1].1));
+        let g = AccessorSites::scan(&img, None).unwrap().getters().iter().find(|g| g.at == GETTERS[0]).cloned().unwrap();
+        assert_eq!(g.votes, vec![(FOUR[0].1, VOTES), (0x7900, 1)]);
+        assert_eq!(g.vote_count(), VOTES + 1);
+        // A caller pair whose call lands anywhere else is no vote.
+        let mut img = synthetic_image();
+        put_callers(&mut img, 0x3600, 5, 0x7900, GETTERS[0] + 1);
+        assert_eq!(resolve_manager_slot(&img, GIMMICK_TABLE), Ok(FOUR[0].1));
     }
 
     #[test]
@@ -3572,6 +4025,7 @@ mod tests {
         assert!(e.contains("lea r8=2"), "{e}");
         assert!(e.contains("mov r8=3"), "{e}");
         assert!(e.contains("getters=5"), "{e}");
+        assert!(e.contains(&format!("callers={}", 5 * VOTES)), "{e}");
         let e = resolve_manager_slot(&img, b"NoSuchTable").unwrap_err();
         assert!(e.contains("lea r8=2"), "{e}");
         assert!(!e.contains("mov r8"), "{e}");
@@ -3660,7 +4114,7 @@ mod tests {
         let mut img = synthetic_image();
         // A second call in the fill, before the real one.
         let at = FUNCS[0] + CALL_OFF + 0x20;
-        let mut c = vec![0x4C, 0x8D, 0x4D, 0xD0, 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCE, 0xE8];
+        let mut c = vec![0x4C, 0x8D, 0x4D, 0xD0, 0x48, 0x8B, 0xD6, 0x49, 0x8B, 0xCE, 0xE8];
         c.extend_from_slice(&rel32(at + c.len() + 4, FOUR[1].2));
         put(&mut img, at, &c);
         let e = resolve_record_loader(&img, SYN_BASE).unwrap_err();
@@ -3688,11 +4142,12 @@ mod tests {
 
         // Another accessor's head between the file-load call and the loader
         // call: the search stops there and does not borrow the call. Its
-        // function starts 0x60 into this one and a getter of its own reaches it.
+        // function starts 0x70 into this one, its head lands in the fill, and
+        // a getter of its own reaches it.
         let mut img = synthetic_image();
-        let inner = FUNCS[0] + 0x60;
-        put(&mut img, inner + HEAD_AT, &[0x45, 0x33, 0xC9, 0x4C, 0x8D, 0x05, 0, 0, 0, 0, 0x48, 0x8B, 0x51, 0x08]);
-        put_getter(&mut img, 0x700, 0x7900, inner);
+        let inner = FUNCS[0] + 0x70;
+        put(&mut img, inner + HEAD_AT, &head_bytes(inner + HEAD_AT, false, 0x6400));
+        put_getter(&mut img, 0x900, inner);
         let e = resolve_record_loader(&img, SYN_BASE).unwrap_err();
         assert!(e.contains("no loader call"), "{e}");
     }
@@ -3713,7 +4168,7 @@ mod tests {
     #[test]
     fn an_unknown_tail_is_rejected_and_counted_not_a_site() {
         let mut img = synthetic_image();
-        // `lea rcx,[rbx+0x40]`: one ModRM bit off the known shape.
+        // `lea rcx,[rbx+0x50]`: one ModRM bit off the known shape.
         img[FUNCS[1] + HEAD_AT + A_HEAD_LEN + 2] = 0x4B;
         let sites = AccessorSites::scan(&img, None).unwrap();
         assert_eq!(sites.counts(), [1, 0]);
@@ -3732,53 +4187,55 @@ mod tests {
         img[h..h + A_HEAD_LEN].fill(0x90);
         put(&mut img, FUNCS[1] + HEAD_WINDOW + 1, &head);
         let sites = AccessorSites::scan(&img, None).unwrap();
-        assert_eq!(sites.orphans(), &[GETTERS[1] + G_SLOT_AT]);
+        assert_eq!(sites.orphans(), &[GETTERS[1]]);
         assert!(sites.manager_slot(&img, DROPSET_TABLE).is_err());
         assert_eq!(sites.manager_slot(&img, GIMMICK_TABLE), Ok(FOUR[0].1));
 
         // Two heads in the window: not an accessor function this module knows.
         let mut img = synthetic_image();
-        put(&mut img, FUNCS[1] + 0x10, &[0x45, 0x33, 0xC9, 0x4C, 0x8D, 0x05, 0, 0, 0, 0, 0x48, 0x8B, 0x51, 0x08]);
+        put(&mut img, FUNCS[1] + 0x10, &head_bytes(FUNCS[1] + 0x10, false, 0x6400));
         let sites = AccessorSites::scan(&img, None).unwrap();
-        assert_eq!(sites.orphans(), &[GETTERS[1] + G_SLOT_AT]);
+        assert_eq!(sites.orphans(), &[GETTERS[1]]);
 
-        // The call moved past CALL_WINDOW.
+        // The call moved past CALL_WINDOW (the decoy's getter, the last, so
+        // the moved call lands on nobody else's bytes).
         let mut img = synthetic_image();
-        let g = GETTERS[1];
-        let call = img[g + G_CALL_AT..g + G_CALL_AT + 5].to_vec();
+        let g = GETTERS[4];
         img[g + G_CALL_AT..g + G_CALL_AT + 5].fill(0x90);
-        let far = g + G_SLOT_AT + CALL_WINDOW;
-        put(&mut img, far, &call);
+        let far = g + CALL_WINDOW;
+        img[far] = 0xE8;
         put(&mut img, far + 1, &rel32(far + 5, FUNCS[1]));
         let sites = AccessorSites::scan(&img, None).unwrap();
-        assert_eq!(sites.orphans(), &[g + G_SLOT_AT]);
+        assert_eq!(sites.orphans(), &[g]);
     }
 
     #[test]
     fn accessor_tails_parse_in_the_one_shape_and_nothing_else() {
-        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4D, 0x40, 0xE8, 1, 2, 3, 4]), Some((AccessorTail::RbpDisp8(0x40), 4)));
+        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4D, 0x50, 0xE8, 1, 2, 3, 4]), Some((AccessorTail::RbpDisp8(0x50), 4)));
+        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4D, 0x40, 0xE8]), Some((AccessorTail::RbpDisp8(0x40), 4)));
         // Not a call after the lea, a different base register, the old shapes,
         // too short.
-        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4D, 0x40, 0xE9]), None);
-        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4B, 0x40, 0xE8]), None);
+        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4D, 0x50, 0xE9]), None);
+        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4B, 0x50, 0xE8]), None);
         assert_eq!(parse_accessor_tail(&[0x49, 0x8D, 0x4B, 0x10, 0xE8]), None);
         assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4C, 0x24, 0x70, 0xE8]), None);
-        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4D, 0x40]), None);
+        assert_eq!(parse_accessor_tail(&[0x48, 0x8D, 0x4D, 0x50]), None);
         assert_eq!(parse_accessor_tail(&[]), None);
     }
 
     #[test]
     fn loader_calls_parse_in_every_grammar_shape() {
         let lea_r9 = [0x4C, 0x8D, 0x4D, 0xD0];
-        let idx: [(&[u8], IndexLoad); 5] = [
+        let idx: [(&[u8], IndexLoad); 6] = [
             (&[], IndexLoad::None),
+            (&[0x45, 0x0F, 0xB7, 0xC7], IndexLoad::Movzx),
             (&[0x45, 0x0F, 0xB7, 0xC6], IndexLoad::Movzx),
             (&[0x44, 0x0F, 0xB7, 0xC7], IndexLoad::Movzx),
-            (&[0x45, 0x0F, 0xB6, 0xC6], IndexLoad::MovzxByte),
-            (&[0x45, 0x8B, 0xC6], IndexLoad::Mov),
+            (&[0x45, 0x0F, 0xB6, 0xC7], IndexLoad::MovzxByte),
+            (&[0x45, 0x8B, 0xC7], IndexLoad::Mov),
         ];
-        let rdx: [&[u8]; 2] = [&[0x48, 0x8B, 0xD7], &[0x49, 0x8B, 0xD0]];
-        let rcx: [&[u8]; 2] = [&[0x48, 0x8B, 0xCE], &[0x48, 0x8B, 0xCB]];
+        let rdx: [&[u8]; 2] = [&[0x48, 0x8B, 0xD6], &[0x49, 0x8B, 0xD0]];
+        let rcx: [&[u8]; 2] = [&[0x49, 0x8B, 0xCE], &[0x48, 0x8B, 0xCB]];
         for (i, index) in idx {
             for r in rdx {
                 for c in rcx {
@@ -3810,25 +4267,39 @@ mod tests {
         for b in no {
             assert_eq!(parse_loader_call(b), None, "{b:02X?}");
         }
+        assert_eq!(parse_loader_call(&LCALL).map(|c| c.index), Some(IndexLoad::Movzx));
     }
 
     #[test]
-    fn the_26636972_fill_parses_to_the_new_layout() {
-        let code = hex_bytes(FILL_26636972);
-        assert_eq!(parse_stream_fill(&code, -0x30), Some(StreamLayout::NEW));
+    fn the_26949954_fill_parses_to_a_one_record_stream() {
+        let code = hex_bytes(FILL_26949954);
+        let one = StreamFill { layout: StreamLayout::NEW, cursor: CursorFill::Register };
+        assert_eq!(parse_stream_fill(&code, -0x30), Some(one));
         // The r9 displacement is what the offsets are relative to.
-        assert_eq!(parse_stream_fill(&code, -0x40), Some(StreamLayout { buf: 0x30, size: 0x38, cursor: 0x3C }));
+        assert_eq!(
+            parse_stream_fill(&code, -0x40).map(|f| f.layout),
+            Some(StreamLayout { buf: 0x30, size: 0x38, cursor: 0x3C })
+        );
         // A store below the object's start is not a field of it.
         assert_eq!(parse_stream_fill(&code, -0x0F), None);
     }
 
     #[test]
-    fn a_fill_missing_a_store_or_with_one_twice_does_not_parse() {
+    fn the_26636972_fill_still_parses_to_a_loaded_cursor() {
         let code = hex_bytes(FILL_26636972);
-        // Break the cursor load (mod 01 -> mod 00): no cursor.
-        let cut = code.windows(3).position(|w| w == [0x8B, 0x42, 0x04]).unwrap();
+        assert_eq!(
+            parse_stream_fill(&code, -0x30),
+            Some(StreamFill { layout: StreamLayout::NEW, cursor: CursorFill::FileOffset })
+        );
+    }
+
+    #[test]
+    fn a_fill_missing_a_store_or_with_one_twice_does_not_parse() {
+        let code = hex_bytes(FILL_26949954);
+        // Drop the cursor store (`89 7D FC` -> `90 90 90`): no cursor.
+        let cut = code.windows(3).position(|w| w == [0x89, 0x7D, 0xFC]).unwrap();
         let mut missing = code.clone();
-        missing[cut + 1] = 0x02;
+        missing[cut..cut + 3].fill(0x90);
         assert_eq!(parse_stream_fill(&missing, -0x30), None);
         // The size pair twice: ambiguous.
         let mut twice = code.clone();
@@ -3838,6 +4309,10 @@ mod tests {
         let mut buf2 = code.clone();
         buf2.extend_from_slice(&[0x48, 0x8B, 0x03, 0x48, 0x89, 0x45, 0xE0]);
         assert_eq!(parse_stream_fill(&buf2, -0x30), None);
+        // A second dword field stored: which one is the cursor is ambiguous.
+        let mut two = code.clone();
+        two.extend_from_slice(&[0x89, 0x7D, 0xDC]);
+        assert_eq!(parse_stream_fill(&two, -0x30), None);
         // The old rsp-relative stores are not read any more.
         let old = [
             0x48, 0x8B, 0x01, 0x48, 0x89, 0x44, 0x24, 0x50, 0x8B, 0x41, 0x0C, 0x89, 0x44, 0x24, 0x58, 0x8B, 0x42,
@@ -3854,9 +4329,14 @@ mod tests {
             0x48, 0x8B, 0x01, 0x48, 0x89, 0x45, 0xF0, 0x8B, 0x41, 0x0C, 0x89, 0x45, 0xF8, 0x44, 0x89, 0x6D, 0xFC,
             0x42, 0x8B, 0x44, 0x3A, 0x04, 0x89, 0x45, 0xFC,
         ];
-        assert_eq!(parse_stream_fill(&sib, -0x30), Some(StreamLayout::NEW));
+        assert_eq!(parse_stream_fill(&sib, -0x30), Some(StreamFill { layout: StreamLayout::NEW, cursor: CursorFill::FileOffset }));
+        // The cursor from r13d alone is a register store.
+        assert_eq!(
+            parse_stream_fill(&sib[..17], -0x30),
+            Some(StreamFill { layout: StreamLayout::NEW, cursor: CursorFill::Register })
+        );
         // The size must come off the buffer's holder: off another register it
-        // is a second cursor candidate, which is ambiguous.
+        // is no size at all.
         let mut other = sib;
         other[8] = 0x42;
         assert_eq!(parse_stream_fill(&other, -0x30), None);
@@ -3868,7 +4348,7 @@ mod tests {
         code.extend_from_slice(&[0x48, 0x8B, 0x03, 0x48, 0x89, 0x45, 0xE0]);
         code.extend_from_slice(&[0x8B, 0x43, 0x0C, 0x89, 0x45, 0xE8]);
         code.extend_from_slice(&[0x8B, 0x42, 0x04, 0x89, 0x45, 0xEC]);
-        assert_eq!(parse_stream_fill(&code, -0x30), Some(StreamLayout::OLD));
+        assert_eq!(parse_stream_fill(&code, -0x30).map(|f| f.layout), Some(StreamLayout::OLD));
     }
 
     fn reading(l: StreamLayout, buf: usize, size: u32, cursor: u32) -> StreamReading {
@@ -3877,38 +4357,34 @@ mod tests {
 
     #[test]
     fn choose_layout_takes_the_one_that_validates() {
-        // The 26361232 first call: the old offsets read two zeroed qwords.
-        let c = [
-            reading(StreamLayout::NEW, 0x1238_0000, 0x0150_0000, 0),
-            reading(StreamLayout::OLD, 0, 0, 0),
-        ];
-        let (l, why) = choose_layout(&c, 0, 256 << 20).unwrap();
+        // A one-record stream: the old offsets read two zeroed qwords.
+        let c = [reading(StreamLayout::NEW, 0x1238_0000, 0x2F5, 0), reading(StreamLayout::OLD, 0, 0, 0)];
+        let (l, why) = choose_layout(&c, 0x2F5).unwrap();
         assert_eq!(l, StreamLayout::NEW);
-        assert!(why.contains("matches entry[idx].file_offset"), "{why}");
-        // And the other way round on an old build.
-        let c = [
-            reading(StreamLayout::NEW, 0x7FF0_0000, 0x10, 0x99),
-            reading(StreamLayout::OLD, 0x1238_0000, 0x0150_0000, 0x40),
-        ];
-        assert_eq!(choose_layout(&c, 0x40, 256 << 20).map(|r| r.0), Ok(StreamLayout::OLD));
+        assert!(why.contains("matches entry[idx].size"), "{why}");
+        // And the other way round.
+        let c = [reading(StreamLayout::NEW, 0x7FF0_0000, 0x10, 0x99), reading(StreamLayout::OLD, 0x1238_0000, 0x40, 0)];
+        assert_eq!(choose_layout(&c, 0x40).map(|r| r.0), Ok(StreamLayout::OLD));
     }
 
     #[test]
     fn choose_layout_refuses_none_and_refuses_two() {
         let none = [
-            reading(StreamLayout::NEW, 0, 0, 0),
-            reading(StreamLayout::OLD, 0x1000, 0, 0),
+            reading(StreamLayout::NEW, 0, 0x20, 0),
+            reading(StreamLayout::OLD, 0x1000, 0x21, 0),
             StreamReading { layout: StreamLayout::OLD, buf: None, size: None, cursor: None },
             reading(StreamLayout::NEW, 0x1000, 0x20, 0x8),
         ];
-        let e = choose_layout(&none, 0, 0x100).unwrap_err();
-        assert!(e.contains("null") && e.contains("size 0x0") && e.contains("cursor 0x8"), "{e}");
-        // Over the cap.
-        assert!(choose_layout(&[reading(StreamLayout::NEW, 0x1000, 0x101, 0)], 0, 0x100).is_err());
+        let e = choose_layout(&none, 0x20).unwrap_err();
+        assert!(e.contains("null") && e.contains("size 0x21") && e.contains("cursor 0x8"), "{e}");
+        // A whole-table stream (the 26636972 shape) is not a one-record one.
+        assert!(choose_layout(&[reading(StreamLayout::NEW, 0x1000, 0x0103_0000, 0x400)], 0x20).is_err());
+        // A zero size never matches, even a zero expectation.
+        assert!(choose_layout(&[reading(StreamLayout::NEW, 0x1000, 0, 0)], 0).is_err());
         // Both validate: an ambiguity.
         let two = [reading(StreamLayout::NEW, 0x1000, 0x20, 0), reading(StreamLayout::OLD, 0x2000, 0x20, 0)];
-        assert!(choose_layout(&two, 0, 0x100).unwrap_err().contains("refusing to guess"));
-        assert!(choose_layout(&[], 0, 0x100).is_err());
+        assert!(choose_layout(&two, 0x20).unwrap_err().contains("refusing to guess"));
+        assert!(choose_layout(&[], 0x20).is_err());
     }
 
     /// A synthetic address space: regions of bytes at addresses, read the way
@@ -4206,7 +4682,7 @@ mod tests {
         assert!(parsed_outputs(obj, &ParsedLayout::OLD, &read).is_none());
         let mut vote = LayoutVote::default();
         vote.observe(obj, |k| k == 1_001_482, &read);
-        assert_eq!(vote.hits(), &[0, 1]);
+        assert_eq!(vote.hits(), &[0, 1, 0]);
     }
 
     /// Give every synthetic record object a name at `at`: a string region,
@@ -4302,10 +4778,10 @@ mod tests {
         for s in &samples {
             vote.observe(s.obj, |_| false, &|a, n| mem.read(a, n));
         }
-        assert_eq!(vote.hits(), &[0, 0]);
+        assert_eq!(vote.hits(), &[0, 0, 0]);
         assert_eq!(vote.verdict(1), None);
         // A tie is refused.
-        let tie = LayoutVote { hits: [4, 4] };
+        let tie = LayoutVote { hits: [4, 4, 0] };
         assert_eq!(tie.verdict(3), None);
     }
 

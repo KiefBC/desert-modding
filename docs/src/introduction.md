@@ -2,7 +2,7 @@
 
 Source: root `README.md`, the header comment of the root `Cargo.toml`.
 
-Desert Tooling is one ASI plugin for Crimson Desert Enhanced, written in Rust and cross-compiled to Windows x64. Ultimate ASI Loader, installed as `winmm.dll` in the game's `bin64`, loads it. It is supported on Steam build 26636972.
+Desert Tooling is one ASI plugin for Crimson Desert Enhanced, written in Rust and cross-compiled to Windows x64. Ultimate ASI Loader, installed as `winmm.dll` in the game's `bin64`, loads it. It is re-targeted to Steam build 26949954 and was seen working there on 2026-11-29 (its second launch that day; the first patched nothing and was fixed): the yield multipliers, the live re-apply, auto-gather and the catch multipliers, and the dispatch half reading its records. The dispatch settings, `Pouches`, `Breakables`, `Hunting` and `DumpTable` have not been tried on this build, and no gathered amount has been counted on it.
 
 The plugin is one `DesertTooling.asi`, one `DesertTooling.ini` and one `DesertTooling.log`. Three subsystems live inside it, each with its own section of the ini and its own tag on every log line it writes:
 

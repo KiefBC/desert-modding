@@ -12,7 +12,7 @@ hudhook, vendored under `vendor/hudhook` as a `[patch.crates-io]` (the changes a
 
 Each subsystem declares its settings once, as `schema()` in its own `config.rs`, naming the `[Section]` it owns in `DesertTooling.ini`. **That is the one place a menu setting is added**; nothing in `desert-overlay` changes. Sections are sorted by `(order, title)`.
 
-The menu is a tab bar: one tab per section that has a field of its own (Looter, Gatherer, Dispatch; every `[Overlay]` key sits on a shared tab), then the shared Settings and Debug tabs. A tab's label is drawn dimmed while that subsystem's `Enabled` is off. The widget comes from the field's `Kind`: `Bool` checkbox, `Int` input or slider, `Float` slider, `Choice` combo, `Key` combo over `desert_core::ini::key_names()`. One `Store<DynModel>` sits behind each section.
+The menu is a tab bar: one tab per section that has a field of its own (Harvest, Dispatch; every `[Overlay]` key sits on a shared tab), then the shared Settings and Debug tabs. A tab's label is drawn dimmed while that subsystem's `Enabled` is off. The widget comes from the field's `Kind`: `Bool` checkbox, `Int` input or slider, `Float` slider, `Choice` combo, `Key` combo over `desert_core::ini::key_names()`. One `Store<DynModel>` sits behind each section.
 
 ## Writing the ini
 

@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 use serde_json::{Map, Value};
 
 use super::dataset::LooseList;
-use super::table::{Detector, Table, BLOCK, PAD_AT};
+use super::table::{Detector, Table};
 
 // Expected results. The scan prints a FAIL line for any of these that moves;
 // all five were confirmed three independent ways in findings section 9, on
@@ -21,9 +21,13 @@ use super::table::{Detector, Table, BLOCK, PAD_AT};
 // changed) and on `paths::CALIBRATED_BUILD` (26480954), the body
 // `gen-collect-names`' CALIBRATION is taken on (1082 bytes longer, 32 records
 // changed, all past every anchor): every count, loose count and anchor
-// unchanged on both. On `paths::CALIBRATED_BUILD` (26636972), with the
-// 69-byte block, 581 / 904 / 220 and every loose count again, 14218 records
-// (8 new), and the anchors at new offsets with the same relative ones.
+// unchanged on both. On 26636972, with the 69-byte block, 581 / 904 / 220
+// and every loose count again, 14218 records (8 new), and the anchors at new
+// offsets with the same relative ones. On `paths::CALIBRATED_BUILD`
+// (26949954), where a block is 59 bytes plus its inline condition trees and
+// the record names come out of the header file: every count and loose count
+// again, 394 of the 904 blocks carrying a condition, and the anchors at new
+// offsets and new relative ones.
 pub const EXPECT_LISTS: usize = 581;
 pub const EXPECT_BLOCKS: u64 = 904;
 pub const EXPECT_ITEMS: usize = 220;
@@ -62,11 +66,13 @@ pub const EXPECT_SHARED_IDS: &[u64] = &[1, 53, 75001, 1001597, 1001957];
 /// 1600; on 26361232 the record bodies changed and the relative offsets with
 /// them. 26361232..26480954 had the lists at 10136473, 3374134 and 807359;
 /// 26636972 moved them (the bodies grew a byte per drop entry), relative
-/// offsets unchanged.
+/// offsets unchanged, to 10164968, 3379211 and 808668 (relative 1796, 731 and
+/// 1393). 26949954 moved both: the records lost their names and gained an
+/// index, and every interaction override lost a `u32`.
 pub const ANCHORS: &[(usize, &str, usize)] = &[
-    (10164968, "firewood_0001", 1796),
-    (3379211, "gimmick_well_0001_parts01", 731),
-    (808668, "Background_Breakable_66", 1393),
+    (9776432, "firewood_0001", 1723),
+    (3264834, "gimmick_well_0001_parts01", 702),
+    (777340, "Background_Breakable_66", 1310),
 ];
 
 /// Item id -> the inferred name the doc confirmed by two agreeing records each.
@@ -202,21 +208,22 @@ pub fn run_checks(
             EXPECT_LOOSE_ONLY_BLOCKS
         );
         // The discriminator itself: every extra block carries a nonzero entry
-        // key at +65 and a zero pad at +5. If that ever stops holding, the two
-        // populations differ for some other reason and nothing below is safe.
+        // key at t+42 (+55 on a block with no condition, +65 on 26636972) and
+        // a zero pad at +5. If that ever stops holding, the two populations
+        // differ for some other reason and nothing below is safe.
         let ents: Vec<&super::dataset::LooseEntry> =
             loose_only_lists.iter().flat_map(|l| l.entries.iter()).collect();
         let nz = ents.iter().filter(|e| e.entry_key != 0).count();
         let distinct: HashSet<u32> = ents.iter().map(|e| e.entry_key).collect();
         note!(
             nz == ents.len() && ents.len() as u64 == EXPECT_LOOSE_ONLY_BLOCKS,
-            "every loose-only block has a nonzero +65",
+            "every loose-only block has a nonzero list-entry key",
             format!("{nz}/{}, {} distinct", ents.len(), distinct.len())
         );
         let pads = lists
             .iter()
-            .flat_map(|&(lo, c)| (0..c as usize).map(move |k| lo + 4 + k * BLOCK))
-            .filter(|&bo| t.u32(bo + PAD_AT) == 0)
+            .flat_map(|&(lo, _)| t.list_blocks(lo, detector))
+            .filter(|b| t.u32(b.pad_at()) == 0)
             .count() as u64;
         note!(
             pads == blocks,

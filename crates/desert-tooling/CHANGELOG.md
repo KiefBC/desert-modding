@@ -9,6 +9,105 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
+## [0.17.0] - 2026-11-29
+
+Game build **26949954** (the Steam update of 2026-11-28). **Seen in game 2026-11-29, on its
+second launch**: everything below was first checked offline against the new exe and the new
+archives. On the first launch that day every hook installed, every signature and table slot
+resolved and nothing crashed, but the yield multipliers and the dispatch levers changed nothing
+(see "Fixed" below). The fix was made the same day, inside this still-unreleased version, and the
+second launch showed it working: `[stat] records seen 14218, stream unread 0, headers unparsed 0,
+key mismatches 0, gather records recognised 294, patched 294, scalars written 1212`, a moved
+slider rewriting the loaded records, auto-gather catching ten critters and three fish with the
+catch multipliers applied, and the dispatch hooks reading all 1120 mission records and all 324
+drop-table rows they own with no walk failed. The status card says `working`. **Not seen in game
+on this build**: any dispatch edit (every `[Dispatch]` lever, `Pouches` and `Breakables` were at
+1), a counted gather yield, `Hunting`, `LootLogQuest`, `DumpTable`, and a record being freed and
+reloaded; `LogReceived` still prints nothing. 0.16.2 does nothing useful on this build: no table is found by
+name, three looter hooks cannot find their code, and every record layout it reads has moved.
+A MINOR, because `[Dispatch] Enabled=0` means something different and `DumpTable` is untested;
+no key is added and nothing you have set changes.
+
+This update rewrote how the game stores and loads its data tables. A record can now be loaded on
+demand, one at a time, and freed 30 seconds after its last use (at launch the game still reads
+each table whole, which the first launch showed and the offline work had missed, and no record has yet been seen freed or reloaded); the table header files carry each
+record's name and size; records no longer start with their name; and the parsed layouts of 199
+record classes moved. `docs/findings/2026-11-29-build-26949954-retarget.md` is the record.
+
+### Changed
+
+- **Supported game build 26949954**, up from 26636972.
+- **Dispatch edits records as the game loads them.** The mission levers (`Speed`,
+  `NoSkillRequirement`, `AnyOperatorCount`, `Rewards`) and the `[Harvest]` `Pouches` and
+  `Breakables` levers used to rewrite parsed records from the plugin's own thread, which relied on
+  a table being parsed once per session. They now patch each `FactionNode` and `dropsetinfo` record
+  in the bytes the game is about to parse, through two hooks on those tables' record loaders, the
+  way the yield multipliers always have. A record is edited only when a full walk of it ends
+  exactly on its last byte, which replaces the old census-based write gate. A lever moved
+  mid-session is re-applied to whatever is loaded at that moment and reaches everything else at
+  its next load.
+- **`[Dispatch] Enabled=0` no longer means "nothing is read".** The two hooks are installed at
+  launch either way, because an inline hook cannot be installed safely later, and return at once
+  while `Enabled=0`. Turning it back on takes effect for every record loaded afterwards.
+- **The dispatch census is cumulative.** Missions and reward rows are logged as the game loads
+  them, not in one pass at startup, and the condition histogram counts condition types where it
+  counted `conditioninfo` keys (the game now stores a mission's conditions inside the mission).
+- **The yield hook reads a record loaded on its own as well as one inside a whole table.** The
+  game reads the whole `gimmickinfo` table at launch, as before, and can reload a single record
+  after freeing it; either way the record passes through the hook and is multiplied. The `[stat]`
+  line's counts are of loads, so `recognised` and `patched` can grow over a session where a
+  record is reloaded. No reload was seen on either launch: the counts settled at `records seen
+  14218`, `recognised 294` and `patched 294` after the launch read and did not move again.
+- **Live re-apply pins a record before writing it.** The game can free a parsed record at any
+  time now, so the yield and dispatch re-apply passes first push the record's expiry out, wait
+  50 ms and write only if it is still there. Seen in game for yields (`[live] re-applied
+  Foraging=9 ...: 97 records rewritten, 197 unchanged, 0 not loaded, 0 skipped; 674 scalars
+  written`, with `[live] parsed layout: key +0x8, list +0x128 -> +0x0, count +0x128 -> +0x8,
+  entry 16, block item +0x80, min +0x38, max +0x40`, the layout derived offline for this build);
+  no record was freed during a pass, and the dispatch pass has not run in game.
+- Gimmick, item and species names come from the table manager's entries, since parsed records no
+  longer carry them.
+- Three looter signatures re-derived (`own_check_site`, `loot_grant`, `item_log`); the item-log
+  filter reads the item type at `+0x38` and the tier at `+0x3A`.
+
+### Fixed
+
+- **Yields and dispatch levers did nothing on the first launch of this version (2026-11-29).**
+  Both loader hooks were written to accept only a stream holding one record (cursor 0, size equal
+  to the record's). At launch the game still parses `gimmickinfo`, `FactionNode` and
+  `dropsetinfo` whole through the same loaders, out of one stream over the table body with the
+  cursor at the record's file offset, so every record was refused: `[stat] records seen 14218,
+  stream unread 14218 ... patched 0`, `[gimmick] WARN no record stream read in 1000 records`,
+  `[hook] stat FactionNode: records seen 1120, stream unread 1120`, nothing remembered and a live
+  re-apply of `0 records rewritten`. Both guards now accept either shape and read the record at
+  the cursor. New log lines: `[gimmick] first record stream read: <one record per load | whole
+  table, cursor at the record's offset> (idx N, cursor 0x.., stream size 0x.., record size
+  0x..)` and `[hook] <table> first record stream read: ...`; the refusal now reads `... is
+  neither a one-record stream (cursor 0, size 0x..) nor a whole-table one (cursor at ... offset
+  0x..); not patching ...`; the stream-layout line says `one record per load through this
+  accessor, cursor 0`, and a whole-table fill there is no longer a `WARN`. Seen in game on the
+  second launch: all three tables read `first record stream read: whole table, cursor at the
+  record's offset (...)`, `stream unread 0`.
+- **Auto-gather no longer fails silently.** On the first launch it logged nothing at all (cause
+  not established). It now logs `[gather] auto: no scene: <reason>` (at most every 30 s) when it cannot
+  read the scene, and under `Debug=1` `[gather] auto: nothing eligible in N m (N on cooldown):
+  <why>; N actors in the scene`. On the second launch it said `no scene: eid map rejected` once,
+  while the world was still loading, and then gathered.
+- **The item-log debug line names the item's key.** Under `Debug=1` it printed `key=?` on this
+  build; the key is now read off the table manager's entry. Not yet seen in game.
+
+### Removed
+
+- `[Dispatch] DumpRaw` is accepted and does nothing.
+
+### Not tried on this build
+
+- **`DumpTable`.** The game reads the whole table at launch on this build too, so with
+  `DryRun=1` the copy should be taken as before; the startup line says `[ini] DumpTable=1 with
+  DryRun=1: the table body is copied when the game loads it at boot (not tried on this build;
+  ...)`. If the first load the plugin sees holds one record, it writes nothing and says so once.
+  `just extract-tables` reads the same bytes from the archives.
+
 ## [0.16.2] - 2026-11-16
 
 Game build **26636972** (the Steam update of 2026-11-13). **Seen in game on 2026-11-16**, over

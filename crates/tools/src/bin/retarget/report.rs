@@ -14,17 +14,18 @@ use anyhow::Result;
 use crate::{census, peinfo, triage, Exe};
 
 /// Returns `true` when every non-optional signature hits once, no accessor
-/// tail was rejected, the `gimmickinfo` accessor is reached by a getter with
-/// one slot and has a loader call whose target opens with `LOADER_PROLOGUE`,
-/// its stream fill parses (the hook reads the stream at those offsets), no
-/// accessor's getters disagree on a slot and no table name has two, every
-/// getter reads the record count and the entries pointer at the same
-/// manager offsets (the entry stride is per table), every name a site passes
-/// is in the list, and the appmanifest build is the pinned one. A loader target
-/// without the 15-byte prologue elsewhere is not a failure: most loaders
-/// open with a different spill sequence on 26636972 (and on every build
-/// some tables call a loader of another shape), and the plugin only hooks
-/// the `gimmickinfo` one.
+/// tail was rejected, the `gimmickinfo` accessor is reached by a getter whose
+/// slot vote settled and has a loader call whose target opens with
+/// `LOADER_PROLOGUE`, its stream fill parses as a one-record stream (the hook
+/// reads it at those offsets and expects cursor 0), no accessor's getters
+/// disagree on a slot and no table name has two, every getter reads the
+/// record count and the entries pointer at the same manager offsets (the entry
+/// stride is per table), every name a site passes is in the list, and the
+/// appmanifest build is the pinned one. A loader target without the 12-byte
+/// prologue elsewhere is not a failure: most loaders open with a different
+/// spill sequence on 26949954 (and on every build some tables call a loader of
+/// another shape), and the plugin only hooks the `gimmickinfo` one. Nor is a
+/// table without a settled slot: the plugin reads five tables, all settled.
 pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result<bool> {
     let rows = triage::run(exe, sigs)?;
     let c = census::measure(exe, 0x400, names)?;
@@ -68,20 +69,29 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
     writeln!(out, "| constant | where | measured |")?;
     writeln!(out, "| --- | --- | --- |")?;
     let hc = c.head_counts();
-    writeln!(out, "| accessor heads (`ACCESSORS`) | `gimmick.rs`, `gimmick_real.rs`, `expect.rs` | {} = {} + {} + {} + {} |", c.sites.len(), hc[0], hc[1], hc[2], hc[3])?;
+    writeln!(out, "| accessor heads (`ACCESSORS`) | `gimmick.rs`, `gimmick_real.rs`, `expect.rs` | {} = {} lea + {} mov |", c.sites.len(), hc[0], hc[1])?;
     let tails: Vec<String> = c.tails().iter().map(|(k, v)| format!("{k} x{v}")).collect();
     writeln!(out, "| accessor tail | `gimmick.rs` | {} |", tails.join(", "))?;
     let offs: Vec<String> = c.head_offsets().iter().map(|(k, v)| format!("{k:#x} x{v}")).collect();
     writeln!(out, "| head offset into the accessor | `gimmick.rs` | {} |", offs.join(", "))?;
-    let regs: Vec<String> = c.getter_regs().iter().map(|((s, r), v)| format!("mov {s} / cmp {r} x{v}")).collect();
+    let regs: Vec<String> = c.getter_regs().iter().map(|(r, v)| format!("{r} x{v}")).collect();
     let dists: Vec<String> = c.getter_call_dists().iter().map(|(k, v)| format!("{k:#x} x{v}")).collect();
     writeln!(
         out,
-        "| getter slot load | `gimmick.rs`, `expect.rs` | {} getters; {}; slot load -> call {}; {} accessor(s) without a getter, {} slot disagreement(s), {} name(s) without one slot |",
+        "| getters (`GETTER_PATTERN`, `CALL_WINDOW`) | `gimmick.rs`, `expect.rs` | {} getters; {}; start -> call {}; {} accessor(s) without a getter |",
         c.getters.len(),
         regs.join(", "),
         dists.join(", "),
-        c.sites_without_getter().len(),
+        c.sites_without_getter().len()
+    )?;
+    let votes: Vec<String> = c.vote_buckets().iter().map(|(k, v)| format!("{k}+ x{v}")).collect();
+    writeln!(
+        out,
+        "| slot vote (`CALL_PATTERN`, `MIN_SLOT_VOTES`, `CENSUS_CALLS`) | `gimmick.rs`, `gimmick_real.rs`, `expect.rs` | {} caller pairs; votes per getter {}; {} split vote(s); {} accessor(s) without a settled slot; {} slot disagreement(s), {} name(s) without one slot |",
+        c.calls,
+        votes.join(", "),
+        c.split_votes().len(),
+        c.sites_without_slot().len(),
         c.slot_disagreements().len(),
         c.names_without_one_slot().len()
     )?;
@@ -102,9 +112,11 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
     let pro: Vec<String> = c.loader_prologues().iter().map(|(p, v)| format!("`{}` x{v}", p.label())).collect();
     writeln!(
         out,
-        "| `LOADER_PROLOGUE` ({} bytes) | `gimmick.rs` | present at {} of {} loader targets; {} |",
+        "| `LOADER_PROLOGUE` ({} bytes), `LOADER_PREFIX` ({} bytes) | `gimmick.rs` | prologue at {}, prefix at {} of {} loader targets; {} |",
         census::LOADER_PROLOGUE.len(),
+        census::LOADER_PREFIX.len(),
         c.loaders_with_prologue(),
+        c.loaders_with_prefix(),
         c.loaders_found(),
         pro.join(", ")
     )?;
@@ -112,8 +124,8 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
     match c.site_named("gimmickinfo") {
         Some(g) => writeln!(
             out,
-            "| `gimmickinfo` | `gimmick_real.rs`, `expect.rs` | getter slot load {}, slot {}, accessor `{}` head `+{:#x}`, loader call `{}` -> loader `{}` ({}) |",
-            c.getters_of("gimmickinfo").iter().map(|x| format!("`+{:#x}`", x.at)).collect::<Vec<_>>().join(", "),
+            "| `gimmickinfo` | `gimmick_real.rs`, `expect.rs` | getter {}, slot {}, accessor `{}` head `+{:#x}`, loader call `{}` -> loader `{}` ({}) |",
+            c.getters_of("gimmickinfo").iter().map(|x| format!("`+{:#x}` ({} votes)", x.at, x.vote_count())).collect::<Vec<_>>().join(", "),
             opt(g.slot()),
             opt(g.fn_start),
             g.at,
@@ -131,7 +143,7 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
     writeln!(
         out,
         "| `StreamLayout` | `hook.rs` (parsed at install), `gimmick_real.rs`, `expect.rs` | gimmickinfo {}; {} |",
-        gimmick_stream.map(|l| l.label()).unwrap_or_else(|| "NOT PARSED".into()),
+        gimmick_stream.map(|f| format!("{}, {}", f.layout.label(), f.cursor.label())).unwrap_or_else(|| "NOT PARSED".into()),
         c.stream_summary()
     )?;
     writeln!(
@@ -179,6 +191,13 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
         why.push(
             "the gimmickinfo site's stream fill does not parse (the hook will probe the known layouts at \
              runtime; teach parse_stream_fill the new codegen)"
+                .to_string(),
+        );
+    }
+    if gimmick_stream.is_some_and(|f| f.cursor != census::CursorFill::Register) {
+        why.push(
+            "the gimmickinfo stream fill loads its cursor from the entry: a whole-table stream again, \
+             which the hook (one record per load since 26949954) does not read"
                 .to_string(),
         );
     }

@@ -14,21 +14,25 @@ use anyhow::{anyhow, Result};
 // Block layout: `desert_tools::outputs`, the tools' one port of
 // desert_core::gimmick's. ITEM_AT is the corrected +1; the constant said 5
 // until 2026-09-12, which is four bytes of zero padding (findings section 5).
-pub use desert_tools::outputs::{BLOCK, ITEM_AT, MAX_AT, MIN_AT, PAD_AT, PAD_TAIL_AT};
+// Since 26949954 a block's length depends on its conditions, so its fields
+// past them are read through `outputs::Block`.
+pub use desert_tools::outputs::Block;
 
-/// `PAD_TAIL_AT` is the second half of `block_ok`'s pad clause, and calling it
-/// a pad is only true of the population that clause admits. What the
-/// deserialiser says it is: `FUN_141a37180`, the block parser, consumes exactly
-/// `+0..+64` (`+0..+63` through 26480954) and never reads these four bytes.
-/// The list loop `FUN_1414a7cc0` reads them after each block and stores them
-/// at `entry+0x08` of its 0x10-stride entries, so `+65` (`+64` through
-/// 26480954) is **the list entry's own key field** - zero on
-/// every gather record, populated on the records only `--loose` can see. It is
-/// not a pad, not the high half of a wide item id, and not the variant tag at
-/// `+9` (both populations carry tags 0 and 4). `PAD_AT` (`+5`) really is zero
-/// on all 1037 blocks of both populations, so that half of the clause is the
-/// vacuous one.
-pub const ENTRY_KEY_AT: usize = PAD_TAIL_AT;
+/// The `u32` at a block's `t+42` (`Block::entry_key_at`; `+65` on 26636972,
+/// `+64` through 26480954, `+55` on a 26949954 block with no condition) is the
+/// second half of `block_ok`'s pad clause, and calling it a pad is only true of
+/// the population that clause admits. What the deserialiser says it is:
+/// `FUN_141a37180`, the block parser, consumes the block up to it and never
+/// reads these four bytes. The list loop `FUN_1414a7cc0` reads them after each
+/// block and stores them at `entry+0x08` of its 0x10-stride entries, so it is
+/// **the list entry's own key field** - zero on every gather record, populated
+/// on the records only `--loose` can see. It is not a pad, not the high half
+/// of a wide item id, and not the variant tag at `+9` (both populations carry
+/// tags 0 and 4). `PAD_AT` (`+5`) really is zero on all 1047 blocks of both
+/// populations, so that half of the clause is the vacuous one.
+pub fn entry_key_at(b: &Block) -> usize {
+    b.entry_key_at()
+}
 
 /// Every id in the shipped population is eight digits or fewer, and the largest
 /// is 10021720 (`goldbar`); 205 of the 215 are six or seven. The bound is the
@@ -47,21 +51,22 @@ const BAD_NAME_CHARS: &[u8] = b"/.\\ <>=\"'\t";
 
 /// Which of the two block detectors a walk uses. A named choice, not a flag.
 ///
-/// Both check the block's shape - flag byte 1 at `+0`, `FF FF` at `+58`, a
-/// `u64` min/max pair at `+42`/`+50` inside `1..=MAX_QTY` - and both require
-/// the two copies of the item id at `ITEM_AT` and `ITEM_TAIL_AT` to agree.
-/// They differ in one clause:
+/// Both check the block's shape - flag byte 1 at `+0`, then `FF FF` and a
+/// `u64` min/max pair inside `1..=MAX_QTY`, all of it past the block's inline
+/// conditions (`desert_tools::outputs`) - and both require the two copies of
+/// the item id to agree. They differ in one clause:
 ///
-/// * `Shipped` also requires `PAD_AT` to equal `PAD_TAIL_AT`, exactly as
+/// * `Shipped` also requires `PAD_AT` to equal the list entry's key field, exactly as
 ///   `desert_core::gimmick::block_ok` does. **This is the population the
 ///   plugin sees**, and the only one whose yields the gatherer multiplies.
 /// * `Loose` drops that clause and keeps everything else.
 ///
-/// Dropping it grows the walk from 572 lists / 895 blocks / 215 items to
-/// 588 / 1037 / 311 on build 25477059 (573 / 896 and 589 / 1038 on 25246367).
-/// The 572 are a strict subset of the 588; the 16 extra lists differ only in
-/// carrying a nonzero `u32` at `PAD_TAIL_AT`, which the deserialiser says is
-/// the list entry's key field (see [`ENTRY_KEY_AT`]) rather than a pad.
+/// Dropping it grows the walk from 581 lists / 904 blocks / 220 items to
+/// 597 / 1047 / 317 on builds 26361232 through 26949954 (572 / 895 / 215 to
+/// 588 / 1037 / 311 on 25477059, 573 / 896 and 589 / 1038 on 25246367). The
+/// shipped lists are a strict subset of the loose ones; the 16 extra lists
+/// differ only in carrying a nonzero list-entry key (see [`entry_key_at`])
+/// rather than a pad.
 /// **None of the 16 is in a `collect.rs` row** (rows pay shipped blocks) -
 /// they are chests, dig sites and dungeon loot:
 /// `Temple_Chest_01`, `dff_chest_24`, `gimmick_item_dropset_treasurebox_01`,
@@ -87,14 +92,18 @@ pub use desert_tools::outputs::Detector;
 /// nobody may rely on.
 pub struct Table {
     pub b: Vec<u8>,
+    /// The header file, when it was read: on 26949954 it is the only place the
+    /// record names are.
+    pub header: Vec<u8>,
 }
 
 impl Table {
-    /// The `gimmickinfo` body, and a description of where it came from: out
-    /// of `<tables>/gimmickinfo.staticinfobody` when a directory of extracted
-    /// copies is given, else out of the installed game's archives.
+    /// The `gimmickinfo` body and header, and a description of where the
+    /// body came from: out of `<tables>/gimmickinfo.staticinfobody` (and
+    /// `.staticinfoheader`) when a directory of extracted copies is given,
+    /// else out of the installed game's archives.
     pub fn load(tables: Option<&Path>) -> Result<(Table, String)> {
-        use desert_tools::staticinfo::{archive_path, BODY_EXT};
+        use desert_tools::staticinfo::{archive_path, BODY_EXT, HEADER_EXT};
         const TABLE: &str = "gimmickinfo";
         // One flat message, because `main` prints it the way the Python's
         // `die()` did: `items: <what went wrong>`, hint on the second line.
@@ -103,21 +112,31 @@ impl Table {
         match tables {
             Some(dir) => {
                 let path = dir.join(format!("{TABLE}{BODY_EXT}"));
+                let hpath = dir.join(format!("{TABLE}{HEADER_EXT}"));
                 let b = std::fs::read(&path)
                     .map_err(|e| anyhow!("cannot read the gimmickinfo table body {}: {e}\n  {hint}", path.display()))?;
-                Ok((Table { b }, path.display().to_string()))
+                let header = std::fs::read(&hpath)
+                    .map_err(|e| anyhow!("cannot read the gimmickinfo table header {}: {e}\n  {hint}", hpath.display()))?;
+                Ok((Table { b, header }, path.display().to_string()))
             }
             None => {
                 let game = desert_tools::paths::game_dir();
                 let inner = archive_path(TABLE, BODY_EXT);
-                let b = desert_tools::paz::Archive::open(&game)
-                    .and_then(|a| a.read(&inner))
-                    .map_err(|e| {
-                        anyhow!("cannot read the gimmickinfo table body out of the archives under {}: {e:#}\n  {hint}", game.display())
-                    })?;
-                Ok((Table { b }, format!("{inner} in the archives under {}", game.display())))
+                let read = |inner: &str| {
+                    desert_tools::paz::Archive::open(&game).and_then(|a| a.read(inner)).map_err(|e| {
+                        anyhow!("cannot read {inner} out of the archives under {}: {e:#}\n  {hint}", game.display())
+                    })
+                };
+                let b = read(&inner)?;
+                let header = read(&archive_path(TABLE, HEADER_EXT))?;
+                Ok((Table { b, header }, format!("{inner} in the archives under {}", game.display())))
             }
         }
+    }
+
+    /// The blocks of the list whose count is at `lo`, per `d`.
+    pub fn list_blocks(&self, lo: usize, d: Detector) -> Vec<Block> {
+        desert_tools::outputs::list_blocks(&self.b, lo, d).unwrap_or_default()
     }
 
     #[inline]
@@ -215,12 +234,20 @@ impl Table {
     /// where `firewood_0001` should be. A real record repeats its own key just
     /// before a later digits-only id sub-field.
     ///
-    /// On a `NameFirst` body (26361232 on) the strict header scan in
+    /// On a `NameFirst` body (26361232..26636972) the strict header scan in
     /// `desert_tools::records` replaces all of that: every record's header
     /// validates and nothing else does. The shape is probed off the first
-    /// record.
+    /// record. On 26949954 the body carries no names at all, and the header
+    /// file says where every record starts and what it is called
+    /// (`staticinfo::Format::Named`), so that is the walk.
     pub fn records(&self) -> Vec<(usize, u32, String)> {
         use desert_tools::records::{name_first_headers, probe, HeaderShape};
+        use desert_tools::staticinfo::{split_shape, Format};
+        if let Ok((shape, recs)) = split_shape(&self.header, &self.b) {
+            if shape.format == Format::Named {
+                return recs.into_iter().map(|r| (r.offset, r.key as u32, r.name)).collect();
+            }
+        }
         if probe(&self.b) == Some(HeaderShape::NameFirst) {
             return name_first_headers(&self.b).into_iter().map(|h| (h.off, h.key, h.name)).collect();
         }
@@ -268,11 +295,11 @@ pub fn read_collect(path: &Path) -> Result<HashMap<u32, (String, String)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use desert_tools::outputs::{ITEM_TAIL_AT, MAX_QTY};
+    use desert_tools::outputs::{BARE_TAIL, BLOCK, ITEM_AT, ITEM_TAIL_AT, MAX_AT, MAX_QTY, MIN_AT, PAD_AT, PAD_TAIL_AT, TAIL_FF};
 
-    /// A 69-byte output block. The named offsets are the point of the test:
-    /// the item id lives at `+1` and is echoed at `+61`, `+5` is the only real
-    /// pad, and `+65` is the list entry's own key field.
+    /// A 59-byte output block with no condition. The named offsets are the
+    /// point of the test: the item id lives at `+1` and is echoed at `+51`,
+    /// `+5` is the only real pad, and `+55` is the list entry's own key field.
     fn block(item: u32, mn: u64, mx: u64, pad: u32, entry_key: u32) -> [u8; BLOCK] {
         let mut b = [0u8; BLOCK];
         b[0] = 1;
@@ -280,15 +307,15 @@ mod tests {
         b[PAD_AT..PAD_AT + 4].copy_from_slice(&pad.to_le_bytes());
         b[MIN_AT..MIN_AT + 8].copy_from_slice(&mn.to_le_bytes());
         b[MAX_AT..MAX_AT + 8].copy_from_slice(&mx.to_le_bytes());
-        b[58] = 0xFF;
-        b[59] = 0xFF;
+        b[BARE_TAIL + TAIL_FF] = 0xFF;
+        b[BARE_TAIL + TAIL_FF + 1] = 0xFF;
         b[ITEM_TAIL_AT..ITEM_TAIL_AT + 4].copy_from_slice(&item.to_le_bytes());
         b[PAD_TAIL_AT..PAD_TAIL_AT + 4].copy_from_slice(&entry_key.to_le_bytes());
         b
     }
 
     fn table(b: Vec<u8>) -> Table {
-        Table { b }
+        Table { b, header: Vec::new() }
     }
 
     #[test]
@@ -321,16 +348,16 @@ mod tests {
 
     #[test]
     fn block_shape_rejections() {
-        // The item id must agree with its echo at +60.
+        // The item id must agree with its echo.
         let mut b = block(1001, 1, 5, 0, 0);
         b[ITEM_TAIL_AT] = 0xEE;
         assert!(!table(b.to_vec()).block_ok(0, Detector::Shipped));
         assert!(!table(b.to_vec()).block_ok(0, Detector::Loose));
 
         for mutate in [
-            |b: &mut [u8; BLOCK]| b[0] = 0,      // flag byte
-            |b: &mut [u8; BLOCK]| b[58] = 0,     // the FF FF marker
-            |b: &mut [u8; BLOCK]| b[59] = 0,
+            |b: &mut [u8; BLOCK]| b[0] = 0,                        // flag byte
+            |b: &mut [u8; BLOCK]| b[BARE_TAIL + TAIL_FF] = 0,      // the FF FF marker
+            |b: &mut [u8; BLOCK]| b[BARE_TAIL + TAIL_FF + 1] = 0,
         ] {
             let mut b = block(1001, 1, 5, 0, 0);
             mutate(&mut b);

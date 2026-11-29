@@ -14,46 +14,66 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-const BLOCK: usize = 69;
+const BLOCK: usize = 59;
 
-/// A 69-byte output block (68 through 26480954, before the u8 at `+60`).
-/// `entry_key` is the `+65` field - zero on a block the
-/// shipped detector admits, nonzero on one only `--loose` sees.
+/// A 59-byte output block with no condition (26949954; 69 bytes on 26636972,
+/// 68 through 26480954). `entry_key` is the `+55` field (the list entry's
+/// key) - zero on a block the shipped detector admits, nonzero on one only
+/// `--loose` sees.
 fn block(item: u32, mn: u64, mx: u64, entry_key: u32) -> Vec<u8> {
     let mut b = vec![0u8; BLOCK];
     b[0] = 1;
     b[1..5].copy_from_slice(&item.to_le_bytes());
-    b[42..50].copy_from_slice(&mn.to_le_bytes());
-    b[50..58].copy_from_slice(&mx.to_le_bytes());
-    b[58] = 0xFF;
-    b[59] = 0xFF;
-    b[61..65].copy_from_slice(&item.to_le_bytes());
-    b[65..69].copy_from_slice(&entry_key.to_le_bytes());
+    b[33..41].copy_from_slice(&mn.to_le_bytes());
+    b[41..49].copy_from_slice(&mx.to_le_bytes());
+    b[49] = 0xFF;
+    b[50] = 0xFF;
+    b[51..55].copy_from_slice(&item.to_le_bytes());
+    b[55..59].copy_from_slice(&entry_key.to_le_bytes());
     b
 }
 
-/// `u32 key, u32 len, name, NUL`, then the digits-only echo that makes the
-/// walk accept it as a record header rather than a nested string field.
-fn record(out: &mut Vec<u8>, key: u32, name: &str) {
-    for s in [name.to_string(), key.to_string()] {
-        out.extend_from_slice(&key.to_le_bytes());
-        out.extend_from_slice(&(s.len() as u32).to_le_bytes());
-        out.extend_from_slice(s.as_bytes());
-        out.push(0);
-    }
+/// A `KeyOnly` record (26949954): `u32 key, u32 index, 0x00`, a prefab path,
+/// a flag, then one output list holding `blk`.
+fn record(key: u32, index: u32, blk: &[u8]) -> Vec<u8> {
+    let path = b"/object/x.prefab";
+    let mut r = key.to_le_bytes().to_vec();
+    r.extend_from_slice(&index.to_le_bytes());
+    r.push(0);
+    r.extend_from_slice(&(path.len() as u32).to_le_bytes());
+    r.extend_from_slice(path);
+    r.push(0);
+    r.extend_from_slice(&[0xEE; 5]);
+    r.extend_from_slice(&1u32.to_le_bytes());
+    r.extend_from_slice(blk);
+    r
 }
 
 /// Two records: one whose single block the plugin can see, one whose block
-/// carries a nonzero `+65` and so exists only for the loose detector.
-fn fixture() -> Vec<u8> {
-    let mut b = vec![0u8; 16];
-    record(&mut b, 500001, "synthetic_peony_01");
-    b.extend_from_slice(&1u32.to_le_bytes());
-    b.extend_from_slice(&block(757006, 1, 3, 0));
-    record(&mut b, 500002, "synthetic_chest_01");
-    b.extend_from_slice(&1u32.to_le_bytes());
-    b.extend_from_slice(&block(919293, 1, 1, 77));
-    b
+/// carries a nonzero list-entry key and so exists only for the loose
+/// detector. Returns the body and its named header (the names live there on
+/// 26949954).
+fn fixture() -> (Vec<u8>, Vec<u8>) {
+    let recs = [
+        (500001u32, "synthetic_peony_01", record(500001, 0, &block(757006, 1, 3, 0))),
+        (500002u32, "synthetic_chest_01", record(500002, 1, &block(919293, 1, 1, 77))),
+    ];
+    let (mut body, mut header) = (Vec::new(), (recs.len() as u16).to_le_bytes().to_vec());
+    for (key, name, rec) in recs {
+        header.extend_from_slice(&key.to_le_bytes());
+        header.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        header.extend_from_slice(name.as_bytes());
+        header.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        header.extend_from_slice(&(rec.len() as u32).to_le_bytes());
+        body.extend(rec);
+    }
+    (body, header)
+}
+
+fn write_fixture(dir: &Path) {
+    let (body, header) = fixture();
+    std::fs::write(dir.join("gimmickinfo.staticinfobody"), body).unwrap();
+    std::fs::write(dir.join("gimmickinfo.staticinfoheader"), header).unwrap();
 }
 
 fn items(args: &[&str]) -> Output {
@@ -81,7 +101,7 @@ fn read_json(p: &Path) -> Value {
 #[test]
 fn a_cache_built_by_the_other_detector_is_ignored() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("gimmickinfo.staticinfobody"), fixture()).unwrap();
+    write_fixture(dir.path());
     let t = dir.path().to_str().unwrap();
     let sj = dir.path().join("shipped.json");
     let lj = dir.path().join("loose.json");
@@ -101,7 +121,7 @@ fn a_cache_built_by_the_other_detector_is_ignored() {
     assert!(shipped.get("detector").is_none());
     assert_eq!(loose["detector"]["name"], "loose");
     // The synthetic body is built so the two populations differ: the chest's
-    // block carries a nonzero `+65`.
+    // block carries a nonzero list-entry key.
     assert_eq!(shipped["totals"]["distinct_items"], 1);
     assert_eq!(loose["totals"]["distinct_items"], 2);
 
@@ -136,7 +156,7 @@ fn a_cache_built_by_the_other_detector_is_ignored() {
 #[test]
 fn a_loose_rebuild_leaves_the_default_pair_alone() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("gimmickinfo.staticinfobody"), fixture()).unwrap();
+    write_fixture(dir.path());
     let t = dir.path().to_str().unwrap();
     let sj = dir.path().join("shipped.json");
     let sd = dir.path().join("shipped.md");

@@ -11,7 +11,9 @@
 //! ## The inventory group path
 //!
 //! An `itemgroupinfo` record is a node of the inventory's group tree: `u16
-//! key`, six one-byte flags, `u16 orderIndex`, `u32 iconPath`, the localised
+//! key` (followed by its `u32` index in the table on 26949954, preceded by
+//! its name through 26636972; `desert_tools::records::prefix`), six one-byte
+//! flags, `u16 orderIndex`, `u32 iconPath`, the localised
 //! `groupName`, `u32 n` + `n` `u16` sub-group keys, `u32 n` + `n` `u32` item
 //! keys, and `u32 n` + `n` bytes (`categoryTypeList`). Every record must
 //! decode to its end, every sub-group must be a group and every item an
@@ -48,7 +50,7 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 use desert_tools::paths;
 use desert_tools::paz::Archive;
-use desert_tools::staticinfo::{self, Table};
+use desert_tools::staticinfo::{self, Row, Table};
 
 const ITEM: &str = "iteminfo";
 const ITEM_GROUP: &str = "itemgroupinfo";
@@ -187,15 +189,6 @@ fn u64_at(b: &[u8], o: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(o..o.checked_add(8)?)?.try_into().ok()?))
 }
 
-/// The record's editor name and where the body key starts: `u32 len, name`
-/// (26361232's name-first header). Not held to ASCII: a few `iteminfo` names
-/// are not (`1000186`); the key repeated after the name is the check.
-fn name_of(rec: &[u8]) -> Option<(String, usize)> {
-    let len = u32_at(rec, 0)? as usize;
-    let name = rec.get(4..4usize.checked_add(len)?)?;
-    Some((String::from_utf8_lossy(name).into_owned(), 4 + len))
-}
-
 /// One decoded `itemgroupinfo` record.
 pub struct Group {
     pub key: u16,
@@ -205,13 +198,11 @@ pub struct Group {
 }
 
 /// Decode one `itemgroupinfo` record to its end; see the module comment.
-pub fn decode_group(rec: &[u8], header_key: u64) -> Result<Group, String> {
-    let (name, mut o) = name_of(rec).ok_or("no readable name")?;
-    let key = u16_at(rec, o).ok_or("no key")?;
-    if u64::from(key) != header_key {
-        return Err(format!("body key {key} is not the header's {header_key}"));
-    }
-    o += 2 + 6 + 2 + 4; // key, six flags, orderIndex, iconPath
+/// `fields` is where its fields start, past the prefix that
+/// `staticinfo::Table::rows` has already checked against `key`.
+pub fn decode_group(rec: &[u8], key: u16, fields: usize, name: &str) -> Result<Group, String> {
+    let name = name.to_string();
+    let mut o = fields + 6 + 2 + 4; // six flags, orderIndex, iconPath
     // groupName: u8 kind, u64 (record key << 32 | column), u32 len, digits.
     let lk = u64_at(rec, o + 1).ok_or("groupName cut short")?;
     if lk >> 32 != u64::from(key) {
@@ -235,15 +226,12 @@ pub fn decode_group(rec: &[u8], header_key: u64) -> Result<Group, String> {
     Ok(Group { key, name, subs, items })
 }
 
-/// Every record of a table as `(header key, bytes)`.
-fn records_of(name: &str, t: &Table) -> Result<Vec<(u64, Vec<u8>)>> {
-    let recs = t.split().with_context(|| format!("{name}: the header does not split the body"))?;
-    recs.iter()
-        .map(|r| {
-            let bytes = t.body.get(r.offset..r.end).with_context(|| format!("{name}: record {} out of range", r.index))?;
-            Ok((r.key, bytes.to_vec()))
-        })
-        .collect()
+/// Every record of a table, its prefix checked against the header
+/// (`staticinfo::Table::rows`). The names are the header's on 26949954 and
+/// the record's own before; not held to ASCII, since a few `iteminfo` names
+/// are not (`1000186`).
+fn records_of(name: &str, t: &Table) -> Result<Vec<Row>> {
+    t.rows().with_context(|| format!("{name}: the header does not split the body"))
 }
 
 /// The previous file's keys, for the diff the report prints.
@@ -343,13 +331,9 @@ fn run(cli: &Cli) -> Result<()> {
     let item_recs = records_of(ITEM, &src.read(ITEM)?)?;
     let mut items: HashMap<u32, String> = HashMap::new();
     let mut item_order: Vec<u32> = Vec::with_capacity(item_recs.len());
-    for (hk, rec) in &item_recs {
-        let key = u32::try_from(*hk).with_context(|| format!("{ITEM}: key {hk} is wider than u32"))?;
-        let Some((name, o)) = name_of(rec) else { bail!("{ITEM}: record {key} has no readable name") };
-        if u32_at(rec, o) != Some(key) {
-            bail!("{ITEM}: record {key} ({name}) does not repeat its key after the name");
-        }
-        if items.insert(key, name).is_some() {
+    for r in &item_recs {
+        let key = u32::try_from(r.key).with_context(|| format!("{ITEM}: key {} is wider than u32", r.key))?;
+        if items.insert(key, r.name.clone()).is_some() {
             bail!("{ITEM}: key {key} occurs twice");
         }
         item_order.push(key);
@@ -359,10 +343,13 @@ fn run(cli: &Cli) -> Result<()> {
     let group_recs = records_of(ITEM_GROUP, &src.read(ITEM_GROUP)?)?;
     let mut groups: Vec<Group> = Vec::with_capacity(group_recs.len());
     let mut fails = Vec::new();
-    for (hk, rec) in &group_recs {
-        match decode_group(rec, *hk) {
+    for r in &group_recs {
+        let decoded = u16::try_from(r.key)
+            .map_err(|_| format!("key {} is wider than u16", r.key))
+            .and_then(|key| decode_group(&r.bytes, key, r.fields, &r.name));
+        match decoded {
             Ok(g) => groups.push(g),
-            Err(e) => fails.push(format!("{hk}: {e}")),
+            Err(e) => fails.push(format!("{}: {e}", r.key)),
         }
     }
     let index: HashMap<u16, usize> = groups.iter().enumerate().map(|(i, g)| (g.key, i)).collect();
@@ -524,10 +511,10 @@ mod tests {
 
     #[test]
     fn a_group_record_decodes_to_its_end() {
+        // 26949954: u16 key, u32 index, then the fields at 6.
         let mut r = Vec::new();
-        r.extend_from_slice(&4u32.to_le_bytes());
-        r.extend_from_slice(b"Grp1");
         r.extend_from_slice(&17077u16.to_le_bytes());
+        r.extend_from_slice(&9u32.to_le_bytes());
         r.extend_from_slice(&[0; 6]);
         r.extend_from_slice(&3u16.to_le_bytes());
         r.extend_from_slice(&0u32.to_le_bytes());
@@ -542,11 +529,11 @@ mod tests {
         r.extend_from_slice(&1u32.to_le_bytes());
         r.extend_from_slice(&1u32.to_le_bytes());
         r.push(7);
-        let g = decode_group(&r, 17077).unwrap();
+        let g = decode_group(&r, 17077, 6, "Grp1").unwrap();
         assert_eq!((g.key, g.name.as_str(), g.subs, g.items), (17077, "Grp1", vec![16970], vec![30041, 1]));
-        assert!(decode_group(&r, 17078).is_err());
+        assert!(decode_group(&r, 17078, 6, "Grp1").is_err(), "groupName must name the record");
         r.push(0);
-        assert!(decode_group(&r, 17077).is_err(), "a trailing byte is refused");
+        assert!(decode_group(&r, 17077, 6, "Grp1").is_err(), "a trailing byte is refused");
     }
 
     #[test]

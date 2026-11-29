@@ -13,17 +13,18 @@ use desert_tools::paths;
 
 const BIN: &str = env!("CARGO_BIN_EXE_dmm-pack");
 
-/// One 69-byte output block paying `item`, `min..=max` (build 26636972: the
-/// byte at +60, after the `FF FF`, is new and 0; the tail item id moved to +61).
+/// One 59-byte output block paying `item`, `min..=max`, with no condition
+/// (build 26949954: the three conditions are one zero byte each, min `+33`,
+/// max `+41`, `FF FF` `+49`, the item id again `+51`).
 fn block(item: u32, min: u64, max: u64) -> Vec<u8> {
-    let mut b = vec![0u8; 69];
+    let mut b = vec![0u8; 59];
     b[0] = 1;
     b[1..5].copy_from_slice(&item.to_le_bytes());
-    b[42..50].copy_from_slice(&min.to_le_bytes());
-    b[50..58].copy_from_slice(&max.to_le_bytes());
-    b[58] = 0xFF;
-    b[59] = 0xFF;
-    b[61..65].copy_from_slice(&item.to_le_bytes());
+    b[33..41].copy_from_slice(&min.to_le_bytes());
+    b[41..49].copy_from_slice(&max.to_le_bytes());
+    b[49] = 0xFF;
+    b[50] = 0xFF;
+    b[51..55].copy_from_slice(&item.to_le_bytes());
     b
 }
 
@@ -35,13 +36,13 @@ fn list(blocks: &[(u32, u64, u64)]) -> Vec<u8> {
     v
 }
 
-/// A `NameFirst` record (26361232's shape): the header, then `lists`, each
-/// behind a few bytes of padding.
-fn record(name: &str, key: u32, lists: &[Vec<u8>]) -> Vec<u8> {
+/// A `KeyOnly` record (26949954's shape): the header (key, index), then
+/// `lists`, each behind a few bytes of padding. The name is only in the
+/// table's header file.
+fn record(name: &str, key: u32, index: u32, lists: &[Vec<u8>]) -> Vec<u8> {
     let path = format!("/object/{name}.prefab");
-    let mut r = (name.len() as u32).to_le_bytes().to_vec();
-    r.extend_from_slice(name.as_bytes());
-    r.extend_from_slice(&key.to_le_bytes());
+    let mut r = key.to_le_bytes().to_vec();
+    r.extend_from_slice(&index.to_le_bytes());
     r.push(0);
     r.extend_from_slice(&(path.len() as u32).to_le_bytes());
     r.extend_from_slice(path.as_bytes());
@@ -73,14 +74,18 @@ fn write_tables(dir: &Path) -> BTreeMap<&'static str, Placed> {
         ("rock_x", 600, vec![list(&[(13, 1, 1)])]),
     ];
     let (mut body, mut header, mut placed) = (Vec::new(), (recs.len() as u16).to_le_bytes().to_vec(), BTreeMap::new());
-    for (name, key, lists) in recs {
+    for (index, (name, key, lists)) in recs.into_iter().enumerate() {
         let start = body.len();
+        let rec = record(name, key, index as u32, &lists);
+        // The named header: key, name, offset, size.
         header.extend_from_slice(&key.to_le_bytes());
+        header.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        header.extend_from_slice(name.as_bytes());
         header.extend_from_slice(&(start as u32).to_le_bytes());
+        header.extend_from_slice(&(rec.len() as u32).to_le_bytes());
         let path_len = format!("/object/{name}.prefab").len();
-        let key_at = start + 4 + name.len();
-        placed.insert(name, Placed { start, key_at, body: key_at + 10 + path_len });
-        body.extend(record(name, key, &lists));
+        placed.insert(name, Placed { start, key_at: start, body: start + 14 + path_len });
+        body.extend(rec);
     }
     fs::write(dir.join("gimmickinfo.staticinfobody"), body).unwrap();
     fs::write(dir.join("gimmickinfo.staticinfoheader"), header).unwrap();
@@ -200,8 +205,8 @@ fn twelve_modules_in_the_pack_shape() {
         ]
     );
     let first_list = p.body + 7;
-    assert_eq!(changes[0]["offset"], first_list + 4 + 42);
-    assert_eq!(changes[1]["offset"], first_list + 4 + 50);
+    assert_eq!(changes[0]["offset"], first_list + 4 + 33);
+    assert_eq!(changes[1]["offset"], first_list + 4 + 41);
     for c in changes {
         let keys: Vec<&str> = c.as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(keys, ["offset", "record_key", "record_rel_offset", "record_name", "label", "original", "patched"]);

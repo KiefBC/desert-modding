@@ -11,7 +11,7 @@
 
 use std::collections::HashSet;
 
-use desert_core::gimmick::{self, BLOCK, ITEM_AT, ITEM_TAIL_AT, MAX_AT, MAX_COUNT, MIN_AT};
+use desert_core::gimmick::{self, BLOCK_MIN, BLOCK_TAIL, ITEM_AT, MAX_COUNT, TAIL_ITEM_AT, TAIL_MAX_AT, TAIL_MIN_AT};
 use desert_core::pattern::{self, Pattern};
 use desert_core::schema::Kind;
 use desert_core::{ini, pe, rtti};
@@ -25,24 +25,27 @@ fn cfg() -> ProptestConfig {
 // Builders (no slice indexing, so the file needs no allow)
 // ---------------------------------------------------------------------------
 
-/// One well-formed resource-output block, laid out field by field.
+/// One well-formed resource-output block, laid out field by field, in the
+/// shortest 26949954 shape (all three conditions absent, [`BLOCK_MIN`] bytes).
 ///
-/// Until 2026-09-12 this put the item id at `+5` and `+64`, the two zero pads,
-/// matching the constants of the day rather than the table, which is half of why
-/// the off-by-4 in `ITEM_AT`/`ITEM_TAIL_AT` survived its own test suite (the
+/// Until 2026-09-12 the builder put the item id at `+5` and `+64`, the two zero
+/// pads, matching the constants of the day rather than the table, which is half of why
+/// the off-by-4 in the item offsets survived its own test suite (the
 /// other half is the identical builder in `gimmick.rs`'s unit tests).
 fn block(item: u32, min: u64, max: u64) -> Vec<u8> {
-    let mut b = Vec::with_capacity(BLOCK);
-    b.push(1u8); //  +0  flag
-    b.extend_from_slice(&item.to_le_bytes()); //  +1  item
-    b.extend_from_slice(&[0; 4]); //  +5  padding
-    b.extend_from_slice(&[0; 33]); //  +9
-    b.extend_from_slice(&min.to_le_bytes()); // +42  min
-    b.extend_from_slice(&max.to_le_bytes()); // +50  max
-    b.extend_from_slice(&[0xFF, 0xFF]); // +58
-    b.push(0); // +60  the byte 26636972 inserted
-    b.extend_from_slice(&item.to_le_bytes()); // +61  item again
-    b.extend_from_slice(&[0; 4]); // +65  padding
+    let mut b = Vec::with_capacity(BLOCK_MIN);
+    b.push(1u8); //  +0  present
+    b.extend_from_slice(&item.to_le_bytes()); //  +1  keyRaw: item
+    b.extend_from_slice(&[0; 4]); //  +5  keyRaw: high dword
+    b.push(0); //  +9  kind: an item
+    b.extend_from_slice(&[0; 3]); // +10  three absent conditions
+    b.extend_from_slice(&[0; 4 + 16]); // +13  tag, percent, subPercent
+    b.extend_from_slice(&min.to_le_bytes()); // +33  min
+    b.extend_from_slice(&max.to_le_bytes()); // +41  max
+    b.extend_from_slice(&[0xFF, 0xFF]); // +49  enchantLevel
+    b.extend_from_slice(&item.to_le_bytes()); // +51  item again
+    b.extend_from_slice(&[0; 4]); // +55  the entry key
+    assert_eq!(b.len(), BLOCK_MIN);
     b
 }
 
@@ -146,7 +149,7 @@ proptest! {
     fn parse_header_stays_inside_the_record(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
         if let Some(h) = gimmick::parse_header(&bytes) {
             let len = h.name.len();
-            prop_assert!((1..=255).contains(&len));
+            prop_assert!((1..=255).contains(&len) || h.shape == gimmick::HeaderShape::KeyOnly);
             prop_assert!(h.body <= bytes.len());
             prop_assert_eq!(gimmick::detect_header_shape(&bytes), Some(h.shape));
             match h.shape {
@@ -161,6 +164,14 @@ proptest! {
                     prop_assert_eq!(h.body, 4 + len + 9 + path.len() + 1);
                     prop_assert_eq!(&bytes[4..4 + len], h.name.as_bytes());
                     prop_assert_eq!(bytes[4 + len + 4], 0);
+                    prop_assert!(path.starts_with('/'));
+                    prop_assert!(bytes[h.body - 1] <= 1);
+                }
+                gimmick::HeaderShape::KeyOnly => {
+                    let path = h.path.clone().unwrap_or_default();
+                    prop_assert!(h.name.is_empty());
+                    prop_assert_eq!(h.body, 13 + path.len() + 1);
+                    prop_assert_eq!(bytes[8], 0);
                     prop_assert!(path.starts_with('/'));
                     prop_assert!(bytes[h.body - 1] <= 1);
                 }
@@ -257,11 +268,21 @@ proptest! {
         name in "[ -~]{1,40}",
         path in "/[ -~]{0,60}",
         flag in 0u8..2,
-        name_first in any::<bool>(),
+        which in 0u8..3,
+        index in 0u32..20_000,
         rest in prop::collection::vec(any::<u8>(), 0..16),
     ) {
+        let name_first = which == 1;
         let mut b = Vec::new();
-        let (shape, body) = if name_first {
+        let (shape, body) = if which == 2 {
+            b.extend_from_slice(&key.to_le_bytes());
+            b.extend_from_slice(&index.to_le_bytes());
+            b.push(0);
+            b.extend_from_slice(&(path.len() as u32).to_le_bytes());
+            b.extend_from_slice(path.as_bytes());
+            b.push(flag);
+            (gimmick::HeaderShape::KeyOnly, b.len())
+        } else if name_first {
             b.extend_from_slice(&(name.len() as u32).to_le_bytes());
             b.extend_from_slice(name.as_bytes());
             b.extend_from_slice(&key.to_le_bytes());
@@ -280,8 +301,9 @@ proptest! {
         b.extend_from_slice(&rest);
         prop_assert_eq!(gimmick::detect_header_shape(&b), Some(shape));
         let h = gimmick::parse_header(&b).expect("a well-formed header parses");
-        prop_assert_eq!((h.key, h.name.as_str(), h.shape, h.body), (key, name.as_str(), shape, body));
-        prop_assert_eq!(h.path.as_deref(), name_first.then_some(path.as_str()));
+        let want_name = if which == 2 { "" } else { name.as_str() };
+        prop_assert_eq!((h.key, h.name.as_str(), h.shape, h.body), (key, want_name, shape, body));
+        prop_assert_eq!(h.path.as_deref(), (which != 0).then_some(path.as_str()));
         // Every truncation inside the header is refused, in both shapes.
         for n in 0..body {
             prop_assert!(gimmick::parse_header_as(&b[..n], shape).is_none());
@@ -313,7 +335,10 @@ proptest! {
         let mut prev_end = 0usize;
         for (at, count) in lists {
             prop_assert!((1..=MAX_COUNT).contains(&count));
-            let end = at + 4 + count as usize * BLOCK;
+            // Blocks have no fixed length since 26949954; each is at least
+            // BLOCK_MIN bytes, so this is a bound, and the blocks' own ends
+            // are checked through `output_blocks` below.
+            let end = at + 4 + count as usize * BLOCK_MIN;
             prop_assert!(end <= bytes.len());
             prop_assert!(at >= prev_end, "lists must not overlap");
             prev_end = end;
@@ -370,9 +395,9 @@ proptest! {
         prop_assert_eq!(gimmick::apply(&mut copy, &edits), edits.len());
 
         for (n, &(_, min, max)) in blocks.iter().enumerate() {
-            let b = at + 4 + n * BLOCK;
-            for (field, want) in [(MIN_AT, min), (MAX_AT, max)] {
-                let o = b + field;
+            let tail = at + 4 + n * BLOCK_MIN + BLOCK_MIN - BLOCK_TAIL;
+            for (field, want) in [(TAIL_MIN_AT, min), (TAIL_MAX_AT, max)] {
+                let o = tail + field;
                 let got = u64::from_le_bytes(copy[o..o + 8].try_into().unwrap());
                 // `multiply` saturates; these values are far from the ceiling,
                 // so the saturating product is the plain one.
@@ -399,16 +424,17 @@ proptest! {
         let mut prev_end = 0usize;
         for (n, b) in blocks.iter().enumerate() {
             // Inside the buffer, whole, and never overlapping the block before.
+            let t = b.min_at - TAIL_MIN_AT;
             prop_assert!(b.offset >= prev_end);
-            prop_assert!(b.offset + BLOCK <= bytes.len());
-            prev_end = b.offset + BLOCK;
+            prop_assert!(t >= b.offset + BLOCK_MIN - BLOCK_TAIL);
+            prop_assert!(t + BLOCK_TAIL <= bytes.len());
+            prev_end = t + BLOCK_TAIL;
 
             // The signature keeps both copies of the item id in step, so the
-            // one at ITEM_TAIL_AT is the one at ITEM_AT. Before 2026-09-12 both
+            // one in the tail is the one at ITEM_AT. Before 2026-09-12 both
             // constants pointed at a zero pad and this held vacuously; it is a
             // real cross-check now.
-            let tail = u32::from_le_bytes(
-                bytes[b.offset + ITEM_TAIL_AT..b.offset + ITEM_TAIL_AT + 4].try_into().unwrap());
+            let tail = u32::from_le_bytes(bytes[t + TAIL_ITEM_AT..t + TAIL_ITEM_AT + 4].try_into().unwrap());
             let head = u32::from_le_bytes(
                 bytes[b.offset + ITEM_AT..b.offset + ITEM_AT + 4].try_into().unwrap());
             prop_assert_eq!(b.item, tail);
@@ -416,8 +442,8 @@ proptest! {
             prop_assert!(1 <= b.min && b.min <= b.max && b.max <= gimmick::MAX_QTY);
 
             let (lo, hi) = (&edits[n * 2], &edits[n * 2 + 1]);
-            prop_assert_eq!(lo.offset, b.offset + MIN_AT);
-            prop_assert_eq!(hi.offset, b.offset + MAX_AT);
+            prop_assert_eq!(lo.offset, b.min_at);
+            prop_assert_eq!(hi.offset, b.min_at + 8);
             prop_assert_eq!(lo.old, b.min);
             prop_assert_eq!(hi.old, b.max);
             prop_assert_eq!(lo.new, b.min.saturating_mul(u64::from(mult)));
@@ -463,11 +489,12 @@ fn stream_fill(holder: u8, form: u8, r9: i8, offs: [u8; 3], pad: [usize; 3]) -> 
     b.extend(std::iter::repeat_n(0x90, pad[1]));
     b.extend_from_slice(&[0x8B, 0x40 | holder, 0x0C, 0x89, 0x45, at(offs[1])]);
     b.extend(std::iter::repeat_n(0x90, pad[2]));
-    match form % 2 {
-        0 => b.extend_from_slice(&[0x8B, 0x42, 0x04]),
-        _ => b.extend_from_slice(&[0x42, 0x8B, 0x44, 0x3A, 0x04]),
+    match form % 3 {
+        0 => b.extend_from_slice(&[0x8B, 0x42, 0x04, 0x89, 0x45, at(offs[2])]),
+        1 => b.extend_from_slice(&[0x42, 0x8B, 0x44, 0x3A, 0x04, 0x89, 0x45, at(offs[2])]),
+        // 26949954: a zeroed register stored, `nop; mov [rbp+d8],edi`.
+        _ => b.extend_from_slice(&[0x90, 0x89, 0x7D, at(offs[2])]),
     }
-    b.extend_from_slice(&[0x89, 0x45, at(offs[2])]);
     b
 }
 
@@ -554,7 +581,8 @@ proptest! {
     /// accepts is three stores at or past the object's start, inside a disp8.
     #[test]
     fn stream_fill_parse_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..160), r9 in any::<i8>()) {
-        if let Some(l) = gimmick::parse_stream_fill(&bytes, r9) {
+        if let Some(f) = gimmick::parse_stream_fill(&bytes, r9) {
+            let l = f.layout;
             for o in [l.buf, l.size, l.cursor] {
                 prop_assert!(i64::from(o) + i64::from(r9) <= 0x7F, "{l:?} r9 {r9}");
             }
@@ -567,15 +595,23 @@ proptest! {
     #[test]
     fn stream_fills_round_trip(
         holder in 1u8..4,
-        form in 0u8..2,
+        form in 0u8..3,
         r9 in -0x40i8..0x3F,
         offs in prop::array::uniform3(0u8..0x40),
         pad in prop::array::uniform3(0usize..12),
     ) {
+        // Three real fields: the size and the cursor are distinct and outside
+        // the buffer pointer's eight bytes.
+        prop_assume!(offs[1] != offs[2]);
+        prop_assume!(!(offs[0]..offs[0] + 8).contains(&offs[1]) && !(offs[0]..offs[0] + 8).contains(&offs[2]));
         let b = stream_fill(holder, form, r9, offs, pad);
+        let cursor = if form < 2 { gimmick::CursorFill::FileOffset } else { gimmick::CursorFill::Register };
         prop_assert_eq!(
             gimmick::parse_stream_fill(&b, r9),
-            Some(gimmick::StreamLayout { buf: offs[0].into(), size: offs[1].into(), cursor: offs[2].into() })
+            Some(gimmick::StreamFill {
+                layout: gimmick::StreamLayout { buf: offs[0].into(), size: offs[1].into(), cursor: offs[2].into() },
+                cursor,
+            })
         );
         // Shifting the object's start past a store takes that field away.
         let lowest = offs.iter().min().copied().unwrap_or(0);
@@ -588,7 +624,9 @@ proptest! {
     fn accessor_census_stays_inside(bytes in prop::collection::vec(any::<u8>(), 0..4096)) {
         let sites = gimmick::AccessorSites::scan(&bytes, Some(0x1_4000_0000)).expect("patterns parse");
         for g in sites.getters() {
-            prop_assert!(g.at < bytes.len() && g.slot < bytes.len() && g.accessor < bytes.len());
+            prop_assert!(g.at < bytes.len() && g.accessor < bytes.len());
+            prop_assert!(g.slot().map_or(true, |s| s < bytes.len()));
+            prop_assert!(g.votes.iter().all(|&(s, n)| s < bytes.len() && n > 0));
         }
         for r in sites.census(&bytes).expect("same image") {
             prop_assert!(r.site.call_at < bytes.len());
@@ -968,4 +1006,104 @@ fn log_lines_carry_the_call_sites_tag() {
     assert!(text.contains("[props] marker 7"), "{text:?}");
     assert!(!text.contains("[core]"), "the macro must not use desert-core's own tag: {text:?}");
     let _ = std::fs::remove_file(&path);
+}
+
+// ---------------------------------------------------------------------------
+// dispatch_walk / walk: the record walks the dispatch loader hooks run on a
+// game thread over bytes straight off the disk
+// ---------------------------------------------------------------------------
+
+use desert_core::dispatch_walk::{self, fixture, fixture::MissionSpec};
+use desert_core::walk;
+
+/// Every offset a successful walk hands back is a whole field inside the
+/// record, and the walk ended exactly: the record minus its last byte, and
+/// plus one more, both fail.
+fn node_offsets_hold(rec: &[u8], key: u32, index: usize) -> Result<(), TestCaseError> {
+    let Ok(node) = dispatch_walk::faction_node(rec, key, index) else { return Ok(()) };
+    for m in &node.missions {
+        for at in [m.duration.map(|d| d.at), Some(m.min_operators.at), Some(m.skill_req.at)].into_iter().flatten() {
+            prop_assert!(at + 4 <= rec.len(), "a u32 at {} of {}", at, rec.len());
+        }
+    }
+    if let Some((_, short)) = rec.split_last() {
+        prop_assert!(dispatch_walk::faction_node(short, key, index).is_err(), "a walk that ends early");
+    }
+    let mut long = rec.to_vec();
+    long.push(0);
+    prop_assert!(dispatch_walk::faction_node(&long, key, index).is_err(), "a walk that ignores a trailing byte");
+    Ok(())
+}
+
+fn row_offsets_hold(rec: &[u8], key: u32, index: usize) -> Result<(), TestCaseError> {
+    let Ok(row) = dispatch_walk::dropset(rec, key, index) else { return Ok(()) };
+    prop_assert!(row.entries.len() <= row.declared);
+    for (slot, e) in &row.entries {
+        prop_assert!(*slot < row.declared);
+        prop_assert!(e.min.at + 8 <= rec.len() && e.max.at + 8 <= rec.len());
+        prop_assert_eq!(e.max.at, e.min.at + 8);
+    }
+    if let Some((_, short)) = rec.split_last() {
+        prop_assert!(dispatch_walk::dropset(short, key, index).is_err());
+    }
+    let mut long = rec.to_vec();
+    long.push(0);
+    prop_assert!(dispatch_walk::dropset(&long, key, index).is_err());
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    /// Arbitrary bytes, with a prefix that passes (so the walks get past
+    /// their first check): never a panic, and whatever succeeds holds.
+    #[test]
+    fn the_record_walks_never_panic_on_arbitrary_bytes(tail in proptest::collection::vec(any::<u8>(), 0..2048)) {
+        let mut rec = 7u32.to_le_bytes().to_vec();
+        rec.extend_from_slice(&3u32.to_le_bytes());
+        rec.extend_from_slice(&tail);
+        node_offsets_hold(&rec, 7, 3)?;
+        row_offsets_hold(&rec, 7, 3)?;
+        let mut r = walk::Cursor::new(&tail, 0);
+        let _ = walk::cond_node(&mut r, 0, &mut |_| {});
+        prop_assert!(r.at() <= tail.len());
+        let mut r = walk::Cursor::new(&tail, 0);
+        let _ = walk::drop_entry(&mut r);
+        prop_assert!(r.at() <= tail.len());
+    }
+
+    /// Valid records with one byte overwritten (any byte, any value): never a
+    /// panic, and a walk that still succeeds still holds its offsets inside
+    /// the record and ends exactly.
+    #[test]
+    fn a_corrupted_record_never_panics_and_never_lies(
+        missions in proptest::collection::vec((1u32..5000, 0u32..2000, 0u32..20, 0u32..70000, any::<bool>()), 0..4),
+        entries in proptest::collection::vec((any::<bool>(), 0u8..7, 0i64..10000, 0i64..50, 0i64..50), 0..6),
+        at in any::<usize>(),
+        value in any::<u8>(),
+    ) {
+        let specs: Vec<MissionSpec> = missions
+            .iter()
+            .map(|&(key, duration, min_operators, skill_req, condition)| MissionSpec {
+                key, duration, min_operators, skill_req, reward: 0, condition,
+            })
+            .collect();
+        let mut node = fixture::faction_node(11, 2, &specs);
+        prop_assert!(dispatch_walk::faction_node(&node, 11, 2).is_ok(), "the fixture walks");
+        node_offsets_hold(&node, 11, 2)?;
+        let i = at % node.len();
+        if let Some(b) = node.get_mut(i) {
+            *b = value;
+        }
+        node_offsets_hold(&node, 11, 2)?;
+
+        let mut row = fixture::dropset(5, 9, &entries);
+        prop_assert!(dispatch_walk::dropset(&row, 5, 9).is_ok(), "the fixture walks");
+        row_offsets_hold(&row, 5, 9)?;
+        let i = at % row.len();
+        if let Some(b) = row.get_mut(i) {
+            *b = value;
+        }
+        row_offsets_hold(&row, 5, 9)?;
+    }
 }

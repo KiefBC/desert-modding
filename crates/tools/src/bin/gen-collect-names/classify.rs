@@ -3,25 +3,29 @@
 //!
 //! Every decode here is from the 26361232 deserializers (GimmickInfo
 //! `0x170A52A`..`0x170C555`, ItemInfo from `0x1718196`) and was checked over
-//! the whole table (`analysis/FINDINGS.md` section 7.2). Each one is a small
-//! function over a byte slice that returns `None` rather than reading out of
-//! bounds, so a record the decode does not fit is simply not classified.
+//! the whole table (`analysis/FINDINGS.md` section 7.2); the 26949954 moves
+//! are noted where they land. Each one is a small function over a byte slice
+//! that returns `None` rather than reading out of bounds, so a record the
+//! decode does not fit is simply not classified.
 //!
 //! ```text
-//! gimmickinfo record (NameFirst)
-//!   u32 name_len, name, u32 key, u8 0, u32 path_len, path
+//! gimmickinfo record (KeyOnly on 26949954, NameFirst before; desert_tools::records)
+//!   u32 key, u32 index, u8 0, u32 path_len, path        (u32 name_len, name, u32 key, ... before)
 //!   gimmickInteractionOverrideDataList   u8 present, u32 count,
 //!                                        per element u8 present + InteractionOverrideData,
 //!                                        whose first field is u32 originInteractionInfo
 //!   ...
 //!   92 one-byte fields                   collectFilter_Dev is index 75, knowledgeExtractType 76
+//!   2 one-byte fields                    syncChannelWithPlayer, isAttackThrowable (26949954)
 //!   u64 respawnTimeSeconds
 //!   elementalMaterialInfoList            u32 count, count x 8 bytes
 //!   3 optional-pointer flags             1 byte each, 0 = absent
 //!   tail, 21 bytes                       u32 defaultSpawnReasonHash, u32 additionalHeightOnCatched,
 //!                                        u32 saveOption, u32 knowledgeInfo, 5 bools
 //! iteminfo record
-//!   u32 name_len, name, u32 key, ...     materialMatchInfo is the u32 at key + 80
+//!   key, index (or name, key), ...       materialMatchInfo is the u32 77 bytes into the fields
+//!                                        (76 through 26636972: 26949954 added the u8
+//!                                        discardSingleCount before it)
 //! ```
 //!
 //! The `u8` that `desert_tools::records` reads as the header's trailing flag is
@@ -33,7 +37,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use desert_tools::records::{header_at, HeaderShape};
+use desert_tools::records::{header_at, prefix, probe};
 
 /// The interactions the rule names, by their `interactioninfo` record names.
 /// The numeric keys are resolved from that table on every run, never written
@@ -61,6 +65,9 @@ const FLAGS: usize = 3;
 const RUN: usize = 92;
 const COLLECT_FILTER_AT: usize = 75;
 const EXTRACT_TYPE_AT: usize = 76;
+/// The two one-byte fields 26949954 added between the run and the respawn
+/// time (`syncChannelWithPlayer`, `isAttackThrowable`).
+const AFTER_RUN: usize = 2;
 /// `respawnTimeSeconds`, between the run and the material list.
 const RESPAWN: usize = 8;
 /// Element size of `elementalMaterialInfoList`, and the most elements the
@@ -69,8 +76,9 @@ const RESPAWN: usize = 8;
 /// every fit reads the same `collectFilter_Dev`.
 const ELEMENT: usize = 8;
 const MAX_ELEMENTS: usize = 255;
-/// Where `materialMatchInfo` sits, counted from the item record's key.
-const MATERIAL_FROM_KEY: usize = 80;
+/// Where `materialMatchInfo` sits, counted from the item record's key (81
+/// past the key's first byte; 80 through 26636972).
+const MATERIAL_FROM_KEY: usize = 81;
 
 fn u32_at(b: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(o..o.checked_add(4)?)?.try_into().ok()?))
@@ -160,10 +168,11 @@ pub fn material_name(hash: u32) -> String {
         .map_or_else(|| format!("{hash:#010X}"), |n| (*n).to_string())
 }
 
-/// Where a `NameFirst` record's fields start: the interaction list's
-/// `present` byte, one before `desert_tools::records`' `body`.
+/// Where a record's fields start: the interaction list's `present` byte, one
+/// before `desert_tools::records`' `body`, in whichever header shape the
+/// record opens with (`KeyOnly` or `NameFirst`).
 pub fn fields_at(rec: &[u8]) -> Option<usize> {
-    header_at(rec, 0, HeaderShape::NameFirst)?.body.checked_sub(1)
+    header_at(rec, 0, probe(rec)?)?.body.checked_sub(1)
 }
 
 /// `originInteractionInfo` of the first element of
@@ -208,7 +217,7 @@ pub fn tail_run(rec: &[u8]) -> Option<(u8, u8)> {
         if u32_at(rec, count_at)? as usize != n {
             continue;
         }
-        let run = count_at.checked_sub(RESPAWN + RUN)?;
+        let run = count_at.checked_sub(RESPAWN + AFTER_RUN + RUN)?;
         if run < floor {
             return None;
         }
@@ -217,26 +226,15 @@ pub fn tail_run(rec: &[u8]) -> Option<(u8, u8)> {
     None
 }
 
-/// `materialMatchInfo` of one `iteminfo` record: the `u32` 80 bytes past its
-/// key, which follows the name. The key is checked against `key`.
-pub fn item_material(rec: &[u8], key: u32) -> Option<u32> {
-    let name_len = u32_at(rec, 0)? as usize;
-    let key_at = 4usize.checked_add(name_len)?;
-    if u32_at(rec, key_at)? != key {
-        return None;
-    }
+/// `materialMatchInfo` of one `iteminfo` record: the `u32`
+/// [`MATERIAL_FROM_KEY`] bytes past four bytes before the record's own fields
+/// (`desert_tools::records::prefix`, which checks the key and the index).
+/// That point is where the key starts in the `NameFirst` layout and the index
+/// in the 26949954 one, so the distance is the same in both: 77 bytes into
+/// the fields.
+pub fn item_material(rec: &[u8], key: u32, index: usize) -> Option<u32> {
+    let key_at = prefix(rec, 4, u64::from(key), index)?.fields.checked_sub(4)?;
     u32_at(rec, key_at.checked_add(MATERIAL_FROM_KEY)?)
-}
-
-/// The name of a `NameFirst`-style record in `interactioninfo` (`u32 len,
-/// name, u32 key`), with its key checked.
-pub fn record_name(rec: &[u8], key: u32) -> Option<String> {
-    let len = u32_at(rec, 0)? as usize;
-    let name = rec.get(4..4usize.checked_add(len)?)?;
-    if u32_at(rec, 4 + len)? != key || !name.iter().all(|c| (0x20..=0x7E).contains(c)) {
-        return None;
-    }
-    Some(String::from_utf8_lossy(name).into_owned())
 }
 
 /// What the other three tables say, keyed for the rule.
@@ -345,12 +343,11 @@ mod tests {
 
     const WOOD_HASH: u32 = 0x850B_B20C;
 
-    /// A `NameFirst` record: header, then `fields`, then `tail_body` bytes and
+    /// A `KeyOnly` record: header, then `fields`, then `tail_body` bytes and
     /// the fixed 21-byte tail carrying `knowledge`.
-    fn record(name: &str, key: u32, fields: &[u8], before_tail: &[u8], knowledge: u32) -> Vec<u8> {
-        let mut r = (name.len() as u32).to_le_bytes().to_vec();
-        r.extend_from_slice(name.as_bytes());
-        r.extend_from_slice(&key.to_le_bytes());
+    fn record(_name: &str, key: u32, fields: &[u8], before_tail: &[u8], knowledge: u32) -> Vec<u8> {
+        let mut r = key.to_le_bytes().to_vec();
+        r.extend_from_slice(&0u32.to_le_bytes());
         r.push(0);
         let path = "/object/x.prefab";
         r.extend_from_slice(&(path.len() as u32).to_le_bytes());
@@ -373,10 +370,10 @@ mod tests {
         v
     }
 
-    /// The run, the respawn time, `elements` 8-byte elements and the three
-    /// flags, ending where the tail starts.
+    /// The run, the two bytes after it, the respawn time, `elements` 8-byte
+    /// elements and the three flags, ending where the tail starts.
     fn run(collect_filter: u8, elements: usize, flags: [u8; 3]) -> Vec<u8> {
-        let mut v = vec![0u8; RUN];
+        let mut v = vec![0u8; RUN + AFTER_RUN];
         v[COLLECT_FILTER_AT] = collect_filter;
         v[EXTRACT_TYPE_AT] = 1;
         v.extend_from_slice(&3600u64.to_le_bytes());
@@ -428,16 +425,24 @@ mod tests {
     }
 
     #[test]
-    fn the_item_material_sits_80_bytes_past_the_key() {
-        let mut rec = 6u32.to_le_bytes().to_vec();
-        rec.extend_from_slice(b"Timber");
-        rec.extend_from_slice(&710001u32.to_le_bytes());
+    fn the_item_material_sits_81_bytes_past_the_key() {
+        // 26949954: u32 key, u32 index, then the fields.
+        let mut rec = 710001u32.to_le_bytes().to_vec();
+        rec.extend_from_slice(&3u32.to_le_bytes());
         rec.extend_from_slice(&[0u8; MATERIAL_FROM_KEY - 4]);
         rec.extend_from_slice(&WOOD_HASH.to_le_bytes());
-        assert_eq!(item_material(&rec, 710001), Some(WOOD_HASH));
-        assert_eq!(item_material(&rec, 710002), None, "the key is checked");
-        assert_eq!(item_material(&rec[..rec.len() - 1], 710001), None);
-        assert_eq!(record_name(&rec, 710001).as_deref(), Some("Timber"));
+        assert_eq!(item_material(&rec, 710001, 3), Some(WOOD_HASH));
+        assert_eq!(item_material(&rec, 710002, 3), None, "the key is checked");
+        assert_eq!(item_material(&rec, 710001, 4), None, "and the index");
+        assert_eq!(item_material(&rec[..rec.len() - 1], 710001, 3), None);
+        // Through 26636972: u32 name_len, name, u32 key; the same distance
+        // from where the key starts.
+        let mut old = 6u32.to_le_bytes().to_vec();
+        old.extend_from_slice(b"Timber");
+        old.extend_from_slice(&710001u32.to_le_bytes());
+        old.extend_from_slice(&[0u8; MATERIAL_FROM_KEY - 4]);
+        old.extend_from_slice(&WOOD_HASH.to_le_bytes());
+        assert_eq!(item_material(&old, 710001, 99), Some(WOOD_HASH));
     }
 
     fn facts(interaction: Option<&str>, knowledge: u32, cf: u8, materials: &[u32]) -> Facts {

@@ -6,8 +6,9 @@
 //! goes through [`crate::safe`], which turns an unmapped page into `None`
 //! rather than into a crash to desktop. A wrong offset here prints a wrong
 //! number and nothing else. That is not a promise about the future either: the
-//! whole file is reads and `format!`, and the one funnel that writes anything
-//! in this subsystem is `apply::Ctx::put`, which this module cannot reach.
+//! whole file is reads and `format!`, and the two funnels that write anything
+//! in this subsystem are `hook::put` and `apply::Ctx::put`, which this module
+//! does not call.
 //!
 //! It answers one question, and it is a question about *money*: which of the
 //! game's buffs touch a drop rate, a sell price, a crime price or a dispatch
@@ -33,13 +34,17 @@
 //! [`crate::buff::class_from_mangled`] is the pure half of it, so the affix
 //! rules are tested natively.
 //!
-//! # Why it polls, and why the status half goes first
+//! # Why it polls, what it cannot see, and why the status half goes first
 //!
-//! Both tables are parsed into objects that live for the session, so a plain
-//! pass over the manager's entries on this subsystem's own thread sees everything the
-//! loader ever produced - the same reason `scan.rs` needs no hook. They load
-//! lazily and independently, so each half gets its own settle-then-dump clock,
-//! exactly like `scan::Watch`.
+//! It is a plain pass over the managers' entries on this subsystem's own
+//! thread. Through 26636972 the tables were parsed into objects that lived for
+//! the session, so a pass saw everything the loader ever produced. **Since
+//! 26949954 every record is loaded on demand and freed 30 s after its last
+//! access** (`desert_core::manager`), so a pass sees only the records the game
+//! has loaded at that moment; a buff nothing has used lately is not in it, and
+//! the census lines count what was loaded, not the table. Nothing here was
+//! redesigned for that: it stays a diagnostic of what is loaded. Each half
+//! keeps its own settle-then-dump clock.
 //!
 //! The order inside a tick is **statusinfo first, then buffinfo**, and it is
 //! load-bearing rather than tidy: a `VaryStatBuffData` entry names a
@@ -73,9 +78,8 @@ macro_rules! blog {
 
 /// How many more records must have loaded before a table is dumped again.
 ///
-/// The same floor `scan::REDUMP_GROWTH` uses and for the same reason: the
-/// observed behaviour is one burst filling every slot, but a floor costs nothing
-/// and stops a table that did trickle in from writing one dump per record.
+/// A floor that costs nothing and stops a table that trickles in (every table
+/// does since 26949954) from writing one dump per record.
 const GROWTH: usize = 8;
 
 /// How many class names the `classes:` line names before it summarises the
@@ -172,13 +176,13 @@ fn read_class_name(module: &MainModule, vtable: usize) -> Option<String> {
 ///
 /// Deliberately cheap - one pointer read per slot, no field reads - because it
 /// runs on every watch tick for the life of the process. `manager::record`
-/// rather than `manager::slot` for the same reason `scan::count_loaded` uses it:
-/// this counts non-null slots and never uses one as a base.
+/// rather than `manager::slot`: this counts non-null slots and never uses one
+/// as a base.
 fn count_loaded(count: usize, records: usize) -> usize {
     (0..count).filter(|&idx| manager::record(records, idx).is_some()).count()
 }
 
-/// One settle-then-dump clock, the same shape `scan::Watch` keeps two of.
+/// One settle-then-dump clock.
 struct Clock {
     /// Loaded count at the previous poll; `usize::MAX` = no poll yet.
     last: usize,
@@ -467,8 +471,7 @@ impl Census {
                 // The bound that actually holds. The per-record cap multiplies
                 // out against a misread record count; one misread `u32` would
                 // otherwise wedge this thread for the rest of the session with
-                // nothing in the log to say why. Same argument as
-                // `node::MAX_TOTAL_OPS`.
+                // nothing in the log to say why.
                 if walked >= buff::MAX_TOTAL_ENTRIES {
                     sum.skips.entry_budget += 1;
                     blog!(

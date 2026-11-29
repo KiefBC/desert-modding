@@ -4,10 +4,13 @@
 //! Ignored by default: the game is not on a CI runner. `just tools-check-game`
 //! runs every ignored test in this workspace, this file's with them.
 //!
-//! The oracle is `analysis/tables/`, the 272 static-info files `just
-//! extract-tables` wrote on build 26636972 (274 on 26480954, before
-//! `detectdetailinfo` left the archive): every one must come out of the
-//! archive byte for byte.
+//! The oracle is `analysis/tables/`, the 270 static-info files `just
+//! extract-tables` wrote on build 26949954 (272 on 26636972, before
+//! `frameeventattrgroupinfo` left the archive; 274 on 26480954, before
+//! `detectdetailinfo` did): every one must come out of the archive byte for
+//! byte. A table that has left the archive leaves its old copies in
+//! `analysis/tables/` until they are deleted by hand; nothing here counts
+//! them.
 
 use std::path::PathBuf;
 
@@ -41,7 +44,7 @@ fn every_static_info_file_matches_the_extracted_copy() {
         assert!(got == want, "{} differs from analysis/tables/{}", e.path(), e.name);
         n += 1;
     }
-    assert_eq!(n, 272);
+    assert_eq!(n, 270); // 272 on 26636972, 274 on 26480954
 }
 
 #[test]
@@ -50,17 +53,22 @@ fn gimmickinfo_entries_are_what_the_listing_says() {
     let a = archive();
     let (group, body) = a.find(&staticinfo::archive_path("gimmickinfo", BODY_EXT)).unwrap();
     assert_eq!(group, "0008");
-    // 26636972: 17_664_283 bytes (8 records more, one byte more per drop
-    // entry), compressed to 1_362_511. 26480954: the body grew 1082 bytes
+    // 26949954: 17_018_417 bytes (the same 14218 records without their
+    // names, with an index each and the drop conditions inline), compressed
+    // to 1_307_332. 26636972: 17_664_283 bytes (8 records more, one byte
+    // more per drop entry), compressed to 1_362_511. 26480954: the body grew 1082 bytes
     // (one record, 32 changed) to 17_622_309 and compressed to 1_361_087. On 26423880 it was the same size as on
     // 26361232, 17_621_227 bytes (336 bytes differ inside it), and compressed
     // to 1_360_869 (1_360_890 on 26361232).
-    assert_eq!((body.flags, body.size, body.comp_size, body.paz()), (0x0802_0001, 17_664_283, 1_362_511, 1));
+    assert_eq!((body.flags, body.size, body.comp_size, body.paz()), (0x0802_0001, 17_018_417, 1_307_332, 1));
     assert_eq!((body.compression(), body.encryption()), (2, 0));
     let (_, header) = a.find(&staticinfo::archive_path("gimmickinfo", HEADER_EXT)).unwrap();
-    // 14218 x 8 + 2 (113_682 = 14210 x 8 + 2 through 26480954).
-    assert_eq!((header.flags, header.size, header.comp_size), (0x0900_0001, 113_746, 113_746));
-    assert_eq!(header.compression(), 0);
+    // 26949954: the named header (`u16` count, then per record `u32 key,
+    // u32 name_len, name, u32 offset, u32 size`), 740_581 bytes, and now
+    // LZ4-compressed to 254_855. Through 26636972 it was stored: 14218 x 8 +
+    // 2 = 113_746 (113_682 = 14210 x 8 + 2 through 26480954).
+    assert_eq!((header.flags, header.size, header.comp_size), (0x0902_0001, 740_581, 254_855));
+    assert_eq!(header.compression(), 2);
 }
 
 #[test]
@@ -68,13 +76,19 @@ fn gimmickinfo_entries_are_what_the_listing_says() {
 fn gimmickinfo_splits_into_its_records() {
     let a = archive();
     let t = staticinfo::read_from_archive(&a, "gimmickinfo").unwrap();
-    let recs = t.split().unwrap();
+    let (shape, recs) = t.split_shape().unwrap();
+    assert_eq!(shape.format, staticinfo::Format::Named);
     assert_eq!(recs.len(), 14218); // 14210 on 26361232..26480954
-    // Record 0's own header names the key the offsets table gives it.
-    let shape = records::probe(&t.body).expect("record header shape");
-    let h = records::header_at(&t.body, recs[0].offset, shape).expect("record 0 header");
+    // Record 0's own header names the key the offsets table gives it; on
+    // 26949954 the record is `KeyOnly` and its name is the header file's.
+    let rshape = records::probe(&t.body).expect("record header shape");
+    assert_eq!(rshape, records::HeaderShape::KeyOnly);
+    let h = records::header_at(&t.body, recs[0].offset, rshape).expect("record 0 header");
     assert_eq!(u64::from(h.key), recs[0].key);
+    assert_eq!((recs[0].key, recs[0].name.as_str()), (0x055D_52BF, "pivotactor"));
     assert_eq!(recs.last().unwrap().end, t.body.len());
+    // Every record opens with its key and its own index (`Table::rows`).
+    assert_eq!(t.rows().unwrap().len(), 14218);
 
     // The extracted copy reads the same.
     let d = staticinfo::read_from_dir(&tables_dir(), "gimmickinfo").unwrap();
@@ -89,21 +103,36 @@ fn an_encrypted_entry_is_refused() {
     assert!(err.to_string().contains("encrypted"), "{err:#}");
 }
 
+/// Every table the archive has, read from its extracted copy, splits by its
+/// header and every record opens with the prefix the header gives it
+/// (`staticinfo::Table::rows`). Only the archive's tables are counted, so a
+/// copy left behind by a table that has gone (`frameeventattrgroupinfo` on
+/// 26949954) does not change the answer.
 #[test]
-#[ignore = "needs analysis/tables/"]
+#[ignore = "needs the installed game's archives and analysis/tables/"]
 fn every_extracted_table_splits() {
+    let a = archive();
+    let g = a.group(DEFAULT_GROUP).unwrap();
     let dir = tables_dir();
     let mut n = 0;
+    let mut named = 0;
     let mut failed = Vec::new();
-    for de in std::fs::read_dir(&dir).unwrap() {
-        let name = de.unwrap().file_name().to_string_lossy().into_owned();
-        let Some(table) = name.strip_suffix(BODY_EXT) else { continue };
+    for e in g.entries() {
+        if e.dir != TABLE_DIR {
+            continue;
+        }
+        let Some(table) = e.name.strip_suffix(BODY_EXT) else { continue };
         let t = staticinfo::read_from_dir(&dir, table).unwrap();
-        match t.split() {
-            Ok(_) => n += 1,
+        match t.split_shape().and_then(|(shape, _)| t.rows().map(|_| shape)) {
+            Ok(shape) => {
+                n += 1;
+                named += usize::from(shape.format == staticinfo::Format::Named);
+            }
             Err(e) => failed.push(format!("{table}: {e:#}")),
         }
     }
     assert!(failed.is_empty(), "{} of {} tables do not split:\n{}", failed.len(), n + failed.len(), failed.join("\n"));
-    assert_eq!(n, 136); // 137 through 26480954, before detectdetailinfo left
+    // 135 on 26949954, every one with the named header; 136 on 26636972 and
+    // 137 through 26480954, every one with the offsets header.
+    assert_eq!((n, named), (135, 135));
 }

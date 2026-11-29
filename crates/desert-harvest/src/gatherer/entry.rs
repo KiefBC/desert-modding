@@ -14,8 +14,8 @@ use crate::module::MainModule;
 use crate::{log, safe};
 
 /// Seconds between two counter summaries in the log, and only when a
-/// counter moved since the last one. Record loading is a burst at level
-/// load, so this settles into silence.
+/// counter moved since the last one. Since 26949954 records are loaded on
+/// demand all session, so the counters keep moving while the game is played.
 pub(crate) const SUMMARY_SECS: u64 = 60;
 
 /// The multipliers a re-apply pass just used, for its summary line. At
@@ -32,15 +32,18 @@ fn live_summary(cfg: &Config) -> String {
     )
 }
 
-/// `DesertTooling.gimmickinfo.bin` beside the log, where `DumpTable=1` writes
-/// the table body. The same `exe_dir()` the log and the looter's yields cache
-/// use.
+/// `DesertTooling.gimmickinfo.bin` beside the log, where `DumpTable=1` wrote
+/// the table body through 26636972. On 26949954 the hook takes a copy only
+/// if its first call is a whole-table stream, which the boot pass's is
+/// (seen 2026-11-29; a dump on this build has not been tried). The same
+/// `exe_dir()` the log and the looter's yields cache use.
 fn dump_path() -> std::path::PathBuf {
     log::exe_dir().join(dump::FILE_NAME)
 }
 
 /// Write the table body the hook copied, if it has copied one since the last
-/// tick. On this thread, never on the game thread that took the copy: 22 MB of
+/// tick. Inert since 26949954: the hook refuses to copy, so there is never a
+/// pending dump. On this thread, never on the game thread that took the copy: 22 MB of
 /// disk IO is not something to do in the middle of the game's loading.
 ///
 /// `std::fs::write` truncates, so a file from an earlier launch is replaced
@@ -81,13 +84,13 @@ pub(crate) fn write_pending_dump() {
 ///
 /// The stream layout comes off the same sites, so it costs no second scan:
 /// the accessor that names `gimmickinfo` is also the code that fills the
-/// stream the hook reads ([`gimmick::AccessorSites::stream_layout`]).
-fn resolve_loader(module: &MainModule) -> Option<(usize, Result<gimmick::StreamLayout, String>)> {
+/// stream the hook reads ([`gimmick::AccessorSites::stream_fill`]).
+fn resolve_loader(module: &MainModule) -> Option<(usize, Result<gimmick::StreamFill, String>)> {
     let img = module.bytes();
     let found = |sites: gimmick::AccessorSites| {
         sites
             .record_loader(img, module.base, gimmick::GIMMICK_TABLE)
-            .map(|t| (t, sites.stream_layout(img, gimmick::GIMMICK_TABLE)))
+            .map(|t| (t, sites.stream_fill(img, gimmick::GIMMICK_TABLE)))
     };
     match gimmick::AccessorSites::scan(img, None).and_then(found) {
         Ok(r) => return Some(r),
@@ -105,8 +108,8 @@ fn resolve_loader(module: &MainModule) -> Option<(usize, Result<gimmick::StreamL
     }
 }
 
-/// Find the loader, check its prologue really is the 15 bytes we are
-/// about to overwrite, and patch it. A refusal here is a plugin that does
+/// Find the loader, check its prologue really is the `LOADER_STOLEN` bytes
+/// we are about to overwrite, and patch it. A refusal here is a plugin that does
 /// nothing; a wrong patch is a crash, so every doubt means refusing.
 pub(crate) fn install_loader_hook(module: &MainModule) -> bool {
     let Some((target, stream)) = resolve_loader(module) else {
@@ -117,11 +120,17 @@ pub(crate) fn install_loader_hook(module: &MainModule) -> bool {
     // offsets. A fill that does not parse is not a refusal: the first call
     // probes the known layouts against the live stream instead.
     match stream {
-        Ok(l) => {
-            hook::set_stream_layout(l);
+        Ok(f) => {
+            hook::set_stream_layout(f.layout);
+            let what = match f.cursor {
+                gimmick::CursorFill::Register => "one record per load through this accessor, cursor 0",
+                // The hook reads both shapes: at boot the game parses each
+                // table whole through a second accessor, whatever this one fills.
+                gimmick::CursorFill::FileOffset => "whole table through this accessor, cursor at the record's offset",
+            };
             crate::log!(
-                "[gimmick] stream layout: {} (parsed from the accessor's fill sequence)",
-                hook::describe_layout(&l)
+                "[gimmick] stream layout: {} ({what}; parsed from the accessor's fill sequence)",
+                hook::describe_layout(&f.layout)
             );
         }
         Err(e) => crate::log!(
@@ -180,10 +189,11 @@ pub(crate) fn install_loader_hook(module: &MainModule) -> bool {
 /// are the caller's, said once for the whole section.
 pub(crate) fn apply_reload(cfg: &Config) {
     config::LIVE.publish(cfg);
-    // The game read its gimmickinfo table once, seconds after launch, and
-    // will not read it again; the only way a change reaches this session is
-    // by rewriting the records it already parsed. Not done at startup:
-    // there, the load path itself is about to apply the very same numbers.
+    // A record that is not loaded picks the new numbers up at its next load,
+    // through the hook. A record that is loaded right now keeps what it was
+    // parsed with until the game evicts it, which may be never while it is
+    // in use, so those are rewritten here. Not done at startup: there, the
+    // load path itself is about to apply the very same numbers.
     let outcome = hook::reapply();
     if outcome.manager_known {
         crate::log!(
@@ -199,8 +209,11 @@ pub(crate) fn apply_reload(cfg: &Config) {
 }
 
 /// The `[stat]` counters line, when a counter moved since the last one.
-/// `last` is what the previous line said. Record loading is a burst at level
-/// load, so this settles into silence.
+/// `last` is what the previous line said. Since 26949954 records can load
+/// on demand all session, and then this prints about once a minute in play;
+/// on both launches of 2026-11-29 it printed once, after the boot pass,
+/// and never moved again (the second: `records seen 14218, ... recognised
+/// 294, patched 294, scalars written 1212`).
 pub(crate) fn log_counters(last: &mut hook::Counters) {
     let now = hook::counters();
     if now != *last {

@@ -1,32 +1,41 @@
 //! Name lookup in the game's `*InfoManager` data tables. `*slot` is the
 //! manager object, and its record count and entries are read through
-//! [`desert_core::manager`] and nowhere else (`u32` count at `+0x28`, 24-byte
-//! entries at `+0x20` with the object at `+8`, since 26636972; through
-//! 26480954 the count was at `+8` and the objects a pointer array at `+0x58`,
-//! the traversal the reference mod's `FUN_1800151f0` used). Not every
-//! manager uses that entry layout on 26636972: four getters index 32-byte
-//! entries with the object at `+0x10`. So only a slot the startup scan saw
-//! indexed at 24 (`READABLE_SLOTS`) is ever read, by [`manager_at`] or by the
-//! census walks over the RTTI `*InfoManager` list.
+//! [`desert_core::manager`] and nowhere else (`u32` count at `+0x20`, 48-byte
+//! entries at `+0x18` with the key at `+0`, a name object at `+8` and the
+//! object at `+0x20`, since 26949954; 24-byte entries at `+0x20` with the
+//! object at `+8` on 26636972; through 26480954 the count was at `+8` and the
+//! objects a pointer array at `+0x58`, the traversal the reference mod's
+//! `FUN_1800151f0` used). Not every manager uses that entry layout: on
+//! 26949954 one getter (`AIEventTableInfo`) indexes 56-byte entries. So only a
+//! slot the startup scan saw indexed at 48 (`READABLE_SLOTS`) is ever read,
+//! by [`manager_at`] or by the census walks over the RTTI `*InfoManager` list.
+//!
+//! **Records are loaded lazily and evicted since 26949954**: an entry's
+//! object is null until the game asks for the record and again 30 s after it
+//! last did. A record's key and name are on the entry whether or not it is
+//! loaded, so lookups that only want those ([`gimmick_key`], [`gimmick_name`],
+//! [`item_name`], [`item_index_by_key`]) read the entry; only the field reads
+//! (a node's output list, an item's tab) need the parsed object, and decline
+//! while it is not loaded.
 //!
 //! The global pointer slots this file needs, `iteminfo`, `gimmickinfo` and
 //! `characterinfo`, are not constants here. [`resolve_slots`] asks
 //! [`desert_core::gimmick::AccessorSites`] for them once at startup, which
-//! finds the `mov rcx,[rip+disp]` in the getters that call the accessor
-//! function naming the table, so nothing in this file is a build-specific
-//! address.
+//! finds the `mov rcx,[rip+slot]` the callers of each table's getter load, so
+//! nothing in this file is a build-specific address.
 //!
-//! Neither is the layout of a parsed *gimmick* record: 26361232 moved its key,
-//! name and output list, so the `gimmick_record_*` readers go through a layout
-//! and a name offset picked once per session from the loaded records
-//! ([`maybe_probe`]). The parsed *item* record's key and name are picked
-//! the same way ([`maybe_probe_items`]), against the item ids the gimmick
-//! records pay out.
+//! Neither is the layout of a parsed *gimmick* record: 26361232 moved its key
+//! and output list, and 26949954 again, so the `gimmick_record_*` readers go
+//! through a layout picked once per session from the loaded records
+//! ([`maybe_probe`]). The parsed *item* record's key and name are picked the
+//! same way ([`maybe_probe_items`]), against the item ids the gimmick records
+//! pay out; since 26949954 the parsed item record carries no name, so only
+//! its key can latch there.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use desert_core::gimmick::{ItemLayout, LayoutVote, NameAt, NameVote, ParsedLayout};
+use desert_core::gimmick::{ItemLayout, LayoutVote, NameAt, ParsedLayout};
 use desert_core::manager::{self, Slot};
 
 use crate::module::MainModule;
@@ -46,14 +55,13 @@ static ITEM_SLOT_ADDR: OnceLock<usize> = OnceLock::new();
 /// Resolved in the same scan as the other two; only the absolute address is
 /// kept, since nothing here reads that table through an RVA.
 static CHARACTER_SLOT_ADDR: OnceLock<usize> = OnceLock::new();
-/// Every slot RVA whose getters index 24-byte entries with the object at
-/// `+8`, the one layout `desert_core::manager` reads, from the same scan
-/// ([`desert_core::gimmick::AccessorSites::readable_slots`]). Since 26636972
-/// a few managers (`AIEventTableInfo`, `NpcFriendlyInfo`,
-/// `characterappearanceindexinfo`) use 32-byte entries; [`manager_at`] and the
-/// census walks below decline any slot not in this list, so one of those is
-/// never read at the wrong stride. Empty (everything declines) when the scan
-/// failed.
+/// Every slot RVA whose getter indexes the one entry layout
+/// `desert_core::manager` reads (48 bytes at `+0x18`, object at `+0x20`), from
+/// the same scan ([`desert_core::gimmick::AccessorSites::readable_slots`]).
+/// On 26949954 `AIEventTableInfo` uses 56-byte entries (on 26636972 three
+/// tables used 32); [`manager_at`] and the census walks below decline any slot
+/// not in this list, so one of those is never read at the wrong stride. Empty
+/// (everything declines) when the scan failed.
 static READABLE_SLOTS: OnceLock<Vec<usize>> = OnceLock::new();
 
 /// Is `slot_rva` a manager slot `desert_core::manager` may read?
@@ -82,15 +90,6 @@ pub fn item_record_key_latched(rec: usize) -> Option<u32> {
     safe::read(rec.checked_add(l.key)?)
 }
 
-/// Has the item record layout latched? While it has not, this gives the
-/// probe its (rate-limited) chance, which is why it is for the plugin thread
-/// only: `crate::looter::itemlog::tick` calls it before building the quest
-/// map, so that map is never built through a guessed key offset.
-pub fn item_layout_latched() -> bool {
-    let _ = item_layout();
-    ITEM_LAYOUT.get().is_some()
-}
-
 fn item_slot() -> Option<usize> {
     ITEM_INFO_SLOT.get().copied()
 }
@@ -112,7 +111,8 @@ pub fn resolve_slots(m: &MainModule) {
     // `None`, not `m.base`: this subsystem wants tables a `lea` accessor
     // names, and declines the indirect encoding it has no use for. Through
     // 26480954 that also halved the image walk; since 26636972 the walk is the
-    // same either way.
+    // same either way (on 26949954 one walk for the getters and their
+    // callers' slot votes).
     let sites = match desert_core::gimmick::AccessorSites::scan(m.bytes(), None) {
         Ok(sites) => sites,
         Err(e) => {
@@ -122,10 +122,10 @@ pub fn resolve_slots(m: &MainModule) {
     };
     let readable = sites.readable_slots();
     crate::log!(
-        "[slot] {} of {} getters' slots index 24-byte entries (object at +8); the rest are not walked",
+        "[slot] {} of {} settled slots index 48-byte entries (object at +0x20); the rest are not walked",
         readable.len(),
         {
-            let mut all: Vec<usize> = sites.getters().iter().map(|g| g.slot).collect();
+            let mut all: Vec<usize> = sites.getters().iter().filter_map(|g| g.slot().ok()).collect();
             all.sort_unstable();
             all.dedup();
             all.len()
@@ -196,6 +196,39 @@ fn record_at(mgr: usize, index: usize) -> Option<usize> {
     manager::record(entries, index)
 }
 
+/// Record `index`'s key, off its manager entry: there whether or not the
+/// record is loaded. `None` past the count and for an index holding no record.
+fn entry_key(m: &MainModule, slot_rva: usize, index: usize) -> Option<u32> {
+    let (n, entries) = bounded(manager_at(m, slot_rva)?)?;
+    (index < n).then_some(())?;
+    manager::key(entries, index).filter(|&k| k != 0)
+}
+
+/// Record `index`'s name, off its manager entry (`desert_core::manager::name`).
+fn entry_name(m: &MainModule, slot_rva: usize, index: usize) -> Option<String> {
+    let (n, entries) = bounded(manager_at(m, slot_rva)?)?;
+    (index < n).then_some(())?;
+    manager::name(entries, index)
+}
+
+/// The key of gimmick record `index`, off its manager entry: there whether or
+/// not the record is loaded, which since 26949954 is the common case for a
+/// node not in use.
+pub fn gimmick_key(m: &MainModule, index: u16) -> Option<u32> {
+    entry_key(m, gimmick_slot()?, usize::from(index))
+}
+
+/// The name of gimmick record `index`, off its manager entry. The parsed
+/// record has carried no name since 26949954.
+pub fn gimmick_name(m: &MainModule, index: u16) -> Option<String> {
+    entry_name(m, gimmick_slot()?, usize::from(index))
+}
+
+/// The name of item record `index`, off its manager entry, loaded or not.
+pub fn item_name(m: &MainModule, index: u16) -> Option<String> {
+    entry_name(m, item_slot()?, usize::from(index))
+}
+
 pub fn record_count(m: &MainModule, slot_rva: usize) -> Option<u32> {
     let (n, _) = bounded(manager_at(m, slot_rva)?)?;
     u32::try_from(n).ok()
@@ -212,6 +245,10 @@ pub fn name(m: &MainModule, slot_rva: usize, id: u32) -> Option<String> {
     let (n, entries) = bounded(manager_at(m, slot_rva)?)?;
     if id as usize >= n {
         return None;
+    }
+    // Every table's entries carry the name since 26949954.
+    if let Some(name) = manager::name(entries, id as usize) {
+        return Some(name);
     }
     let rec = manager::record(entries, id as usize)?;
     if item_slot() == Some(slot_rva) {
@@ -363,18 +400,19 @@ pub fn gimmick_record(m: &MainModule, index: u16) -> Option<usize> {
 }
 
 /// The record's `u32` key, at the latched layout's `key`: `+0x08` through
-/// 25477059 ([`ParsedLayout::OLD`]), `+0x10` on 26361232
+/// 25477059 ([`ParsedLayout::OLD`]) and again on 26949954
+/// ([`ParsedLayout::LAZY`]), `+0x10` on 26361232 through 26636972
 /// ([`ParsedLayout::NEW`]). Until a layout latches it reads the old one.
+/// [`gimmick_key`] reads the entry's key instead, which needs no layout.
 pub fn gimmick_record_key(rec: usize) -> Option<u32> {
-    safe::read(rec.checked_add(record_layout().0.key)?)
+    safe::read(rec.checked_add(record_layout().key)?)
 }
 
-/// The record's name, through the latched [`NameAt`]: `**(rec+0x10)` through
-/// 25477059, wherever [`maybe_probe`] found it on a later build. `None` when
-/// the layout moved and no name offset has been found (the one WARN line
-/// says so), which leaves ground items unclassified but never misnamed.
+/// The record's name, `**(rec+0x10)` as through 25477059, for the debug
+/// listing only: no parsed record has carried its name since 26949954, and
+/// [`gimmick_name`] reads the entry's instead.
 pub fn gimmick_record_name(rec: usize) -> Option<String> {
-    read_name(rec, record_layout().1?)
+    read_name(rec, NameAt::OLD)
 }
 
 fn read_name(rec: usize, at: NameAt) -> Option<String> {
@@ -398,26 +436,17 @@ fn read_name(rec: usize, at: NameAt) -> Option<String> {
 
 /// The layout, once at least [`MIN_AGREE`] records agreed on it.
 static LAYOUT: OnceLock<ParsedLayout> = OnceLock::new();
-/// The name's place, once at least [`MIN_AGREE`] records agreed on it.
-static NAME_AT: OnceLock<NameAt> = OnceLock::new();
 
 /// Bookkeeping for the probe; only the unlatched path takes the lock, and
 /// with `try_lock`, so the accessors never wait on it.
 struct ProbeState {
     last: Option<Instant>,
     layout_misses: u32,
-    name_misses: u32,
     layout_warned: bool,
-    name_warned: bool,
 }
 
-static PROBE: Mutex<ProbeState> = Mutex::new(ProbeState {
-    last: None,
-    layout_misses: 0,
-    name_misses: 0,
-    layout_warned: false,
-    name_warned: false,
-});
+static PROBE: Mutex<ProbeState> =
+    Mutex::new(ProbeState { last: None, layout_misses: 0, layout_warned: false });
 
 /// Records that must agree before anything latches.
 const MIN_AGREE: usize = 3;
@@ -445,30 +474,25 @@ pub(crate) fn read_bytes(addr: usize, len: usize) -> Option<Vec<u8>> {
     safe::read_into(addr, &mut v).then_some(v)
 }
 
-/// The layout and the name's place to read records through now: the latched
-/// ones, else [`ParsedLayout::OLD`] and, while the layout is unlatched or
-/// old, [`NameAt::OLD`] - what this file read before 26361232. Probes
-/// (rate-limited) while either is unlatched.
-fn record_layout() -> (ParsedLayout, Option<NameAt>) {
-    if let (Some(l), Some(n)) = (LAYOUT.get(), NAME_AT.get()) {
-        return (*l, Some(*n));
+/// The layout to read records through now: the latched one, else
+/// [`ParsedLayout::OLD`]. Probes (rate-limited) while unlatched.
+fn record_layout() -> ParsedLayout {
+    if let Some(l) = LAYOUT.get() {
+        return *l;
     }
     maybe_probe();
-    let layout = LAYOUT.get().copied();
-    let name = NAME_AT
-        .get()
-        .copied()
-        .or_else(|| layout.is_none_or(|l| l == ParsedLayout::OLD).then_some(NameAt::OLD));
-    (layout.unwrap_or(ParsedLayout::OLD), name)
+    LAYOUT.get().copied().unwrap_or(ParsedLayout::OLD)
 }
 
-/// One rate-limited walk of the gimmick manager's loaded records: vote for a
-/// layout while none is latched, then for the name's place under it. Nothing
-/// latches on a walk that found fewer than [`MIN_AGREE`] agreeing records -
-/// the table may still be loading - so a later call tries again.
+/// One rate-limited walk of the gimmick manager's loaded records, voting for
+/// a layout while none is latched. Nothing latches on a walk that found fewer
+/// than [`MIN_AGREE`] agreeing records - the table may still be loading, and
+/// since 26949954 only the records the game is using right now are loaded -
+/// so a later call tries again. (Through 26636972 this walk also latched the
+/// record's name place; names are read off the manager entries now.)
 fn maybe_probe() {
     let Ok(mut st) = PROBE.try_lock() else { return };
-    let every = if st.layout_warned || st.name_warned { PROBE_EVERY_AFTER_WARN } else { PROBE_EVERY };
+    let every = if st.layout_warned { PROBE_EVERY_AFTER_WARN } else { PROBE_EVERY };
     if st.last.is_some_and(|t| t.elapsed() < every) {
         return;
     }
@@ -477,71 +501,36 @@ fn maybe_probe() {
     let Some((count, entries)) = manager::view(slot) else { return };
     let n = (count as usize).min(MAX_RECORDS);
 
-    if LAYOUT.get().is_none() {
-        let mut vote = LayoutVote::default();
-        let mut loaded = 0usize;
-        for i in 0..n {
-            let Slot::Loaded(rec) = manager::slot(entries, i) else { continue };
-            loaded += 1;
-            vote.observe(rec, |k| crate::collect::family_by_key(k).is_some(), &read_bytes);
-            if vote.best() >= ENOUGH {
-                break;
-            }
-        }
-        match vote.verdict(MIN_AGREE) {
-            Some(l) => {
-                let _ = LAYOUT.set(l);
-                crate::log!(
-                    "[yield] parsed layout: {} (gather records agreeing per known layout {:?}, {loaded} loaded records walked)",
-                    l.describe(),
-                    vote.hits()
-                );
-            }
-            None if loaded > 0 => {
-                st.layout_misses += 1;
-                if st.layout_misses >= WARN_AFTER && !st.layout_warned {
-                    st.layout_warned = true;
-                    crate::log!(
-                        "[yield] WARN no known parsed gimmick layout reads {MIN_AGREE} gather records ({loaded} loaded of {count}; votes per known layout {:?}); reading the old one ({}), so gather nodes and ground items may not be recognised",
-                        vote.hits(),
-                        ParsedLayout::OLD.describe()
-                    );
-                }
-            }
-            None => {}
-        }
-    }
-
-    let Some(&layout) = LAYOUT.get() else { return };
-    if NAME_AT.get().is_some() {
+    if LAYOUT.get().is_some() {
         return;
     }
-    let mut vote = NameVote::default();
-    let mut named = 0usize;
+    let mut vote = LayoutVote::default();
+    let mut loaded = 0usize;
     for i in 0..n {
         let Slot::Loaded(rec) = manager::slot(entries, i) else { continue };
-        let Some(key) = rec.checked_add(layout.key).and_then(safe::read::<u32>) else { continue };
-        let Some(&(_, name, _, _)) = crate::collect::COLLECT_RECORDS.iter().find(|(k, _, _, _)| *k == key) else {
-            continue;
-        };
-        named += 1;
-        vote.observe(rec, name, &read_bytes);
+        loaded += 1;
+        vote.observe(rec, |k| crate::collect::family_by_key(k).is_some(), &read_bytes);
         if vote.best() >= ENOUGH {
             break;
         }
     }
     match vote.verdict(MIN_AGREE) {
-        Some(at) => {
-            let _ = NAME_AT.set(at);
-            crate::log!("[yield] record name at {} ({named} gather records checked)", at.describe());
+        Some(l) => {
+            let _ = LAYOUT.set(l);
+            crate::log!(
+                "[yield] parsed layout: {} (gather records agreeing per known layout {:?}, {loaded} loaded records walked)",
+                l.describe(),
+                vote.hits()
+            );
         }
-        None if named > 0 => {
-            st.name_misses += 1;
-            if st.name_misses >= WARN_AFTER && !st.name_warned {
-                st.name_warned = true;
+        None if loaded > 0 => {
+            st.layout_misses += 1;
+            if st.layout_misses >= WARN_AFTER && !st.layout_warned {
+                st.layout_warned = true;
                 crate::log!(
-                    "[yield] WARN record name offset not found ({named} gather records checked, offsets 0..0x{:x} under ** and *); ground items cannot be classified",
-                    desert_core::gimmick::NAME_PROBE_END
+                    "[yield] WARN no known parsed gimmick layout reads {MIN_AGREE} gather records ({loaded} loaded of {count}; votes per known layout {:?}); reading the old one ({}), so node outputs may not be read",
+                    vote.hits(),
+                    ParsedLayout::OLD.describe()
                 );
             }
         }
@@ -584,19 +573,16 @@ pub fn item_record_tab(rec: usize) -> Option<i16> {
     safe::read(rec.checked_add(ITEM_TAB_OFF)?)
 }
 
-/// Item record index for a key, by scanning the table (a few thousand reads;
-/// call rarely and cache). Reads each key through the latched [`ItemLayout`].
+/// Item record index for a key, by scanning the manager entries' own keys (a
+/// few thousand reads; call rarely and cache). Since 26949954 the entry is
+/// where the key is whether or not the record is loaded, so this no longer
+/// needs an item layout or a loaded record.
 pub fn item_index_by_key(m: &MainModule, key: u32) -> Option<u16> {
-    let key_off = item_layout().key;
+    if key == 0 {
+        return None;
+    }
     let (count, entries) = bounded(manager_at(m, item_slot()?)?)?;
-    (0..count)
-        .find(|&i| {
-            manager::record(entries, i)
-                .and_then(|rec| rec.checked_add(key_off))
-                .and_then(safe::read::<u32>)
-                == Some(key)
-        })
-        .and_then(|i| u16::try_from(i).ok())
+    (0..count).find(|&i| manager::key(entries, i) == Some(key)).and_then(|i| u16::try_from(i).ok())
 }
 
 // ---------------------------------------------------------------------------
@@ -725,13 +711,15 @@ fn maybe_probe_items() {
 
 /// Resource outputs of a constructed gimmick record, from the record
 /// deserializer (`FUN_141472070` on build 25116796, `FUN_1414711e0` on
-/// 25246367). Through 25477059 one vector inline at `record+0x278`, `{ptr
-/// data @0, u32 size @8, u32 cap @0xC}`; on 26361232 a pointer at
-/// `record+0x128` to that same header. Either way 16-byte elements `{Block*
-/// @0, u32 @8}` whose `+8` is zero on gather records, and a block with `u64
-/// min @0x20`, `u64 max @0x28` and the item id as the low dword of `u64
-/// @0x68`. Read through the latched [`ParsedLayout`]
-/// (`desert_core::gimmick::parsed_outputs`).
+/// 25246367, `+0x17EFF90` on 26949954). Through 25477059 one vector inline at
+/// `record+0x278`, `{ptr data @0, u32 size @8, u32 cap @0xC}`; since 26361232
+/// a pointer at `record+0x128` to that same header. Either way 16-byte
+/// elements `{Block* @0, u32 @8}` whose `+8` is zero on gather records, and a
+/// block with `u64 min @0x20`, `u64 max @0x28` and the item id as the low
+/// dword of `u64 @0x68` through 26636972 (`+0x38`, `+0x40`, `+0x80` on
+/// 26949954, `ParsedLayout::LAZY`). Read through the latched [`ParsedLayout`]
+/// (`desert_core::gimmick::parsed_outputs`); `None` while the record is not
+/// loaded.
 /// One resource-output block of a gimmick record: a gather pays out exactly one
 /// of these, rolled between `min` and `max`. Both are already multiplied if
 /// the yield half patched the raw bytes before deserialization.
@@ -748,7 +736,7 @@ pub struct DropOutput {
 /// the whole record rather than a half-right list. `None` is not an error: the
 /// caller falls back to the learned-yield path (`events::yield_of`).
 pub fn gimmick_record_drops(rec: usize) -> Option<Vec<DropOutput>> {
-    let layout = record_layout().0;
+    let layout = record_layout();
     let outputs = desert_core::gimmick::parsed_outputs(rec, &layout, &read_bytes)?;
     Some(outputs.into_iter().map(|o| DropOutput { item: o.item, min: o.min, max: o.max }).collect())
 }

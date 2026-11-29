@@ -1,7 +1,23 @@
 # Desert Tooling
 
-**Version 0.16.2**, for Crimson Desert Enhanced, Steam build **26636972**.
+**Version 0.17.0**, for Crimson Desert Enhanced, Steam build **26949954**.
 [Changelog](CHANGELOG.md) · [versioning](../VERSIONING.md).
+
+> **0.17.0 was seen working in game on 2026-11-29, in part.** It was
+> re-targeted to build 26949954 offline, against the new exe and the new
+> archives. Its first launch that day changed nothing (the game still reads its
+> tables whole at launch and the hooks expected one record at a time); that was
+> fixed the same day, and on the second launch the log showed all 294 gather
+> records multiplied as the game loaded them, a moved slider rewriting them
+> live, auto-gather catching critters and fish with the catch multipliers
+> applied, and the dispatch half reading every mission and reward row
+> correctly. **Not tried on this build yet:** any `[Dispatch]` setting,
+> `Pouches` or `Breakables` (all were left at vanilla, so nothing was edited),
+> `Hunting`, `LootLogQuest` and `DumpTable`; no gathered amount was counted
+> (the one hand-picked plant was reported as "working", without a number); and
+> `LogReceived` still prints nothing. For those, treat every "measured" or
+> "confirmed" statement below as measured on an earlier build (each one names
+> its build).
 
 One `.asi` plugin with three subsystems: **harvest** (auto-loot and the
 gathering yield multipliers), **dispatch missions** and an **in-game settings
@@ -30,7 +46,8 @@ out on only if it was on in **both** old sections, so nothing starts doing
 something you had switched off; if the two disagreed, a comment above the new
 `Enabled` line says so and what to set. If what you wanted was the multipliers
 without the auto-loot, that is `AutoGather=0` now (the hotkeys stay live).
-`DryRun` and `DumpTable` stay, and still act on the yield multipliers only.
+`DryRun` and `DumpTable` stay, and still act on the yield multipliers only
+(`DumpTable` has not been tried on build 26949954; see its row below).
 
 A file that already has a `[Harvest]` section is not touched. If it still has an
 old `[Looter]` or `[Gatherer]` section beside it, those are not read, and the log
@@ -409,7 +426,7 @@ and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
 | `LogReceived` | 0 | 1 = log every item the game hands you as `[recv] item <key> x<count>`, plugin-caused or not (capped at 500 a session); for measuring yields. Coin props are not logged: measure money with the bag line of two F11 surveys |
 | `KeyToggle`, `KeyScan`, `KeyGather`, `KeyRecord` | F10, F11, F9, F7 | see the key names below |
 | `DryRun` | 0 | 1 = log every yield change that would be made and write nothing; for troubleshooting and after game updates. The yield multipliers only: auto-loot still runs |
-| `DumpTable` | 0 | 1 = on the next launch, write the game's vanilla gimmickinfo table body to `DesertTooling.gimmickinfo.bin` beside the log (about 22 MB, once per session, logged as `[dump]`). Needs `DryRun=1` so nothing in the copy is multiplied; without it the log says it was ignored. A diagnostic copy; nothing in the game or the tools needs it |
+| `DumpTable` | 0 | Not tried on build 26949954. With `DryRun=1` it writes the game's vanilla gimmickinfo table body to `DesertTooling.gimmickinfo.bin` beside the log (about 17 MB on this build), once per session, when the game reads the table at launch; without `DryRun=1` it is ignored. On 26949954 the game was seen to still read the whole table at launch (2026-11-29), which is what the copy needs, so it should work as before; the startup line says `[ini] DumpTable=1 with DryRun=1: the table body is copied when the game loads it at boot (not tried on this build; ...)`. If the first load the plugin sees holds a single record instead, it writes nothing and says so in one `[dump] table NOT dumped: ...` line. A diagnostic; `just extract-tables` reads the same bytes out of the game's archives |
 | `Foraging` | 1 | multiplier for plants and crops, and for the water drawn from a water well, 1..100 |
 | `Logging` | 1 | multiplier for firewood, 1..100 |
 | `Mining` | 1 | multiplier for `collect_mine`, 1..100 |
@@ -418,8 +435,8 @@ and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
 | `Bugs` | 1 | multiplier for insects caught by hand, 1..100. A code patch on the catch count, not a table edit |
 | `Fish` | 1 | multiplier for fish caught by hand, 1..100. Same patch as `Bugs` |
 | `Critters` | 1 | multiplier for critters caught by hand (small lizards, small birds, rats, frogs, toads, salamanders), 1..100. Same patch as `Bugs`. Ducks and raccoons are never multiplied |
-| `Pouches` | 1 | multiply what an item pays when you open it, 1..100: the silver pouches, Box of Fortune, seed packs, recipe and gear boxes (88 drop-table rows no other source pays from). Not `Money` above, which is the coin piles in the world; the two do not stack. The first pouch of a kind opened in a session may pay vanilla while the game loads its row. Written by the Dispatch subsystem, so it needs `[Dispatch] Enabled=1`; `[Harvest] DryRun` covers it. A `[Dispatch]` key in 0.15, moved here automatically |
-| `Breakables` | 1 | multiply the loot of barrels, crates, pots and sacks you smash, 1..100 (15 drop-table rows no other source pays from, so a chest sharing a barrel's table stays vanilla). The first of a kind smashed in a session may pay vanilla. Needs `[Dispatch] Enabled=1`, like `Pouches` |
+| `Pouches` | 1 | multiply what an item pays when you open it, 1..100: the silver pouches, Box of Fortune, seed packs, recipe and gear boxes (88 drop-table rows no other source pays from). Not `Money` above, which is the coin piles in the world; the two do not stack. Since 0.17.0 each row is multiplied as the game loads it, so the first pouch of a kind opened in a session should pay multiplied too (not yet seen in game on build 26949954: all 88 rows were read and checked at launch on 2026-11-29, with the setting at 1, so none was edited). Written by the Dispatch subsystem, so it needs `[Dispatch] Enabled=1`; `[Harvest] DryRun` covers it. A `[Dispatch]` key in 0.15, moved here automatically |
+| `Breakables` | 1 | multiply the loot of barrels, crates, pots and sacks you smash, 1..100 (15 drop-table rows no other source pays from, so a chest sharing a barrel's table stays vanilla). Multiplied as the game loads the row, like `Pouches`. Needs `[Dispatch] Enabled=1`, like `Pouches` |
 
 For the multipliers, `1` means vanilla: that family's records are read and left
 untouched. A value outside 1..100, or one that is not a number, is refused with
@@ -475,50 +492,62 @@ turning you away.
 
 | key | default | meaning |
 |---|---|---|
-| `Enabled` | `1` | Turned off **while the game runs**, every mission and reward it changed goes back to vanilla. Turned off **before you launch**, the pass never runs and nothing in the game is read at all, and it stays that way for the session: turning it back on, here or in the menu, does nothing until the next launch |
+| `Enabled` | `1` | `0` = vanilla. The two hooks are installed at launch either way (a hook can only be put in safely before the game uses the tables) and return at once while this is `0`: nothing is read, remembered or written. Turned off **while the game runs**, every loaded mission and reward row it changed is also put back to vanilla. Turned back on, here or in the menu, it applies to every record the game loads from then on. (Through 0.16.2, `0` at launch meant nothing was read for the whole session and turning it on later did nothing) |
 | `Speed` | `1` | divide every mission's duration by this, 1..100. Vanilla runs 2h to 96h; `4` turns a 16h mission into a 4h one. Nothing ever goes below 6 minutes. All in-game time (the clock runs about 12x real time, so the floor is about half a real minute). Reaches missions already under way |
-| `NoSkillRequirement` | `0` | `1` = clear the skill a mission demands of an assigned worker, on the 147 missions that demand one. Checked when a mission starts |
-| `AnyOperatorCount` | `0` | `1` = let every mission start with a single worker. 693 of the game's 936 missions already ask for one, so this changes the other 243, the ones wanting 2, 3, 5, 8, 10 or another number. Checked when a mission starts |
+| `NoSkillRequirement` | `0` | `1` = clear the skill a mission demands of an assigned worker, on the 149 missions that demand one. Checked when a mission starts |
+| `AnyOperatorCount` | `0` | `1` = let every mission start with a single worker. 693 of the game's 939 missions already ask for one, so this changes the other 246, the ones wanting 2, 3, 5, 8, 10 or another number. Checked when a mission starts |
 | `Rewards` | `1` | multiply how much of each item a mission pays, 1..100. Both ends of every reward range are scaled, so 2-3 becomes 6-9 at x3. Reaches rewards already waiting to be paid |
-| `LogRecords` | `1` | `1` = one line per mission in the log |
-| `MaxLines` | `4000` | ceiling on the lines one pass writes, 0..20000. The summaries are never capped, and hitting it never stops a change being made |
+| `LogRecords` | `1` | `1` = one line per mission in the log, the first time the game loads it |
+| `MaxLines` | `4000` | ceiling on the lines one census pass (every 2 s) writes, 0..20000; what is cut prints on a later pass. The summaries are never capped, and hitting it never stops a change being made |
 | `DryRun` | `0` | `1` = log every change that would be made and write nothing |
-| `Debug` | `0` | `1` = also log the nodes with no missions, every change one line at a time, and why anything was stepped over |
-| `DumpRaw` | `0` | `1` = log each mission's raw bytes as hex, for chasing an offset after a game update |
+| `Debug` | `0` | `1` = print the loader hooks' `[hook] stat` counters every time they move, rather than at most once a minute |
+| `DumpRaw` | `0` | accepted and does nothing since 0.17.0. Through 0.16.2 it logged each mission's parsed bytes as hex; the hooks now read the record from disk and walk it field by field instead |
 | `DumpRewards` | `1` | `1` = also dump the reward rows the missions name. A diagnostic only: `Rewards` reads and edits those rows either way |
 | `DumpBuffs` | `0` | `1` = census the game's buff and stat tables into the log, read-only: the buff effects that touch drop rates, sell prices, crime prices or dispatch reward rates, and the stat rows behind money and equipment drops. A diagnostic for one investigation, tagged `[buffs]`; it edits nothing |
 
-A change takes effect within about a second. Only the 219 reward rows dispatch
+A change takes effect within about a second. Only the 221 reward rows dispatch
 missions actually name are touched, never the game's wider drop table, so this
 does not become a loot multiplier for chests and carcasses. `[Harvest]`'s
-`Pouches` and `Breakables` are the two exceptions, written by this subsystem's
-pass (so they need `Enabled=1` here) but set, and dry-run, from `[Harvest]`,
-by design and by a fixed list: the rows
-`just gen-dropsets` picked out of the game's tables because nothing but a pouch
-or a breakable pays from them, each checked against that list (key, entry count
-and vanilla amounts) before a byte of it is written. No game code is
-patched and no hook is installed: the plugin edits five fields of the tables the
-game has already read (four settings, five fields: `Rewards` writes both ends of
-a min/max pair), on its own thread, and remembers what each one said first so it
-can put it back.
+`Pouches` and `Breakables` are the two exceptions, written by this subsystem
+(so they need `Enabled=1` here) but set, and dry-run, from `[Harvest]`, by
+design and by a fixed list: the 103 rows `just gen-dropsets` picked out of the
+game's tables because nothing but a pouch or a breakable pays from them, each
+checked against that list (key, entry count, weights and vanilla amounts)
+before a byte of it is written.
 
-**It checks before it writes.** Every launch, the plugin first reads every
-mission and reward row as the game left them and judges whether the layout it
-knows still fits: real durations and crew sizes that vary from mission to mission,
-and reward rows whose odds add up to the total the game keeps beside them. Until
-that check passes on this launch, nothing in this section writes anything, exactly
-as if `DryRun=1` were set, and the log says why, once:
+**How it writes (since 0.17.0).** Since build 26949954 the game can load a
+mission record or a drop-table row on demand, and free it 30 seconds after
+it was last used; the next use reads it from disk again. (It also still reads
+both tables whole at launch, through the same two functions. That is the only
+loading seen in game so far: on 2026-11-29 the hooks read all 1120 mission
+records and all 324 drop-table rows these settings own that way, with nothing
+refused. Every setting here was at vanilla on that launch, so no edit has
+been seen in game on this build yet.) So the plugin hooks
+the two functions that load those records, the way the yield multipliers have
+always worked, and edits a record's bytes just before the game reads them: four
+settings over five fields (`Rewards` writes both ends of a min/max pair). It
+remembers what each field said on disk, so a setting moved mid-session can be
+applied to the records loaded at that moment (each is held in memory for the
+50 ms the write takes) and put back to vanilla later. Through 0.16.2 the plugin
+installed no hook here and edited the tables once, after the game had read them;
+on 26949954 that would leave every freshly reloaded record vanilla.
+
+**It checks before it writes.** A record is edited only if the plugin can read
+it from its first byte to exactly its last, field by field, with every field
+where it expects it; one field of the wrong width anywhere and the read ends
+somewhere else, and that record is left vanilla. A drop-table row must also
+match the list it was picked from, and its odds must add up to the total the
+game keeps beside them. What was refused is counted on the `[hook] stat` lines,
+and the first refusal of each kind gets a line of its own, for example:
 
 ```text
-[dispatch] writes disabled (missions): <reason> ...
+[dispatch] [hook] FactionNode key <key> idx <n>: the walk stopped at byte <b> of <len>: <why>; left vanilla (logged once; the [hook] stat line counts the rest)
 ```
 
-(or `(reward rows)`; the reward side also waits for the missions to pass). Once
-it passes it stays passed for the session. This is what keeps a game update that
-moved these tables from turning `Speed` or `Rewards` into writes in the wrong
-places: after an update that moved them, the section does nothing until a new
-version of the plugin knows the new layout. Build 26345091 moved them, and 0.10.0
-knows its layout.
+This is what keeps a game update that moved these tables from turning `Speed`
+or `Rewards` into writes in the wrong places: the records simply stop being
+edited. (Through 0.16.2 the same job was done by a check over every mission and
+reward row at startup, which held all writes back until it passed.)
 
 **Two of the settings reach missions that are already out, and two do not.**
 `Speed` shortens a mission already under way (the game checks a mission's
@@ -562,16 +591,17 @@ If a game update moves the code they are found by, the line says `not found by
 signature on this build` in place of the address, and the warning below stands as
 it is. On 26361232 both gates resolved at the addresses above and both read `0`. On
 26480954 the first launch (2026-11-06) resolved them at `0x715A1D8` and `0x7131ED8`. On
-26636972 they are at `0x71DED98` (deferred-reward) and `0x71B6768` (surplus-worker),
-found offline and not yet seen in a launch.
+26636972 the first launch (2026-11-16) resolved them at `0x71DED98` (deferred-reward)
+and `0x71B6768` (surplus-worker), both `0`. On 26949954 both launches of 2026-11-29 resolved them at `0x738A288` and
+`0x73615C8`, both `0`.
 
 **Check that line after a game update**, because these are the kind of switch an
 update can flip, and it is the only thing that would tell you.
 
 So nothing here reaches your save today. This section exists because the mechanism
 exists: if a future build turned those switches on, finishing a mission with
-`AnyOperatorCount=1` would bank a bigger figure than you earned, on the 142 of the
-game's 936 missions that can repeat, and it would pay out later even with the
+`AnyOperatorCount=1` would bank a bigger figure than you earned, on the 143 of the
+game's 939 missions that can repeat, and it would pay out later even with the
 plugin gone. It would be bounded to the missions you finished with the setting on,
 it would clear itself as those rewards landed, and it would not be a corrupted
 save. `Speed` and `NoSkillRequirement` are nowhere in that figure and leave
@@ -595,27 +625,33 @@ tables above is in it, including the ones the menu draws on its Debug tab.
 
 ## How a changed multiplier becomes live
 
-Short version: the game still reads its whole gather table once, about nine
-seconds after launch, and the load-time hook still only runs inside that one
-read, but the plugin also rewrites the records the game already parsed, right
+Short version: the load-time hook multiplies every gather record as the game
+reads it, and the plugin also rewrites the records the game has in memory right
 after the ini changes, so a change reaches the game on the next gather rather
 than the next launch. Everything below is what that involves and what it looks
 like in the log.
 
-**What the game does at launch.** The gathering rules live in a data table
-called `gimmickinfo`: 14,218 records on build 26636972 (14,210 on 26480954, 26423880 and 26361232; 13,941 on 25477059), 294 (unchanged since 26361232) of which this plugin multiplies: the gather nodes as the game's own data
-marks them, plus the water well, the wild rock honey, three stalactites and the
-three placed money records. Roughly
-nine seconds after the process starts, before the main menu is up, the game runs
-a preload pass that reads every record in order, parses each one into an object
-in memory, stores the object's pointer in a slot table, and then closes the
-file. From then on, whenever any part of the game needs a record, it looks the
-pointer up in that slot table; the loader is only called again for a slot that
-is still empty, and after the preload pass none of them are. Loading a save,
-dying, fast travelling, running out of the area or backing out to the main menu
-do not empty the slots; the parsed records live as long as the process does.
-That is why editing the raw bytes as they load is not enough on its own: past
-that first minute, there is nothing left for the load-time hook to intercept.
+**What the game does.** The gathering rules live in a data table called
+`gimmickinfo`: 14,218 records on build 26949954 and 26636972 (14,210 on 26480954,
+26423880 and 26361232; 13,941 on 25477059), 294 (unchanged since 26361232) of
+which this plugin multiplies: the gather nodes as the game's own data marks
+them, plus the water well, the wild rock honey, three stalactites and the three
+placed money records. On build 26949954 the game still reads the whole table
+once at launch (ten to fifteen seconds in, on the two launches so far), through
+the load-time hook: on 2026-11-29 the log counted 14,218 records read, 294
+recognised and 294 multiplied. Its code can also read a single record from
+disk the first time something asks for it, keep the parsed copy while it is in
+use, and free it 30 seconds after its last use, the next use reading it from
+disk again through the same hook. That has not been seen in play: in the six
+minutes after each launch's first read, no record was read again, and every
+record was still in memory when a slider was moved. Where it does happen, a
+node you walk away from and come back
+to is read afresh, with whatever multiplier the ini says at that moment. A
+record the game keeps in memory is never seen by the load-time hook again: that
+is what the re-apply pass below is for.
+(Through 26636972 the game read the whole table once, about nine seconds after
+launch, and kept every record for the session, so past that first read only the
+re-apply pass could reach anything.)
 
 **What the plugin remembers.** Every time the hook sees a gather record (even
 at `Enabled=0` and at `1x`, because vanilla is the only fixed point a later
@@ -627,8 +663,12 @@ about to edit anyway.
 
 **What happens when the ini changes.** `DesertTooling.ini` is polled about once
 a second. Right after the `[ini] reloaded:` line, the plugin walks every record
-it remembered, finds the already-parsed object for it through the game's own
-record manager, checks that the object's key still matches, that its output list
+it remembered and finds the parsed object for it through the game's own record
+manager; a record that is not in memory right now is simply counted as not
+loaded, since its next load goes through the hook. For one that is, it first
+holds it in memory (it pushes the record's expiry out, waits 50 ms, and drops
+any record the game freed meanwhile), then checks that the object's key still
+matches, that its output list
 still has the same number of entries, and that each block's item id still
 matches what was on disk, then writes vanilla times the current multiplier into
 that block's minimum and maximum. A block already carrying the wanted numbers is
@@ -643,8 +683,14 @@ through the load-time hook, whenever it does load.
 **What the log shows.** Right after each `[ini] reloaded: ...` line:
 
 ```text
-[harvest] [live] re-applied Foraging=10 Logging=1 Mining=1 Ore=1 Money=1: 83 records rewritten, 196 unchanged, 0 skipped; 646 scalars written
+[harvest] [live] re-applied Foraging=10 Logging=1 Mining=1 Ore=1 Money=1: 82 records rewritten, 193 unchanged, 19 not loaded, 0 skipped; 644 scalars written
 ```
+
+(The numbers are an illustration, and the `not loaded` count is new in 0.17.0.
+On the 26949954 launch of 2026-11-29 a Foraging change read `97 records
+rewritten, 197 unchanged, 0 not loaded, 0 skipped; 674 scalars written`: every
+record was in memory. A record the game has freed would be counted `not
+loaded`.)
 
 or, with `DryRun=1`, the same line as `[dry] would re-apply ...`. At `Enabled=0`
 the multiplier part instead reads `Foraging=1 Logging=1 Mining=1 Ore=1 Money=1
@@ -656,15 +702,15 @@ With `Debug=1`, each rewritten record also gets its own line:
 [harvest] [live] mine_bluestone key=17030001 Mining x5 blocks=2 wrote 4: 1->5/3->15, 2->10/8->40
 ```
 
-Nothing is logged at all if the ini changes before the table has finished its
-first load; the load path applies the current multipliers as it goes, so there
-is nothing left for the re-apply pass to do yet.
+Nothing is logged at all if the ini changes before the game has loaded its first
+`gimmickinfo` record; the load path applies the current multipliers as it goes,
+so there is nothing for the re-apply pass to do yet.
 
 **What a WARN means.** If any record or block failed one of the checks above,
 the summary line is followed by one naming the reasons, for example:
 
 ```text
-[harvest] [live] WARN 12 of 279 records and 3 blocks skipped (not loaded 10, key mismatch 2, null block 3); the parsed record layout may have moved in this game build
+[harvest] [live] WARN 2 of 279 records and 3 blocks skipped (key mismatch 2, null block 3); the parsed record layout may have moved in this game build
 ```
 
 or, if the record manager itself could not be read at all:
@@ -679,9 +725,10 @@ load path never has to touch.
 
 **What is different about this path.** Everywhere else, the hooks only ever
 write into bytes the game has not parsed yet, a stream buffer about to be
-handed to the deserialiser. This is the one place the plugin writes into an
-object the game has already built and is actively using, reached by walking the
-record manager rather than being handed a pointer. That write is guarded the
+handed to the deserialiser. This and the matching `[Dispatch]` pass are the only
+places the plugin writes into an object the game has already built and is
+actively using, reached by walking the record manager rather than being handed
+a pointer. That write is guarded the
 same way as everything else (a key check, an item-id check, a list-count check,
 and a `WriteProcessMemory` that never assumes an address is still valid), but it
 is worth being clear about what it writes: always the *vanilla* number times the
@@ -708,7 +755,7 @@ Everything the plugin touches lives in `bin64` next to the exe:
 | `DesertTooling.log` | append-only log of what the plugin did; grows every session | yes, any time |
 | `DesertTooling.yields` | a small cache of "this node gave this item, this many", learned while you play; refines the stacking rule at a full bag | yes, it relearns itself |
 | `DesertTooling.ini.tmp` | transient: the menu writes the new ini here and renames it over `DesertTooling.ini`, so it is normally gone a moment later | yes |
-| `DesertTooling.gimmickinfo.bin` | the game's vanilla `gimmickinfo` table body, about 22 MB, a diagnostic copy; written once per session only with `[Harvest] DumpTable=1` and `DryRun=1` | yes |
+| `DesertTooling.gimmickinfo.bin` | the game's vanilla `gimmickinfo` table body, about 22 MB, a diagnostic copy written under `[Harvest] DumpTable=1` and `DryRun=1` (not tried on build 26949954, see the setting's row) | yes |
 
 The log is the first thing to look at when something seems off. Every line
 carries the subsystem that wrote it, so one file still separates cleanly:
@@ -725,8 +772,10 @@ line, a `[gimmick] stream layout: buffer +0x.. size +0x.. cursor +0x..` line (wh
 the plugin found the table data the game loads from), a `[hook]` line and a `[catch]` line, then nine `[sig]` lines ending in
 `= +0x...`, the `[hook]` lines for `area_sweep` and `enqueue`, the
 `[hunting] loot_grant` line and the `[event]` descriptor lines, then one line
-per gather record as the game loads it; and from `[overlay]`, the
-`[hudhook] DX12 hooks applied` line. If a signature stops matching after a game
+per gather record the first time the game loads it; from `[dispatch]`, a
+`[hook] FactionNode record loader at +0x...` and a `[hook] dropsetinfo record
+loader at +0x...` line, each followed by its `stream layout:` and `-> stub`
+lines; and from `[overlay]`, the `[hudhook] DX12 hooks applied` line. If a signature stops matching after a game
 update, the log says `NOT FOUND` and that part stays idle; nothing dangerous
 happens. The same goes for the yields: `[gimmick] stream layout unknown on this
 build` means gathering stays vanilla for that session, and nothing is dumped.
@@ -746,11 +795,14 @@ Nothing here is a hard-coded address. The auto-loot half resolves ten byte
 signatures and finds the actor manager through its RTTI vtable. The yield half
 scans the
 running image for the accessor that names the `gimmickinfo` table and follows it
-to the record-loading function, then refuses to patch unless the fifteen bytes it
+to the record-loading function, then refuses to patch unless the twelve bytes it
 is about to overwrite are exactly the prologue it expects; inside each record,
 the yield numbers are found by walking the resource-output lists and matching
-the fixed 69-byte block layout that carries them. The Overlay looks up no game
-address at all.
+the fixed head and tail of each output block (the middle has had no fixed
+length since build 26949954). The dispatch half finds its two record loaders
+the same way, checks sixteen bytes of each before patching, and edits a record
+only if it can read it field by field to exactly its last byte. The Overlay
+looks up no game address at all.
 
 That covers records and functions moving, which is what usually happens on a
 patch. If the game changes a function's shape or a block's layout, the plugin
@@ -823,7 +875,8 @@ event builder builds them, queued from inside the hook.
 The gatherer hooks the gimmickinfo record loader, which is entered on
 whichever game thread loads a record, before the deserializer has read a byte of
 it, and rewrites the yield scalars in the raw bytes; a second hook replaces the
-hard-coded catch count. `desert-overlay` draws the menu with Dear ImGui inside
+hard-coded catch count. `desert-dispatch` hooks the `FactionNode` and
+`dropsetinfo` record loaders the same way, since 0.17.0. `desert-overlay` draws the menu with Dear ImGui inside
 the game's DirectX 12 frame and writes the ini. All of them read game memory
 through `ReadProcessMemory` on their own process, so a vanished page can never
 crash the game.
