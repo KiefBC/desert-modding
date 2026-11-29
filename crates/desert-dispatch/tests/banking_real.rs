@@ -3,27 +3,30 @@
 //!
 //! The `[banking]` line's two gates, found by signature the way the plugin
 //! finds them at startup (`node::globals::resolve_gates`), pinned to Steam
-//! build 26636972. The signatures were derived on 26345091 and re-derived on
+//! build 26949954. The signatures were derived on 26345091 and re-derived on
 //! 26636972; the gates resolved to the same two addresses on 26356046 and
-//! 26361232 and moved on 26423880, 26480954 and 26636972.
+//! 26361232 and moved on 26423880, 26480954, 26636972 and 26949954 (where the
+//! unchanged signatures still hit once). Also the two record loaders the
+//! dispatch hooks patch, and the prologue they check before patching.
 
 use desert_core::pe;
 use desert_dispatch::node::globals;
 
 const EXE: &str = "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64/CrimsonDesert.exe";
 
-/// The deferred-reward and surplus-worker gates on 26636972 (`0x715A1D8` and
+/// The deferred-reward and surplus-worker gates on 26949954 (`0x71DED98` and
+/// `0x71B6768` on 26636972, `0x715A1D8` and
 /// `0x7131ED8` on 26480954, `0x71580B8` and
 /// `0x712FDB8` on 26423880, `0x7150E18` and
 /// `0x7128CA8` on 26361232 and 26356046, `0x714FE68` and
 /// `0x7127CF8` on 26345091; `0x6BC6AA8` and `0x6BA07C8` on 25116796, never
 /// re-derived on the builds between).
-const DEFERRED_GATE_RVA: usize = 0x71DED98;
-const SURPLUS_GATE_RVA: usize = 0x71B6768;
+const DEFERRED_GATE_RVA: usize = 0x738A288;
+const SURPLUS_GATE_RVA: usize = 0x73615C8;
 /// The surplus-worker rate global the same arithmetic multiplies by: 0xA0
 /// below the surplus gate on 25116796 (`0x6BA0728`), on 26345091, on
 /// 26361232, on 26423880 (`0x712FD18`), on 26480954 (`0x7131E38`) and on
-/// 26636972 (`0x71B66C8`).
+/// 26636972 (`0x71B66C8`), and on 26949954 (`0x7361528`) if this still holds.
 const RATE_BELOW_SURPLUS: usize = 0xA0;
 
 #[test]
@@ -52,4 +55,32 @@ fn the_banking_gates_resolve_once_each_to_zero_initialised_data() {
     assert_eq!(&img[movsxd..movsxd + 3], &[0x48, 0x63, 0x05]);
     let rate = desert_core::pattern::resolve_rip(&img, movsxd, 3, 7).unwrap();
     assert_eq!(rate, SURPLUS_GATE_RVA - RATE_BELOW_SURPLUS);
+}
+
+/// The two record loaders the dispatch hooks patch, found the way the plugin
+/// finds them (`AccessorSites::scan` with the image base, then
+/// `record_loader`), open with exactly the 16 bytes `patch::LOADER_PROLOGUE`
+/// says, and their accessors fill a one-record stream at `+0x20/+0x28/+0x2c`
+/// with the cursor 0. RVAs on 26949954: `FactionNode` `+0x530050`,
+/// `dropsetinfo` `+0x5ADDC0`.
+#[test]
+#[ignore]
+fn the_dispatch_loaders_resolve_with_the_prologue_the_hooks_check() {
+    use desert_core::gimmick::{self, AccessorSites, CursorFill};
+    use desert_dispatch::patch::{LOADER_PROLOGUE, LOADER_STOLEN};
+    let file = std::fs::read(EXE).expect("game exe present");
+    let h = pe::parse(&file).expect("PE32+ headers");
+    let img = pe::file_to_image(&file).expect("image layout");
+    let base = h.image_base as usize;
+    let sites = AccessorSites::scan(&img, Some(base)).expect("accessor scan");
+    for (table, rva) in [(gimmick::FACTION_NODE_TABLE, 0x530050usize), (gimmick::DROPSET_TABLE, 0x5ADDC0)] {
+        let name = String::from_utf8_lossy(table);
+        let at = sites.record_loader(&img, base, table).expect("loader resolves") - base;
+        println!("{name} loader +0x{at:X}");
+        assert_eq!(at, rva, "{name} loader");
+        assert_eq!(img.get(at..at + LOADER_STOLEN), Some(&LOADER_PROLOGUE[..]), "{name} prologue");
+        let fill = sites.stream_fill(&img, table).expect("stream fill parses");
+        assert_eq!((fill.layout.buf, fill.layout.size, fill.layout.cursor), (0x20, 0x28, 0x2c), "{name} stream");
+        assert_eq!(fill.cursor, CursorFill::Register, "{name}: one record per load, cursor 0");
+    }
 }

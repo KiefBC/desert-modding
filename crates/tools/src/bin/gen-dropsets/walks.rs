@@ -5,20 +5,20 @@
 //! Ports of `analysis/reward_tables.py` (`item_uses`, `item_use_lists`,
 //! `multichange`, `mission`, `factionnode`) and of `analysis/gimmick_tail.py`
 //! `dropsets()`, FINDINGS 2.6, 2.7 and 7.8. Every walk starts at the record's
-//! `u32 key`, just past its `u32 name_len, name`, and checks the key against
-//! the header's.
+//! own fields, past its prefix (`desert_tools::records::prefix`: `u32 key, u32
+//! index` on 26949954, `u32 name_len, name, u32 key` before), which must
+//! repeat the header's key and, on 26949954, the record's index. Offsets
+//! "past the key" below count from four bytes before the fields, where the
+//! key used to end.
 
 use desert_tools::gimmick_walk::{self as gw, Stop, R};
 
-/// A cursor at `rec`'s key, after checking it repeats `key`.
-fn at_key(rec: &[u8], key: u32) -> Result<R<'_>, Stop> {
-    let len = u32::from_le_bytes(rec.get(0..4).ok_or("no name length")?.try_into().map_err(|_| "name length")?);
-    let mut r = R::new(rec, 4 + len as usize);
-    let k = r.u32()?;
-    if k != key {
-        return Err(format!("body key {k} is not the header's {key}"));
-    }
-    Ok(r)
+/// A cursor at `rec`'s own fields, after checking its prefix repeats `key`
+/// and `index`.
+fn at_fields(rec: &[u8], key: u32, index: usize) -> Result<R<'_>, Stop> {
+    let p = desert_tools::records::prefix(rec, 4, u64::from(key), index)
+        .ok_or_else(|| format!("record {index} does not open with key {key} and its index, nor with a name and key {key}"))?;
+    Ok(R::new(rec, p.fields))
 }
 
 fn end(r: &R, rec: &[u8]) -> Result<(), Stop> {
@@ -30,8 +30,7 @@ fn end(r: &R, rec: &[u8]) -> Result<(), Stop> {
 }
 
 /// One `dropsetinfo` row, walked to its end (FINDINGS 2.7): `u8 isBlocked`,
-/// `u8 isEqualPercent`, `u8 isToVehicle` (new in 26636972), `u8
-/// dropRollType`, `u16 neeSlotCount`, `u32
+/// `u8 isEqualPercent`, `u8 dropRollType`, `u16 neeSlotCount`, `u32
 /// dropTagNameHash`, `u32 dropRollCount`, `u32 n` x (`u8 present` + drop
 /// entry), `i64 needWeight`, `i64 totalDropRate`, `i64 rollDiceSkipRate`, `u32
 /// dropConditionString`, string `originalString`.
@@ -46,9 +45,11 @@ pub struct Dropset {
     pub total: i64,
 }
 
-pub fn dropset(rec: &[u8], key: u32) -> Result<Dropset, Stop> {
-    let mut r = at_key(rec, key)?;
-    r.skip(4 + 2 + 4 + 4)?; // 3 + 2 + 4 + 4 through 26480954, before isToVehicle
+pub fn dropset(rec: &[u8], key: u32, index: usize) -> Result<Dropset, Stop> {
+    let mut r = at_fields(rec, key, index)?;
+    // `u8 isToVehicle` sat after isEqualPercent on 26636972 only (4 + 2 + 4 +
+    // 4 then); 26949954 dropped it again.
+    r.skip(3 + 2 + 4 + 4)?;
     let declared = r.n()?;
     let mut entries = Vec::with_capacity(declared);
     for _ in 0..declared {
@@ -74,8 +75,8 @@ pub const RANDOM_BOX: u8 = 2;
 /// `u32`, a list of (`u32`, `u8`, `u32`)), `u8 present` + `u32 DropSetKey`,
 /// `u8 present` + a drop entry, `u8`, `u32`, `u8`, to the record end.
 /// Returns `(kind, dropset)`.
-pub fn item_use(rec: &[u8], key: u32) -> Result<(u8, Option<u32>), Stop> {
-    let mut r = at_key(rec, key)?;
+pub fn item_use(rec: &[u8], key: u32, index: usize) -> Result<(u8, Option<u32>), Stop> {
+    let mut r = at_fields(rec, key, index)?;
     r.u8()?;
     let kind = r.u8()?;
     if kind != RANDOM_BOX {
@@ -110,16 +111,18 @@ impl ItemLayout {
 }
 
 /// `iteminfo`'s `_itemUseInfoList` (`+0x100` through 26361232), FINDINGS 2.6
-/// and `reward_tables.py` `item_use_lists()`: 124 bytes past the key, a `u8`
+/// and `reward_tables.py` `item_use_lists()`: 125 bytes past the key (124
+/// through 26636972; 26949954 added the `u8` `discardSingleCount` after
+/// `discardable`, parsed `+0x1D`), a `u8`
 /// (and four more bytes unless it is `0x12`), 32 bytes, `itemName` (a
 /// localised string whose table key must be `(key << 32) | 0x70`, the check
 /// that the offsets are right), a localised string, an optional one, two
 /// strings (the second is `filterType`), on [`ItemLayout::Sound`] two more
 /// strings, two `u32`, `occupiedEquipSlotDataList`, `itemTagList`, then the
 /// list.
-pub fn item_use_list(rec: &[u8], key: u32, layout: ItemLayout) -> Result<Vec<u32>, Stop> {
-    let mut r = at_key(rec, key)?;
-    r.o = r.o - 4 + 124;
+pub fn item_use_list(rec: &[u8], key: u32, index: usize, layout: ItemLayout) -> Result<Vec<u32>, Stop> {
+    let mut r = at_fields(rec, key, index)?;
+    r.o = r.o - 4 + 125;
     if r.u8()? != 0x12 {
         r.skip(4)?;
     }
@@ -159,12 +162,14 @@ const FIXED_MATERIAL: usize = 4 * 3 + 8 * 2 + 2;
 
 /// A `multichangeinfo` record (`0x14171C4F0`), to the end. Returns its
 /// `resultDropInfoList` and `additionalDropInfoList` dropsets.
-pub fn multichange(rec: &[u8], key: u32) -> Result<Vec<u32>, Stop> {
-    let mut r = at_key(rec, key)?;
+pub fn multichange(rec: &[u8], key: u32, index: usize) -> Result<Vec<u32>, Stop> {
+    let mut r = at_fields(rec, key, index)?;
     r.skip(7 + 4 * 3 + 4 + 4 + 2)?;
     r.s()?; // craftTagName
+    // conditionList: a condition (a `u32` conditioninfo key through
+    // 26636972, inline since 26949954) and a localised string.
     r.each(|r| {
-        r.u32()?;
+        gw::opt_cond(r, 0)?;
         r.ls().map(|_| ())
     })?;
     r.each(|r| r.skip(FIXED_MATERIAL))?;
@@ -181,8 +186,8 @@ pub fn multichange(rec: &[u8], key: u32) -> Result<Vec<u32>, Stop> {
 
 /// A `missioninfo` record (`0x141712860`), to the end. Returns the dropsets
 /// of its `rewardList` and of every `resultDataList` element.
-pub fn mission(rec: &[u8], key: u32) -> Result<Vec<u32>, Stop> {
-    let mut r = at_key(rec, key)?;
+pub fn mission(rec: &[u8], key: u32, index: usize) -> Result<Vec<u32>, Stop> {
+    let mut r = at_fields(rec, key, index)?;
     // 15 u8, repeatCondition, parentMission, two u16, displaySubMission,
     // completeTime (u16), parentQuest, two u32.
     r.skip(15 + 4 + 4 + 2 + 2 + 4 + 2 + 4 + 4 + 4)?;
@@ -203,12 +208,13 @@ pub fn mission(rec: &[u8], key: u32) -> Result<Vec<u32>, Stop> {
     r.each(|r| r.skip(8))?; // knowledgeDescList
     let mut out = r.keys()?; // +0xB0 rewardList
     // +0xC0 resultDataList (MissionResultData 0x141712360): u8, tags, u32
-    // dropSetInfo, seven u32, three u8.
+    // dropSetInfo, seven u32, (26949954) u32 levelGimmickSceneObjectInfo,
+    // three u8.
     r.each(|r| {
         r.u8()?;
         r.keys()?;
         out.push(r.u32()?);
-        r.skip(4 * 7 + 3)
+        r.skip(4 * 7 + 4 + 3)
     })?;
     // +0xD0 uiDesc.
     r.skip(24)?;
@@ -230,11 +236,13 @@ pub fn mission(rec: &[u8], key: u32) -> Result<Vec<u32>, Stop> {
         r.keys()?;
         r.skip(8 + 1)
     })?;
-    // +0x1B0 challengeEventList.
+    // +0x1B0 challengeEventList. 26949954 added two character keys,
+    // haveCountPlayerCharacterInfo and haveCountMarriedCharacterInfo, in
+    // front of haveCountLevelGimmickName.
     r.each(|r| {
         r.skip(1 + 4 * 3)?;
         r.keys()?;
-        r.skip(4 + 2 + 4 * 3 + 1 + 4 * 3)?;
+        r.skip(4 + 2 + 4 * 3 + 1 + 4 * 3 + 4 * 2)?;
         r.s()?;
         r.skip(4 + 1 + 4 + 1)
     })?;
@@ -243,14 +251,25 @@ pub fn mission(rec: &[u8], key: u32) -> Result<Vec<u32>, Stop> {
     Ok(out)
 }
 
-/// `0x1417069E0`: list `u8`, `u32`, `u32`, `u8`.
+/// `FactionStateData` (`0x1417069E0` on 26423880): `activateFactionStateList`
+/// (`u8` list), `playerConditionInfo`, `u32 relationTargetFactionInfo`, `u8
+/// relationType`. The condition was a `u32` conditioninfo key through
+/// 26636972; 26949954 inlined it.
 fn active_state(r: &mut R) -> Result<(), Stop> {
     let n = r.n()?;
-    r.skip(n + 4 + 4 + 1)
+    r.skip(n)?;
+    gw::opt_cond(r, 0)?;
+    r.skip(4 + 1)
 }
 
-/// `0x1416F6430`: `u32`, `u8`, `u32`, `u32`.
-const COND_OPTION: usize = 13;
+/// `FactionDependencyConditionData` (`0x1416F6430` on 26423880):
+/// `dependencyCondition`, then `u8`, `u32`, `u32` (`useSelfFactionFlag`,
+/// `parentFactionInfo` and one more). The condition was a `u32`
+/// conditioninfo key through 26636972 (13 bytes in all); 26949954 inlined it.
+fn cond_option(r: &mut R) -> Result<(), Stop> {
+    gw::opt_cond(r, 0)?;
+    r.skip(1 + 4 + 4)
+}
 
 /// What a `factionnode` record pays from: the dispatch operations' two reward
 /// sets, the research rewards, and `religionBlockCostList` (a cost, but a
@@ -263,12 +282,15 @@ pub struct FactionNode {
 }
 
 /// A `factionnode` record (`FactionNodeInfo` `0x141707990`), to the end.
-pub fn factionnode(rec: &[u8], key: u32) -> Result<FactionNode, Stop> {
-    let mut r = at_key(rec, key)?;
+pub fn factionnode(rec: &[u8], key: u32, index: usize) -> Result<FactionNode, Stop> {
+    let mut r = at_fields(rec, key, index)?;
     let mut out = FactionNode::default();
-    // 5 u8, knockDownCondition, bitMapColorKey (2), four u32, two u16, u32,
-    // three u32, worldPosition (12), observeData (28).
-    r.skip(5 + 4 + 2 + 16 + 4 + 4 + 12 + 12 + 28)?;
+    // 5 u8, knockDownCondition (a `u32` conditioninfo key through 26636972,
+    // an inline condition since 26949954), bitMapColorKey (2), four u32, two
+    // u16, u32, three u32, worldPosition (12), observeData (28).
+    r.skip(5)?;
+    gw::opt_cond(&mut r, 0)?;
+    r.skip(2 + 16 + 4 + 4 + 12 + 12 + 28)?;
     r.s()?; // memo
     r.keys()?;
     r.keys()?;
@@ -306,7 +328,7 @@ pub fn factionnode(rec: &[u8], key: u32) -> Result<FactionNode, Stop> {
         r.skip(4 + 4 + 16)?;
         r.s()?;
         r.skip(4 + 4 + 8 + 12)?;
-        r.each(|r| r.skip(COND_OPTION))?;
+        r.each(cond_option)?;
         r.each(|r| r.skip(12))?;
         r.skip(3)?;
         for _ in 0..4 {
@@ -322,27 +344,48 @@ pub fn factionnode(rec: &[u8], key: u32) -> Result<FactionNode, Stop> {
         r.u32()?;
         out.research.push(r.u32()?);
         r.u32()?;
-        r.each(|r| r.skip(COND_OPTION))?;
-        r.each(|r| r.skip(8))?;
+        r.each(cond_option)?;
+        // FactionResearchProgressData: condition (a u32 conditioninfo key
+        // through 26636972, inline since 26949954), u32 onFailMaxValue.
+        r.each(|r| {
+            gw::opt_cond(r, 0)?;
+            r.skip(4)
+        })?;
         r.each(|r| r.skip(4 + 24))?;
         r.skip(4)
     })?;
-    // +0xE0 .. +0x1A0: 13 event lists.
+    // +0xE0 .. +0x1A0: 13 event lists. Each element opens with
+    // FactionEventData_ExecuteCondition: u8 eventType, playerCondition (a u32
+    // conditioninfo key through 26636972, inline since 26949954), six u32,
+    // two u8.
     for _ in 0..13 {
         r.each(|r| {
-            r.skip(1 + 4 * 7 + 2)?;
+            r.u8()?;
+            gw::opt_cond(r, 0)?;
+            r.skip(4 * 6 + 2)?;
             gw::member(r)
         })?;
     }
     out.block_cost = r.keys()?; // +0x1B0 religionBlockCostList
     let n = r.n()?;
     r.skip(2 * n)?; // religionEffectRegionInfoList
+    // factionBlockadingDataList (FactionBlockConditionData):
+    // blockadingConditionInfo (a u32 key through 26636972, inline since
+    // 26949954), two u32, three u8, two u32, a key list, blockQuest,
+    // blockMission.
     r.each(|r| {
-        r.skip(4 * 3 + 3 + 4 * 2)?;
+        gw::opt_cond(r, 0)?;
+        r.skip(4 * 2 + 3 + 4 * 2)?;
         r.keys()?;
         r.skip(8)
-    })?; // factionBlockadingDataList
-    r.each(|r| r.skip(4 + 4 + 1))?; // factionConquerDataList
+    })?;
+    // factionConquerDataList (FactionConquerConditionData):
+    // conquerConditionInfo (a u32 key through 26636972, inline since
+    // 26949954), u32 conquerorFactionInfo, u8 isCaptial.
+    r.each(|r| {
+        gw::opt_cond(r, 0)?;
+        r.skip(4 + 1)
+    })?;
     end(&r, rec)?;
     Ok(out)
 }

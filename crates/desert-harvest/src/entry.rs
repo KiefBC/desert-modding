@@ -83,7 +83,7 @@ fn log_yield_intent(cfg: &Config) {
     // this one.
     if y.dump_table && y.dry_run {
         crate::log!(
-            "[ini] DumpTable=1: the gimmickinfo table body will be written beside the log on first load"
+            "[ini] DumpTable=1 with DryRun=1: the table body is copied when the game loads it at boot (not tried on this build; `just extract-tables` reads the same bytes from the archives)"
         );
     } else if y.dump_table {
         crate::log!("[ini] DumpTable=1 ignored: needs DryRun=1 so the copy is vanilla");

@@ -20,7 +20,7 @@
 //! docs/reference-items-loose.md   loose run can never clobber the default)
 //! ```
 //!
-//! Reads the `gimmickinfo` table body out of the installed game's archives
+//! Reads the `gimmickinfo` table body and header out of the installed game's archives
 //! (`desert_tools::paz`), or from a directory of extracted copies with
 //! `--tables` (`just extract-tables` writes `analysis/tables/`). It carries
 //! record-relative offsets only and so needs no rebasing for a game update.
@@ -32,14 +32,16 @@
 //! and 8):
 //!
 //!   * Blocks are found by the detector `desert_core::gimmick::output_lists`
-//!     uses: a `u32 count` followed by `count` well-formed 69-byte blocks (68 through 26480954),
-//!     walked greedily and non-overlapping. The item id is read at
-//!     **block+1**, not +5.
-//!   * A block is attributed to its record by the echo discriminator: a real
-//!     record header echoes its own `u32` key immediately before a later
-//!     digits-only id sub-field. A naive backwards scan finds nested string
-//!     fields instead (`key = 16777216` is the usual false positive) and
-//!     mis-attributes.
+//!     uses (`desert_tools::outputs`): a `u32 count` followed by `count`
+//!     well-formed blocks, 59 bytes plus their inline condition trees on
+//!     26949954 (69 on 26636972, 68 through 26480954), walked greedily and
+//!     non-overlapping. The item id is read at **block+1**, not +5.
+//!   * A block is attributed to its record by the table's header file, which
+//!     on 26949954 carries every record's name, offset and size. On older
+//!     bodies it was the echo discriminator: a real record header echoes its
+//!     own `u32` key immediately before a later digits-only id sub-field. A
+//!     naive backwards scan finds nested string fields instead (`key =
+//!     16777216` is the usual false positive) and mis-attributes.
 //!   * **Item names are inferred from the names of the records that yield
 //!     them.** Nothing here reads the game's own item names: those live in the
 //!     `.paz` archives and are not extracted. An inferred name is a
@@ -47,8 +49,8 @@
 //!   * There are **two detectors** and the choice is named, never implied (see
 //!     `Detector`). `shipped` is the plugin's own, both equality clauses
 //!     included, and is the default; `--loose` drops the pad clause and finds
-//!     588 lists / 1037 blocks / 311 items instead of 572 / 895 / 215 (build
-//!     25477059). The
+//!     597 lists / 1047 blocks / 317 items instead of 581 / 904 / 220 (builds
+//!     26361232 through 26949954). The
 //!     extra content is real - chests, dig sites, dungeon loot - but it is
 //!     **invisible to the mod**, and it is not uniformly trustworthy: read the
 //!     caveats at the top of `docs/reference-items-loose.md` before using an
@@ -123,8 +125,8 @@ pub struct Args {
     /// one line per item
     #[arg(long)]
     pub list: bool,
-    /// use the loose detector (item-id clause only, no pad clause): 588 lists /
-    /// 1037 blocks / 311 items instead of 572 / 895 / 215. Reads and writes its
+    /// use the loose detector (item-id clause only, no pad clause): 597 lists /
+    /// 1047 blocks / 317 items instead of 581 / 904 / 220. Reads and writes its
     /// OWN files, analysis/items-loose.json and docs/reference-items-loose.md,
     /// and marks everything the mod cannot see. Less trustworthy than the
     /// default - read the caveats it prints.
@@ -134,7 +136,7 @@ pub struct Args {
     #[arg(long)]
     pub rescan: bool,
     /// a directory of extracted tables to read gimmickinfo.staticinfobody
-    /// from (`just extract-tables` writes analysis/tables/) [default: the
+    /// and .staticinfoheader from (`just extract-tables` writes analysis/tables/) [default: the
     /// installed game's archives, under $CD_GAME_DIR or the parent of
     /// $CD_BIN64]
     #[arg(long, value_name = "DIR")]

@@ -494,7 +494,7 @@ pub(crate) fn fields() -> Vec<Field> {
                     "DumpTable",
                     "Dump table",
                     Kind::Bool { default: d.dump_table },
-                    "Write the game's vanilla gimmickinfo table body to DesertTooling.gimmickinfo.bin beside the log on the next launch. Needs DryRun=1, so nothing in the copy is multiplied; without it this is ignored. About 22 MB, written once per session. It is a diagnostic copy of the loader buffer; the offline tools read the game's archives instead.",
+                    "Write the game's vanilla gimmickinfo table body to DesertTooling.gimmickinfo.bin beside the log on the next launch. Needs DryRun=1, so nothing in the copy is multiplied; without it this is ignored. Written once per session. It is a diagnostic copy of the loader buffer; the offline tools read the game's archives instead. Not tried on the current game build.",
                 )
             },
         ),

@@ -186,22 +186,24 @@ impl Source {
     }
 }
 
-/// Every record of a table as `(key, bytes)`.
-fn records_of(name: &str, t: &Table) -> Result<Vec<(u32, Vec<u8>)>> {
-    let recs = t.split().with_context(|| format!("{name}: the header does not split the body"))?;
-    recs.iter()
-        .map(|r| {
-            let key = u32::try_from(r.key).with_context(|| format!("{name}: key {} is wider than u32", r.key))?;
-            let bytes = t.body.get(r.offset..r.end).with_context(|| format!("{name}: record {} out of range", r.index))?;
-            Ok((key, bytes.to_vec()))
-        })
-        .collect()
+/// One record: its `u32` key, its index in the table, its name (the
+/// header's on 26949954, the record's own before) and its bytes.
+struct Rec {
+    key: u32,
+    index: usize,
+    name: String,
+    bytes: Vec<u8>,
 }
 
-/// A `NameFirst` record's name: `u32 len`, bytes.
-fn record_name(rec: &[u8]) -> Option<String> {
-    let n = u32::from_le_bytes(rec.get(0..4)?.try_into().ok()?) as usize;
-    Some(String::from_utf8_lossy(rec.get(4..4 + n)?).into_owned())
+/// Every record of a table.
+fn records_of(name: &str, t: &Table) -> Result<Vec<Rec>> {
+    let rows = t.rows().with_context(|| format!("{name}: the header does not split the body"))?;
+    rows.into_iter()
+        .map(|r| {
+            let key = u32::try_from(r.key).with_context(|| format!("{name}: key {} is wider than u32", r.key))?;
+            Ok(Rec { key, index: r.index, name: r.name, bytes: r.bytes })
+        })
+        .collect()
 }
 
 /// Report up to a handful of failures and bail, the all-or-nothing check.
@@ -231,12 +233,12 @@ fn run(cli: &Cli) -> Result<()> {
     let inter_recs = records_of(INTERACTION, &src.read(INTERACTION)?)?;
     let mut interactions: HashMap<u32, (String, bool)> = HashMap::new();
     let mut fails = Vec::new();
-    for (key, rec) in &inter_recs {
-        match walk::interaction(rec, *key) {
+    for r in &inter_recs {
+        match walk::interaction(&r.bytes, r.key, r.index, &r.name) {
             Ok(v) => {
-                interactions.insert(*key, v);
+                interactions.insert(r.key, v);
             }
-            Err(e) => fails.push(format!("{key}: {e}")),
+            Err(e) => fails.push(format!("{}: {e}", r.key)),
         }
     }
     refuse(INTERACTION, &fails, inter_recs.len())?;
@@ -250,8 +252,8 @@ fn run(cli: &Cli) -> Result<()> {
     let mut tagged_no_take: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut overrides = 0usize;
     let mut with_tags = 0usize;
-    for (key, rec) in &gim_recs {
-        let g = match walk::gimmick(rec, *key) {
+    for Rec { key, index, name, bytes } in &gim_recs {
+        let g = match walk::gimmick(bytes, *key, *index) {
             Ok(g) => g,
             Err(e) => {
                 fails.push(format!("{key}: {e}"));
@@ -274,7 +276,7 @@ fn run(cli: &Cli) -> Result<()> {
         if names.len() != g.interactions.len() {
             continue;
         }
-        let name = record_name(rec).unwrap_or_default();
+        let name = name.clone();
         let tag = [TAG_FURNITURE_DROP, TAG_ITEM_CONTAINER].into_iter().find(|t| g.tags.iter().any(|x| x == t));
         match rule(&names, &loot, &g.tags) {
             Verdict::Emit(class) => rows.push(Container { key: *key, name, class }),
@@ -297,7 +299,7 @@ fn run(cli: &Cli) -> Result<()> {
     }
 
     let class_of = |k: u32| rows.iter().find(|r| r.key == k).map(|r| r.class);
-    let name_of = |k: u32| gim_recs.iter().find(|(x, _)| *x == k).and_then(|(_, r)| record_name(r));
+    let name_of = |k: u32| gim_recs.iter().find(|r| r.key == k).map(|r| r.name.clone());
     let wrong: Vec<String> = SPOT_CHECKS
         .iter()
         .filter(|(k, n, want)| class_of(*k) != *want || name_of(*k).as_deref() != Some(*n))

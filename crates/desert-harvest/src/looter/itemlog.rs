@@ -50,16 +50,17 @@
 //!
 //! `desert_core::quest_items` lists item **keys**; the hook has a record
 //! **index**. [`tick`], called from the harvest thread's once-a-second work
-//! after the boot grace, waits until the item record layout has latched
-//! (`tables::item_layout_latched`, which also drives that probe), then walks
-//! every loaded `iteminfo` record through the manager, reads its key with
-//! `tables::item_record_key` and sets the record's bit when the list holds
-//! it. The first walk publishes the map and logs `[itemlog] quest items: N
-//! of M records marked (table K keys)`; later walks, every 30 s, read only
-//! records not examined yet, in case the game loads more, and log again only
-//! when the count moved. A table longer than
-//! [`logfilter::QUEST_MAP_RECORDS`] is refused with one line, and the tier
-//! alone decides.
+//! after the boot grace, walks every `iteminfo` manager entry, reads its key
+//! off the entry itself (`desert_core::manager::key`, entry `+0`) and sets the
+//! record's bit when the list holds it. Since 26949954 every record is loaded
+//! lazily and evicted, so the walk does not look at parsed objects at all: the
+//! entry's key is there whether or not the record is loaded, and the first
+//! walk covers the whole table without waiting for an item layout to latch.
+//! It publishes the map and logs `[itemlog] quest items: N of M records
+//! marked (table K keys, N records read)`; later walks, every 30 s, read only entries not
+//! examined yet (an entry whose key would not read) and log again only when
+//! the count moved. A table longer than [`logfilter::QUEST_MAP_RECORDS`] is
+//! refused with one line, and the tier alone decides.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -73,26 +74,26 @@ use crate::looter::logfilter::{self, Decision, ItemFacts, COUNTERS, LIVE, QUEST_
 use crate::looter::{game, tables};
 use crate::module::MainModule;
 
-/// Bytes the hook steals from the handler's prologue (build 26636972):
+/// Bytes the hook steals from the handler's prologue (build 26949954):
 ///
 /// ```text
 /// 48 89 5C 24 10        mov  [rsp+0x10],rbx
-/// 48 89 74 24 18        mov  [rsp+0x18],rsi
-/// 48 89 7C 24 20        mov  [rsp+0x20],rdi
+/// 48 89 6C 24 18        mov  [rsp+0x18],rbp
+/// 48 89 74 24 20        mov  [rsp+0x20],rsi
 /// ```
 ///
 /// Three whole instructions, none RIP-relative and none a branch
-/// (`retarget prologue 11a43c0`: 15 is a safe count). 26361232 through
-/// 26480954 spilled `rbx, rbp, rsi` here; 26636972 spills `rbx, rsi, rdi` and
-/// sets up `rbp` as a frame pointer after the pushes. The gate stub replays
+/// (`retarget prologue 121e290`: 15 is a safe count). These are the spills of
+/// 26361232 through 26480954 (`rbx, rbp, rsi`) again; 26636972 alone spilled
+/// `rbx, rsi, rdi` and kept `rbp` as a frame pointer. The gate stub replays
 /// them at the entry `rsp`, so the spills land where the original puts them.
 pub const ITEM_LOG_STOLEN: usize = 15;
 
 /// The bytes those [`ITEM_LOG_STOLEN`] must be, checked before patching.
 pub const ITEM_LOG_PROLOGUE: [u8; ITEM_LOG_STOLEN] = [
     0x48, 0x89, 0x5C, 0x24, 0x10, // mov [rsp+0x10],rbx
-    0x48, 0x89, 0x74, 0x24, 0x18, // mov [rsp+0x18],rsi
-    0x48, 0x89, 0x7C, 0x24, 0x20, // mov [rsp+0x20],rdi
+    0x48, 0x89, 0x6C, 0x24, 0x18, // mov [rsp+0x18],rbp
+    0x48, 0x89, 0x74, 0x24, 0x20, // mov [rsp+0x20],rsi
 ];
 
 /// Where the `u16` item index sits in the grant the handler is given.
@@ -136,6 +137,12 @@ fn facts(rec: usize) -> Option<ItemFacts> {
     })
 }
 
+/// The item's key off its manager entry (loaded or not), for the debug line.
+fn entry_key(idx: u16) -> Option<u32> {
+    let (count, entries) = desert_core::manager::view(tables::item_slot_addr()?)?;
+    (u32::from(idx) < count).then(|| desert_core::manager::key(entries, usize::from(idx))).flatten()
+}
+
 /// `0x116A5B0(this, grant, source, r9, ...)` - one side item-log line about
 /// to be built. Returns `0` to skip the handler (the line is not shown),
 /// anything else to run it.
@@ -175,7 +182,7 @@ pub unsafe extern "system" fn on_item_log(_this: usize, grant: usize, source: us
             opt(item.map(|f| f.item_type.to_string())),
             opt(item.map(|f| f.tier.to_string())),
             opt(quest.map(|q| u8::from(q).to_string())),
-            opt(rec.and_then(tables::item_record_key_latched).map(|k| k.to_string())),
+            opt(idx.and_then(entry_key).map(|k| k.to_string())),
             d.word()
         );
     }
@@ -225,9 +232,6 @@ pub fn tick() {
         return;
     }
     st.last = Some(Instant::now());
-    if !tables::item_layout_latched() {
-        return;
-    }
     let Some((count, entries)) = tables::item_slot_addr().and_then(manager::view) else { return };
     let total = count as usize;
     if total > logfilter::QUEST_MAP_RECORDS {
@@ -245,9 +249,10 @@ pub fn tick() {
             examined += 1;
             continue;
         }
-        let Slot::Loaded(rec) = manager::slot(entries, i) else { continue };
-        let Some(key) = tables::item_record_key(rec) else { continue };
-        QUEST_MAP.record(i, desert_core::quest_items::contains(key));
+        // The entry's key, not the parsed object's: it is there whether or
+        // not the record is loaded right now. 0 is an index with no record.
+        let Some(key) = manager::key(entries, i) else { continue };
+        QUEST_MAP.record(i, key != 0 && desert_core::quest_items::contains(key));
         examined += 1;
     }
     if examined == 0 {
@@ -266,7 +271,7 @@ pub fn tick() {
     crate::log!("[itemlog] quest items: {marked} of {total} records marked (table {table} keys, {examined} records read)");
     if warn {
         crate::log!(
-            "[itemlog] WARN only {marked} of the table's {table} quest keys were found among all {total} records; the key list may be from another game build (rerun `just gen-quest-items`) or the item layout moved"
+            "[itemlog] WARN only {marked} of the table's {table} quest keys were found among all {total} records; the key list may be from another game build (rerun `just gen-quest-items`) or the manager entry layout moved"
         );
     }
 }
@@ -297,7 +302,7 @@ pub fn install(module: &MainModule, anchors: &game::Anchors) -> bool {
     let stub_code = trampoline::gate_hook_stub(target, &have, callback as usize);
     // SAFETY: `target` is the unique `item_log` signature hit inside the main
     // module, and its `ITEM_LOG_STOLEN` bytes were just read back and matched
-    // against `ITEM_LOG_PROLOGUE`: six whole instructions, no RIP-relative
+    // against `ITEM_LOG_PROLOGUE`: three whole instructions, no RIP-relative
     // operand, no branch, and as the function's entry nothing branches into
     // their middle (its early-outs jump forward to the epilogue). The stub saves and restores rcx/rdx/r8/r9 around
     // `on_item_log`, restores `rsp` to its entry value, and then either

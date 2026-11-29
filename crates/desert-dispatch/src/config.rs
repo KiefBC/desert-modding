@@ -72,63 +72,50 @@ pub const MIN_DURATION_TENTHS: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    /// Master switch. 0 = the pass never runs and the game is not read at all.
+    /// Master switch. 0 = the loader hooks (installed whatever this says)
+    /// return at once, so nothing is read, remembered or written; turned to 0
+    /// mid-session, the live path also puts back what is loaded.
     pub enabled: bool,
     /// 1 = write one line per dispatch operation: its node, key, group,
     /// duration (raw tenths of an hour and the hours beside them), operator
-    /// counts, combat power, step count, `+0xC0`, the skill pair and the
-    /// condition keys. The summary, the histograms and the verdict are printed
-    /// either way: they are the point, and they are a handful of lines.
+    /// counts, combat power, step count, `operationDay` (`c0=`), the skill
+    /// pair (raw keys), the reward keys and the condition leaf subtypes. The
+    /// summary, the histograms and the verdict are printed either way: they
+    /// are the point, and they are a handful of lines.
     ///
-    /// A mission is written once. A later pass, after more records have been
-    /// parsed, logs the missions that are new to it and nothing else - the
-    /// summary still covers them all.
+    /// A mission is written once, the first time the game loads its node:
+    /// every value is the disk's (what the loader hook read before it wrote
+    /// anything), whatever the levers say.
     pub log_records: bool,
     /// Ceiling on the lines **one pass** writes, so a table that turned out to
     /// be far bigger than expected cannot fill the log.
     ///
-    /// It covers every line a pass writes, not only the mission ones: the
-    /// reward row and entry lines, and every raw hex line under
-    /// [`Self::dump_raw`], are counted against the same budget. `scan::Budget`
-    /// is the one place that is enforced, and it is enforced for all of them
-    /// because the raw dump used to escape it entirely.
+    /// It covers every census line a pass writes, not only the mission ones:
+    /// the reward row and entry lines are counted against the same budget.
+    /// `scan::Budget` is the one place that is enforced.
     pub max_lines: u32,
-    /// 1 = also log the records that carry no operations at all, and the
-    /// reason behind every skipped record or entry.
+    /// 1 = print the loader hooks' `[hook] stat` counters on every census
+    /// tick they moved on, rather than at most once a minute.
     pub debug: bool,
-    /// 1 = log every operation entry's raw 0x120 bytes as hex.
-    ///
-    /// For finding a field whose offset we do not know yet. The named offsets
-    /// in [`crate::node::parsed`] were recovered by decompilation, and this is
-    /// what corrected two of them: `entry+0xC0` reads a constant `1` and is
-    /// not the duration, which lives in the middle step of the step list as a
-    /// `u32` in tenths of an hour. Dumping the bytes and looking is how that
-    /// was settled and how the next unknown field will be. Off by default: it
-    /// is one long line per mission.
+    /// **No effect since 26949954**, kept so an existing ini still parses.
+    /// Through 26636972 it logged every parsed operation entry's raw bytes as
+    /// hex, which is how the duration's real offset was found. The census now
+    /// reads the records' raw bytes at load, field by field, and a record
+    /// whose walk does not end on its last byte is counted and named on the
+    /// `[hook]` lines instead.
     pub dump_raw: bool,
-    /// 1 = also walk the **reward rows** the missions name.
+    /// 1 = also print the **reward rows** the missions pay from, one line per
+    /// row and per entry, the first time each loads.
     ///
     /// A dispatch mission's payout is not in its own record: the operation
-    /// entry carries two `u16` row indices into the `dropsetinfo` table
-    /// ([`crate::node::parsed::OP_REWARD_1`] and `_2`), and the items and
-    /// amounts live there. Those rows were the last layer of the study never
-    /// read at runtime until a vanilla capture read all 219 of them on
-    /// 2026-09-10, correcting three things about their layout and leaving four
-    /// offsets still reading one flat value each;
-    /// [`crate::node::parsed::dropset`] says which is which. It stays **on** by
-    /// default because those four are still open, and because the row set is
-    /// what a reward multiplier would inherit.
-    ///
-    /// It reads **only** the rows the dispatch operations name, never the
-    /// `dropsetinfo` table at large: that table is the game-wide drop table,
-    /// and a pass that enumerated it would be measuring every chest and
-    /// carcass in the game rather than the 219 rows a dispatch reward mod
-    /// would ever touch.
+    /// names two `dropsetinfo` rows (`rewardDropSetInfo`, `rewardDropMoney`)
+    /// and the items and amounts live there. The rows printed are
+    /// `desert_core::dropset_table::DISPATCH_REWARD_KEYS` only, never the
+    /// game-wide drop table.
     ///
     /// It is a **diagnostic** switch, not the reward lever's master switch:
-    /// with `DumpRewards=0` and [`Self::rewards`] above 1 the rows are still
-    /// read and still multiplied, they are just not printed. There is no way
-    /// to multiply a row without reading it.
+    /// the loader hook reads, remembers and (with [`Self::rewards`] above 1)
+    /// multiplies those rows whatever this says; they are just not printed.
     pub dump_rewards: bool,
     /// 1 = census the game's **buff** table and **stat** table into the log,
     /// read-only.
@@ -140,10 +127,10 @@ pub struct Config {
     /// layout and `census.rs` the walk.
     ///
     /// It **edits nothing**: no hook, no code patch, no `safe::write`, no call
-    /// into a game function - so unlike [`Self::dump_rewards`], which shares a
-    /// read path with the `Rewards` lever, there is no lever anywhere that
-    /// needs this on. Its lines carry their own `[buffs]` tag rather than
-    /// `[dispatch]`, so one `grep` finds all of it and none of the rest.
+    /// into a game function, and no lever needs it on. Since 26949954 a pass
+    /// sees only the records the game has loaded at that moment. Its lines
+    /// carry their own `[buffs]` tag rather than `[dispatch]`, so one `grep`
+    /// finds all of it and none of the rest.
     ///
     /// Off by default: it is a diagnostic for one investigation, its two tables
     /// are the biggest in the game, and nothing about the plugin's behaviour
@@ -154,8 +141,9 @@ pub struct Config {
     /// Mission duration divisor. `1` = vanilla; `4` means a mission takes a
     /// quarter as long, floored at [`MIN_DURATION_TENTHS`].
     pub speed: u32,
-    /// Reward amount multiplier, applied to **both** halves of every
-    /// `dropsetinfo` amount pair the missions name. `1` = vanilla.
+    /// Reward amount multiplier, applied to **both** halves of every amount
+    /// pair (every entry kind but 13) of the `dropsetinfo` rows the missions
+    /// name. `1` = vanilla.
     ///
     /// It is **not** subject to the game's 10x percent clamp
     /// (`docs/reference-internals.md` section 20.17): the clamp sits on the
@@ -163,10 +151,12 @@ pub struct Config {
     /// applied to, which is upstream of it. `Rewards=50` really is fifty
     /// times.
     pub rewards: u32,
-    /// 1 = clear the hard skill gate on the 147 missions that carry one, by
-    /// writing [`SKILL_NONE`] - **never `0`**, which is a real `Skill` index
-    /// and would make the mission permanently unstartable
-    /// (`docs/reference-internals.md` section 20.16).
+    /// 1 = clear the hard skill gate on the 149 missions that carry one: at
+    /// load, the raw `Skill` key `0` (`crate::patch::RAW_SKILL_NONE`, which
+    /// the game resolves to "none"); live, the parsed [`SKILL_NONE`] - **never
+    /// a parsed `0`**, which is a real `Skill` index and would make the
+    /// mission permanently unstartable (`docs/reference-internals.md` section
+    /// 20.16).
     pub no_skill_requirement: bool,
     /// 1 = write `1` to every mission's minimum operator count. Again **never
     /// `0`**: `0` means "commit every worker the node has" and is stricter
@@ -237,9 +227,8 @@ impl Config {
 /// - `dispatch_enabled == false` (this section's `Enabled=0`): vanilla, which
 ///   is the revert, as for every other lever here. Harvest's own `Enabled=0`
 ///   arrives already collapsed to 1/1 by the publisher.
-/// - Nothing published yet: vanilla **and dry**, so a pass that somehow ran
-///   would write nothing. With nothing ever written the memo is clean and no
-///   pass runs at all.
+/// - Nothing published yet: vanilla **and dry**, so neither the hook nor the
+///   live path edits a lever row.
 /// - Otherwise the published values, dry exactly when `[Harvest] DryRun=1`.
 ///   `[Dispatch] DryRun` governs the mission and reward levers, not these.
 pub fn drop_levers_from(
@@ -260,10 +249,9 @@ pub fn drop_levers_from(
     (DropLevers { pouches: band(snap.levers.pouches), breakables: band(snap.levers.breakables) }, dry)
 }
 
-/// The two dropset-row levers, kept apart from [`Levers`] on purpose: their
-/// pass has its own memo ([`crate::gate::Gate`] over this type), so moving
-/// `Pouches` does not re-run the mission and reward passes, and moving `Speed`
-/// does not re-run this one.
+/// The two dropset-row levers, kept apart from [`Levers`] on purpose: they
+/// are `[Harvest]`'s, published through `desert_core::drop_levers` with their
+/// own `DryRun`, and the hook and the live path read them from there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DropLevers {
     pub pouches: u32,
@@ -285,9 +273,8 @@ impl DropLevers {
         }
     }
 
-    /// The [`Levers`] whose `Rewards` is `group`'s factor, so the reward write
-    /// path's plan ([`crate::node::plan_entry`]) and its guards serve these rows
-    /// unchanged.
+    /// The [`Levers`] whose `Rewards` is `group`'s factor: a lever row is
+    /// multiplied by the same arithmetic as a reward row.
     pub fn as_levers(&self, group: desert_core::dropset_table::RowGroup) -> Levers {
         Levers { rewards: self.factor(group), ..Levers::VANILLA }
     }
@@ -295,18 +282,6 @@ impl DropLevers {
     /// `Pouches=3 Breakables=1`, for the pass's summary line.
     pub fn summary(&self) -> String {
         format!("Pouches={} Breakables={}", self.pouches, self.breakables)
-    }
-}
-
-impl crate::gate::LeverSet for Levers {
-    fn is_vanilla(&self) -> bool {
-        Levers::is_vanilla(self)
-    }
-}
-
-impl crate::gate::LeverSet for DropLevers {
-    fn is_vanilla(&self) -> bool {
-        DropLevers::is_vanilla(self)
     }
 }
 
@@ -476,13 +451,10 @@ pub fn derived_min_operators(vanilla: u32, cur: u32) -> bool {
 /// Lock-free mirror of [`Config`], published by this subsystem's thread after
 /// every ini change it detects.
 ///
-/// The same shape `desert_harvest::gatherer::config::LiveConfig` has. It matters less
-/// here - the only reader is the thread that publishes it, because this
-/// subsystem installs no hook and so has no game thread reading its settings -
-/// but the two subsystems' configs should read alike, and having one place
-/// that always holds the values a pass is currently running with is what lets
-/// a log line, a future overlay readback or a second reader see them without
-/// re-reading the file.
+/// The same shape `desert_harvest::gatherer::config::LiveConfig` has, and
+/// for the same reason since 26949954: the loader hooks (`crate::hook`) run
+/// on game threads and read their levers, `Enabled` and `DryRun` from here,
+/// never from the file, and only ever read.
 ///
 /// `Ordering::Relaxed` throughout, for the same reason: nothing here
 /// synchronises with any other memory access, only the eventual visibility of
@@ -573,6 +545,12 @@ impl LiveConfig {
     pub fn dry_run(&self) -> bool {
         self.dry_run.load(Ordering::Relaxed)
     }
+
+    /// `[Dispatch] Enabled`: the one atomic the loader hooks read before
+    /// anything else, and return on when it is `false`.
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
 }
 
 impl Default for LiveConfig {
@@ -652,7 +630,7 @@ pub fn schema() -> Section {
                 "Enabled",
                 "Enabled",
                 Kind::Bool { default: d.enabled },
-                "Master switch. Turned off while the game runs, it puts every mission and reward it has changed back to vanilla, and turning it on again re-applies them. Turned off before launch, the pass never runs and nothing in the game is read at all - and that lasts the session: ticking this back on does nothing until the next launch, because there is no pass left to wake up.",
+                "Master switch. Turned off, the plugin stops editing missions and rewards as the game loads them, and puts back the ones it already changed that are loaded right now; turned on again, it applies to everything the game loads from then on. Takes effect without a restart either way.",
             ),
             Field {
                 heading: Some("Missions:".to_string()),
@@ -674,13 +652,13 @@ pub fn schema() -> Section {
                 "NoSkillRequirement",
                 "No skill requirement",
                 Kind::Bool { default: d.no_skill_requirement },
-                "Clear the skill a mission demands of an assigned worker, on the 147 missions that demand one. The bonus a mission pays for a skilled worker is a different field and is left alone. Checked when a mission starts, so one already out keeps running - but a repeating mission checks again each time it restarts, and stops with an error once this is off.",
+                "Clear the skill a mission demands of an assigned worker, on the 149 missions that demand one. The bonus a mission pays for a skilled worker is a different field and is left alone. Checked when a mission starts, so one already out keeps running - but a repeating mission checks again each time it restarts, and stops with an error once this is off.",
             ),
             f(
                 "AnyOperatorCount",
                 "Any number of workers",
                 Kind::Bool { default: d.any_operator_count },
-                "Let every mission start with a single worker, whatever it asks for. 693 of the game's 936 missions already ask for one, so this changes the other 243. Checked at start, with the same repeating-mission caveat as the skill requirement. This is the setting the notice above is about.",
+                "Let every mission start with a single worker, whatever it asks for. 693 of the game's 939 missions already ask for one, so this changes the other 246. Checked at start, with the same repeating-mission caveat as the skill requirement. This is the setting the notice above is about.",
             ),
             Field {
                 heading: Some("Rewards:".to_string()),
@@ -713,7 +691,7 @@ pub fn schema() -> Section {
                         "LogRecords",
                         "Log each mission",
                         Kind::Bool { default: d.log_records },
-                        "One line per dispatch mission: its node, key, group, duration in hours, operator counts and condition keys. The summary and the condition histogram are printed either way.",
+                        "One line per dispatch mission, the first time the game loads it: its node, key, group, duration in hours, operator counts and conditions. The summary and the condition histogram are printed either way.",
                     )
                 },
             ),
@@ -725,7 +703,7 @@ pub fn schema() -> Section {
                         "DumpRewards",
                         "Dump reward rows",
                         Kind::Bool { default: d.dump_rewards },
-                        "Dump the reward rows the missions name into the log: the items and amounts a mission pays. A diagnostic only - the reward multiplier on the Dispatch tab reads and edits those rows whether or not this is on.",
+                        "Dump the reward rows the missions name into the log, as the game loads them: the items and amounts a mission pays. A diagnostic only - the reward multiplier on the Dispatch tab edits those rows whether or not this is on.",
                     )
                 },
             ),
@@ -742,7 +720,7 @@ pub fn schema() -> Section {
                         slider: false,
                         format: None,
                     },
-                    "Ceiling on the lines one pass writes - mission lines, reward lines, raw hex lines and the per-change lines Debug and DryRun add - so an unexpectedly large table cannot fill the log. The summaries are never capped.",
+                    "Ceiling on the mission and reward lines one pass writes, so an unexpectedly large table cannot fill the log. The summaries are never capped.",
                 ),
             ),
             on(
@@ -762,7 +740,7 @@ pub fn schema() -> Section {
                         "Debug",
                         "Debug",
                         Kind::Bool { default: d.debug },
-                        "Also log the faction nodes that carry no missions, every change written one line at a time, and the reason behind every record or entry the pass skipped. Useful only when the numbers look wrong.",
+                        "Print the loader hooks' counters (records seen, walked, refused, edited) every few seconds instead of once a minute. Useful only when the numbers look wrong.",
                     )
                 },
             ),
@@ -774,7 +752,7 @@ pub fn schema() -> Section {
                         "DumpRaw",
                         "Dump raw bytes",
                         Kind::Bool { default: d.dump_raw },
-                        "Log every mission's raw 0x120 bytes as hex, and the raw bytes of every reward row and reward entry when those are dumped too, for locating a field whose offset is not known yet. One long line each.",
+                        "No effect on this game build; kept so older settings files still load. The log names any record whose layout does not match instead.",
                     )
                 },
             ),
@@ -787,7 +765,7 @@ pub fn schema() -> Section {
                     "DumpBuffs",
                     "Dump buffs and stats",
                     Kind::Bool { default: d.dump_buffs },
-                    "Census of the game's buff table and stat table into the log, read-only: every buff effect that touches drop rates, sell prices, crime prices or dispatch reward rates, and the stat rows behind money and equipment drop rates. A one-launch diagnostic for the drop-rate investigation; it edits nothing and can be left off.",
+                    "Census of the game's buff table and stat table into the log, read-only: every buff effect that touches drop rates, sell prices, crime prices or dispatch reward rates, and the stat rows behind money and equipment drop rates. Sees only the records the game has loaded at the time. A one-launch diagnostic for the drop-rate investigation; it edits nothing and can be left off.",
                 ),
             ),
         ],
@@ -1111,8 +1089,18 @@ mod tests {
     /// could not fail it.
     #[test]
     fn apply_then_revert_returns_every_field_to_vanilla() {
-        use crate::node::{plan_entry, plan_mission, DropsetEntry, RewardPlan};
-        use crate::remember::{Mission, Reward};
+        use crate::node::{plan_entry, plan_mission, DropsetEntry, RewardPlan, VanillaEntry};
+        use crate::remember::Mission;
+
+        /// One reward entry's amounts, where they sit.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        struct Reward {
+            row: u32,
+            index: u16,
+            amount_min: i64,
+            amount_max: i64,
+            item_row: u32,
+        }
 
         /// One pass over one mission field-set: plan, then write what the plan
         /// asked for. Panics if the plan refused anything - every value here is
@@ -1140,7 +1128,8 @@ mod tests {
                 kind,
                 conds: [0xFFFF; 3],
             };
-            let plan = plan_entry(van, &e, lev);
+            let v = VanillaEntry { kind, weight: 1, min: van.amount_min, max: van.amount_max };
+            let plan = plan_entry(v, &e, lev.rewards);
             let after = match plan {
                 RewardPlan::Write { want_min, want_max } => {
                     Reward { amount_min: want_min, amount_max: want_max, ..cur }

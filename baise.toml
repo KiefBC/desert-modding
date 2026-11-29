@@ -18,11 +18,11 @@ title_prefix = "LIVE STATUS"
 [[mod]]
 key = "desert-tooling"
 label = "Desert Tooling"
-build = "26636972"          # the Steam build you verified the mod on
-date = "2026-11-16"         # when (YYYY-MM-DD)
-status = "working"          # working | broken | wip    - shown while the game is still on `build`
+build = "26949954"          # the Steam build you verified the mod on
+date = "2026-11-29"         # when (YYYY-MM-DD)
+status = "working"             # working | broken | wip    - shown while the game is still on `build`
 on_update = "untested"      # untested | broken         - shown once Steam's build moves past it
-note = ""                   # optional one-liner next to the status
+note = "seen in game 2026-11-29"   # optional one-liner next to the status
 # Up to 3 lines on the card as "<name>: <version>". Each version is read from the newest
 # GitHub release whose tag starts with `tag`, so tagging a release updates the card on its own.
 releases = [

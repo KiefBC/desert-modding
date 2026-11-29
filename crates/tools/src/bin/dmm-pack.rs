@@ -19,14 +19,15 @@
 //!     rows are the plugin's alone and never in the pack.
 //!   * **The bytes** are the `gimmickinfo` table body out of the game's
 //!     archives (`paz`, `staticinfo`), split into records by its own header.
-//!     Each row's record is found by key and its header name must be the
-//!     row's name. Its blocks are exactly what `desert_tools::outputs` finds
+//!     Each row's record is found by key and its name (the header file's on
+//!     26949954, the record's own before) must be the row's name. Its blocks are exactly what `desert_tools::outputs` finds
 //!     with the shipped detector, which is the plugin's walk, so a DMM user
 //!     and a plugin user get the same records and the same blocks multiplied.
 //!     A row whose record has no block is an error.
 //!
-//! Every block gives two changes, the `u64` minimum at `+42` and the maximum
-//! at `+50`, each `original * rate`. Four categories times rates 2, 5 and 10
+//! Every block gives two changes, the `u64` minimum and maximum past the
+//! block's inline conditions (`+33` and `+41` on a block with none; `+42` and
+//! `+50` through 26636972), each `original * rate`. Four categories times rates 2, 5 and 10
 //! make the twelve modules: `offset` is absolute in the table body,
 //! `record_rel_offset` counts from the record's `u32` key, `record_name` is
 //! the record's name, and the label's `output G.B` is list `G` of the record
@@ -266,7 +267,7 @@ fn categories(table: &Table, rows: &[CollectRow]) -> Result<Vec<Category>> {
     let records = table.split().with_context(|| format!("{TABLE}: the header does not split the body"))?;
     let mut by_key: HashMap<u64, staticinfo::Record> = HashMap::with_capacity(records.len());
     for r in &records {
-        ensure!(by_key.insert(r.key, *r).is_none(), "{TABLE}: key {} appears twice in the header", r.key);
+        ensure!(by_key.insert(r.key, r.clone()).is_none(), "{TABLE}: key {} appears twice in the header", r.key);
     }
     let Some(shape) = probe(body) else {
         bail!("{TABLE}: the first record validates as neither header shape (or as both)");
@@ -284,13 +285,15 @@ fn categories(table: &Table, rows: &[CollectRow]) -> Result<Vec<Category>> {
             let Some(h) = header_at(body, rec.offset, shape) else {
                 bail!("{family} row {} '{}': the record at {} has no {shape:?} header", row.key, row.name, rec.offset);
             };
+            // A `KeyOnly` record (26949954) carries no name; the header file does.
+            let name = if h.name.is_empty() { rec.name.as_str() } else { h.name.as_str() };
             ensure!(
-                h.key == row.key && h.name == row.name,
+                h.key == row.key && name == row.name,
                 "{family} row {} '{}': the record at that key is {} '{}'",
                 row.key,
                 row.name,
                 h.key,
-                h.name
+                name
             );
             let slice = &body[rec.offset..rec.end];
             let found = outputs::blocks(slice, Detector::Shipped);

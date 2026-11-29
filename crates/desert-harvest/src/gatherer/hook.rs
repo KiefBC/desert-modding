@@ -1,39 +1,48 @@
 //! The gimmickinfo record-loader hook: multiply the yield scalars in the raw
 //! table bytes just before the game parses each record.
 //!
-//! ## The game side (build 25246367, from Ghidra)
+//! ## The game side
 //!
-//! `FUN_140385cd0(mgr, status, idx, stream)` (`FUN_14038ba40`, `+0x38BA40`,
-//! on build 25477059), its RVA resolved at runtime by
-//! `desert_core::gimmick::resolve_record_loader`, never hard-coded. Two
-//! callers reach it (the per-record accessor and a load-everything path) and
-//! both only call it when the record is *not* loaded yet
-//! (`entries[idx].object == null`). It allocates the record object and then
-//! calls the deserializer, which reads the record sequentially out of the
-//! stream. Our hook runs before that, while the bytes are still raw.
+//! The record loader (`+0x3E7730` on 26949954; `FUN_140385cd0` on 25246367),
+//! `(mgr, status, idx, stream)`, its RVA resolved at runtime by
+//! `desert_core::gimmick::resolve_record_loader`, never hard-coded. Its one
+//! lazy caller is the table's accessor, which the getter calls only when the
+//! record's entry holds no object (`entries[idx].object == null`); at boot
+//! the game also runs the whole table through it, record by record (below,
+//! seen in game 2026-11-29). It
+//! allocates the record object and then calls the deserializer, which reads
+//! the record sequentially out of the stream. Our hook runs before that, while
+//! the bytes are still raw.
 //!
 //! `idx` arrives in `r8w`: the upper 48 bits are garbage, so it is masked
-//! with `0xFFFF` exactly as the game does (`movzx eax,r8w`).
+//! with `0xFFFF` exactly as the game does (`movzx r15d,r8w`).
 //!
 //! ```text
-//! Manager (mgr), build 26636972 (desert_core::manager)
-//!   +0x20  ptr   entries, 24 bytes each: u32 file_offset at +4,
-//!                parsed object at +8 (null = not loaded)
-//!   +0x28  u32   record_count
-//!                (through 26480954: count +0x08, offsets table +0x28 with
-//!                8-byte entries, object-pointer array +0x58)
+//! Manager (mgr), build 26949954 (desert_core::manager)
+//!   +0x18  ptr   entries, 48 bytes each: u32 key at +0, file offset +0x10,
+//!                record size +0x14, parsed object +0x20 (null = not loaded),
+//!                expiry +0x28
+//!   +0x20  u32   record_count
+//!                (26636972: entries +0x20 of 24 bytes, count +0x28; through
+//!                26480954: count +0x08, offsets table +0x28, objects +0x58)
 //!
-//! Stream (StreamLayout::NEW on 26361232; StreamLayout::OLD through 25477059)
-//!   +0x20  ptr   buffer: the raw table body, byte-identical to the archive's (+0x10)
-//!                gimmickinfo.staticinfobody
-//!   +0x28  u32   size                                                     (+0x18)
-//!   +0x2c  u32   cursor: at hook time, the start of the record being     (+0x1c)
-//!                loaded
+//! Stream (StreamLayout::NEW since 26361232; StreamLayout::OLD through 25477059)
+//!   +0x20  ptr   buffer                                               (+0x10)
+//!   +0x28  u32   size                                                 (+0x18)
+//!   +0x2c  u32   cursor                                               (+0x1c)
+//!     two shapes on 26949954, both read (see "Two stream shapes" below):
+//!     whole table (boot, seen in game): the table body, size the body
+//!       file's size, cursor == entry.file_offset; the record is the
+//!       entry.size bytes at buffer + cursor. The only shape through 26636972.
+//!     one record (the lazy accessor, read off its code, not yet seen in
+//!       game): the ONE record being loaded, size == entry.size, cursor 0
 //!
-//! Record  through 25477059 (HeaderShape::KeyFirst):
+//! Record  on 26949954 (HeaderShape::KeyOnly):
+//!           u32 key, u32 index, 0x00, u32 path_len, path, u8 flag, ...fields...
+//!         on 26361232 through 26636972 (HeaderShape::NameFirst):
+//!           u32 name_len, name, u32 key, 0x00, u32 path_len, path, u8 flag, ...
+//!         through 25477059 (HeaderShape::KeyFirst):
 //!           u32 key, u32 name_len, name, 0x00, ...fields...
-//!         on 26361232 (HeaderShape::NameFirst):
-//!           u32 name_len, name, u32 key, 0x00, u32 path_len, path, u8 flag, ...fields...
 //! ```
 //!
 //! The header shape is latched from the first record that validates as
@@ -41,7 +50,50 @@
 //! first 26361232 launch the old parser rejected every record without a word,
 //! as the old stream offsets had before it; so every silent drop is now
 //! counted on the `[stat]` line, and a path that eats every record says so
-//! once with a `WARN`.
+//! once with a `WARN`. Since 26949954 the record no longer carries its name;
+//! log lines take it from `desert_core::collect`.
+//!
+//! ## Two stream shapes (26949954)
+//!
+//! The 0.17.0 re-target was written offline on the belief that every record
+//! reaches this loader alone, in a one-record stream. The first launch
+//! (2026-11-29) showed that is half the picture. **At boot the game still
+//! parses the table whole through this same loader**: 14218 calls at about
+//! 15.6 s, every one handed one stream over the whole table body (size
+//! `0x103AE31`, the body file's size) with the cursor at the record's file
+//! offset, the 26636972 shape. The guard of that day wanted cursor 0 and
+//! size == entry.size, refused all 14218 (`stream unread 14218 ... patched
+//! 0`) and the yields did nothing. [`stream_record`] now accepts either
+//! shape and reads the record at `buffer + cursor` for `entry.size` bytes;
+//! `[gimmick] first record stream read: ...` says which shape came first.
+//! Seen in game on the second launch of 2026-11-29: `first record stream
+//! read: whole table, cursor at the record's offset (idx 0, cursor 0x0,
+//! stream size 0x103AE31, record size 0x21B)`, then `[stat] records seen
+//! 14218, stream unread 0, headers unparsed 0, key mismatches 0, gather
+//! records recognised 294, patched 294, scalars written 1212`. The
+//! one-record arm has never been taken in game. The boot path is presumably the
+//! second, whole-table accessor shape (`desert_core::gimmick`, "Getters,
+//! accessors and slots"), which the scan does not walk; that is not proven.
+//!
+//! ## Records are loaded lazily and evicted (26949954, read off the code)
+//!
+//! By the getter's code, a record is parsed the first time the game asks for
+//! it and destroyed 30 s
+//! after its last access; the next access parses it again, through this hook
+//! again. **Not yet observed for this table**: in the ~6 minutes of play
+//! after the boot pass, on both launches of 2026-11-29, the loader was not
+//! called once more (and on the second, every remembered record was still
+//! loaded 94 s after boot), so how often a `gimmickinfo` record is evicted
+//! and reloaded in practice is unmeasured; the `[stat]` counts settled at
+//! the table's 14218 records and the 294 `collect` rows. Where it happens, the hook sees the same record
+//! again with fresh vanilla bytes read from disk, and multiplies each load - an
+//! evicted record comes back multiplied by whatever the ini says at that
+//! moment, with nothing for [`reapply`] to do. `remember` is rewritten in
+//! place with the same vanilla numbers on every load, and the per-record
+//! `[gimmick] ... applied` line is logged only the first time a key is
+//! patched (every load under `Debug=1`); the `[stat]` counters count loads,
+//! so `gather records recognised` can grow past the `collect.rs` row count
+//! over a session, which on 26636972 it never did.
 //!
 //! ## The stream layout is parsed, not assumed
 //!
@@ -52,48 +104,75 @@
 //! every record failed the size check and the whole half was silently inert
 //! for that build, dump included. So the offsets are now read off the
 //! accessor's own fill sequence at install time
-//! (`desert_core::gimmick::AccessorSites::stream_layout`) and handed to
+//! (`desert_core::gimmick::AccessorSites::stream_fill`) and handed to
 //! [`set_stream_layout`] before the hook goes in. If that parse fails, the
 //! first call probes the known layouts against the live stream instead
-//! ([`desert_core::gimmick::choose_layout`]: a non-null buffer, a size in
-//! range, a cursor equal to the record's entry), and if neither
-//! validates the hook stays inert for the session and says so once.
+//! ([`desert_core::gimmick::choose_layout`]: a non-null buffer, a size equal
+//! to the record's entry, a cursor of 0), and if neither validates the hook
+//! stays inert for the session and says so once. That probe still knows only
+//! the one-record shape: if the fill parse ever fails and the first call is
+//! a boot whole-table stream, it validates nothing.
 //!
-//! Records are contiguous in index order, so entry[idx+1] ends record idx and
-//! the last record ends at the stream size.
+//! The guard on every call: the index is below the count, the entry holds no
+//! object yet, the stream is one of the two shapes above (cursor 0 and size
+//! == entry.size, or cursor == entry.file_offset and cursor + entry.size
+//! inside the stream), and the header's key, once parsed, is the entry's
+//! key. Each failure is a vanilla record and, the first time, one log line.
 //!
 //! ## Why the patch happens here and not once
 //!
-//! The stream buffer is a heap allocation the game frees roughly two seconds
-//! after the last load and reallocates on demand. Patching it once would be
-//! undone by the next reload; patching per record inside the hook is the only
-//! shape that stays correct. It also means nothing is ever cached across
-//! calls.
+//! The stream buffer is a heap allocation made for one load: the whole table
+//! body during the boot pass (through 26636972 it was freed roughly two
+//! seconds after the last load), or one record's bytes on a lazy load.
+//! Patching per record inside the hook is the only shape that stays correct
+//! for both. It also means nothing is ever cached across calls.
 //!
 //! ## The live path
 //!
-//! The loader runs once per session (the game's preload pass, ~9 s after
-//! launch, `docs/reference-internals.md` section 16), so an ini change after
-//! that has no record left to intercept. [`reapply`] is the answer: the
-//! callback hands every gather record's vanilla blocks to [`crate::gatherer::remember`]
-//! on the way past, whatever the ini says at the time, and `reapply` (on the
-//! plugin's own thread, after a change) walks those and rewrites the
-//! *parsed* objects to vanilla times the current multiplier. That is the one
-//! place this plugin writes into a game object rather than into bytes the
-//! game has not read yet, so every step of it is checked against what was
-//! remembered before anything is written.
+//! A change to the ini reaches every record the game loads afterwards through
+//! this hook, but not the records that are parsed right now: those keep the
+//! multiplier they were loaded with until they are evicted, which for a node
+//! the player keeps visiting may be never (and after the boot pass parses
+//! the whole table, a later load of any record was not seen at all on
+//! either launch so far). [`reapply`] is the answer for
+//! those: the callback hands every gather record's vanilla blocks to
+//! [`crate::gatherer::remember`] on the way past, whatever the ini says at the
+//! time, and `reapply` (on the plugin's own thread, after a change) walks
+//! those and rewrites the *parsed* objects that are loaded at that moment to
+//! vanilla times the current multiplier; an entry with no object is simply
+//! not loaded and is counted as such, not as a skip. That is the one place
+//! this plugin writes into a game object rather than into bytes the game has
+//! not read yet, so every step of it is checked against what was remembered
+//! before anything is written, and the entry's object pointer and key are
+//! read again right before each record's writes. The game's eviction sweep
+//! runs on its own thread and frees an object whose expiry has passed, so a
+//! (non-dry) pass first **pins** every candidate record
+//! (`desert_core::manager::pin`: stamp the entry's expiry to never, wait
+//! 50 ms, re-read the object pointer) and writes only into the objects that
+//! are still in place afterwards; a record that went away meanwhile is
+//! counted as evicted mid-pass. Seen in game 2026-11-29 on build 26949954
+//! (`97 records rewritten, 197 unchanged, 0 not loaded, 0 skipped; 674
+//! scalars written` for a Foraging change): the pin ran and all 294
+//! candidates were still in place, but no eviction was observed that
+//! session, so the pin has not yet had a sweep to hold against.
 //!
 //! ## The table dump
 //!
-//! `[Harvest] DumpTable=1` (with `DryRun=1`) has the first call copy the
-//! whole buffer - the table body, `size` bytes from the stream's buffer
-//! pointer - and hand it to
-//! the plugin's own thread, which writes it beside the log as
-//! [`crate::gatherer::dump::FILE_NAME`], a diagnostic copy of what the game
-//! loaded (the offline tools read the game's archives). The copy has to be taken here for the same reason the
-//! patch does: the buffer is gone a couple of seconds after the last load.
-//! The decision itself is [`crate::gatherer::dump::dump_decision`], pure and tested
-//! natively; see [`PENDING_DUMP`] for the hand-off.
+//! `[Harvest] DumpTable=1` copies the whole table body out of the stream on
+//! the first call, as it did through 26636972. The 0.17.0 re-target assumed
+//! a 26949954 stream always holds one record and made the first call refuse
+//! in that case (`dump::ONE_RECORD`), pointing at the game's own archive
+//! (`just extract-tables`), which is byte-identical. Both launches of
+//! 2026-11-29 showed the boot streams hold the whole table after all, so
+//! [`first_call`], which decides "whole table" from `size != entry.size`,
+//! takes the copy when the first call is a boot one and `DryRun=1` is set;
+//! the refusal is left for a first call that is a one-record reload. That
+//! has **not been tried in game on this build**, which is what the startup
+//! `[ini] DumpTable=1 with DryRun=1: the table body is copied when the game
+//! loads it at boot (not tried on this build; ...)` line and the setting's
+//! help text say. The decision is
+//! [`crate::gatherer::dump::dump_decision`], pure and tested natively; see
+//! [`PENDING_DUMP`] for the hand-off.
 //!
 //! ## Thread safety
 //!
@@ -131,8 +210,9 @@ use crate::gatherer::remember;
 // the way the auto-loot half uses `crate::hook` (the core module) directly.
 pub use desert_core::hook::{hex, install, Hook};
 
-/// A single record can never be this big; anything larger means the offsets
-/// table is not what we think it is, and we leave the record alone.
+/// A single record can never be this big; anything larger means the manager
+/// entry or the stream is not what we think it is, and we leave the record
+/// alone.
 pub const MAX_RECORD: usize = 4 * 1024 * 1024;
 
 /// Ceiling on `Debug=1` lines for non-gather records. The table holds ~13,875
@@ -153,9 +233,10 @@ static MANAGER: AtomicUsize = AtomicUsize::new(0);
 /// Records the hook was entered for (gather and non-gather alike).
 static RECORDS_SEEN: AtomicU64 = AtomicU64::new(0);
 /// Records whose raw bytes could not be read out of the stream: no layout,
-/// a failed read, a cursor that disagrees with the offsets table, an end that
-/// makes no sense. Records already loaded (the loader's own early-out) are
-/// not counted: nothing is wrong with those.
+/// a failed read, a stream that is neither the one record its manager entry
+/// describes (cursor 0, size the entry's) nor a whole table with the cursor
+/// at the entry's file offset. Records already loaded
+/// (the loader's own early-out) are not counted: nothing is wrong with those.
 static STREAM_UNREAD: AtomicU64 = AtomicU64::new(0);
 /// Records whose raw bytes were read.
 static STREAM_READ: AtomicU64 = AtomicU64::new(0);
@@ -165,15 +246,23 @@ static HEADERS_UNPARSED: AtomicU64 = AtomicU64::new(0);
 static HEADERS_PARSED: AtomicU64 = AtomicU64::new(0);
 /// Records whose key `collect` knows as a gather record.
 static RECORDS_RECOGNISED: AtomicU64 = AtomicU64::new(0);
+/// Records whose parsed header carries a different key than their manager
+/// entry: the stream is not the record the game asked for.
+static KEY_MISMATCHES: AtomicU64 = AtomicU64::new(0);
 /// Gather records whose yields were multiplied (or, in `DryRun`, would have been).
 static RECORDS_PATCHED: AtomicU64 = AtomicU64::new(0);
 /// Individual u64 scalars written.
 static EDITS_WRITTEN: AtomicU64 = AtomicU64::new(0);
 
-/// The "stream cursor is not where the offsets table says" complaint, once.
+/// The `first record stream read: ...` line, which names the shape of the
+/// first stream that was read (one record, or whole table), once.
+static STREAM_SHAPE_LOGGED: AtomicBool = AtomicBool::new(false);
+/// The "stream is neither a one-record nor a whole-table one" complaint, once.
 static CURSOR_MISMATCH_LOGGED: AtomicBool = AtomicBool::new(false);
-/// The "record end does not make sense" complaint, once.
+/// The "record size does not make sense" complaint, once.
 static BAD_END_LOGGED: AtomicBool = AtomicBool::new(false);
+/// The "header key is not the entry's key" complaint, once.
+static KEY_MISMATCH_LOGGED: AtomicBool = AtomicBool::new(false);
 /// One line with the raw manager/stream values the first time the hook fires,
 /// so a log from a new build shows whether the layout still holds.
 static FIRST_CALL_LOGGED: AtomicBool = AtomicBool::new(false);
@@ -253,8 +342,8 @@ pub fn take_pending_dump() -> Option<Vec<u8>> {
 /// buffer is certain to hold the table the game has just read, and taking the
 /// copy there keeps `DumpTable` off the per-record path entirely: after the
 /// first call nothing here is so much as loaded.
-fn take_dump(buf: usize, size: usize) {
-    match dump::dump_decision(LIVE.dump_table(), LIVE.dry_run(), size) {
+fn take_dump(buf: usize, size: usize, whole_table: bool) {
+    match dump::dump_decision(LIVE.dump_table(), LIVE.dry_run(), size, whole_table) {
         DumpDecision::Skip => {}
         DumpDecision::Refuse(why) => crate::log!("[dump] {why}"),
         DumpDecision::Take => {
@@ -284,11 +373,44 @@ fn take_dump(buf: usize, size: usize) {
     }
 }
 
-/// Keys already warned about for a name mismatch. A fixed table of atomics
-/// rather than a `Mutex<HashSet>`: the callback must not take a lock a game
-/// thread could contend on, and 275 gather records fit comfortably.
-const WARN_SLOTS: usize = 256;
-static NAME_WARNED: [AtomicU32; WARN_SLOTS] = [const { AtomicU32::new(0) }; WARN_SLOTS];
+/// A best-effort set of record keys, for "say this once per key". A fixed
+/// table of atomics rather than a `Mutex<HashSet>`: the callback must not take
+/// a lock a game thread could contend on, and 294 gather records fit
+/// comfortably.
+const WARN_SLOTS: usize = 512;
+struct KeySet([AtomicU32; WARN_SLOTS]);
+
+impl KeySet {
+    const fn new() -> Self {
+        KeySet([const { AtomicU32::new(0) }; WARN_SLOTS])
+    }
+
+    /// True the first time this key is passed. A full table simply stops
+    /// reporting rather than growing or blocking.
+    fn first(&self, key: u32) -> bool {
+        if key == 0 {
+            return false;
+        }
+        let start = (key as usize) % WARN_SLOTS;
+        for i in 0..WARN_SLOTS {
+            // `(start + i) % WARN_SLOTS` is always in range; a miss simply
+            // moves on to the next probe, which is what the loop does anyway.
+            let Some(slot) = self.0.get((start + i) % WARN_SLOTS) else { continue };
+            match slot.compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return true,
+                Err(v) if v == key => return false,
+                Err(_) => continue,
+            }
+        }
+        false
+    }
+}
+
+/// Keys already warned about for a name mismatch.
+static NAME_WARNED: KeySet = KeySet::new();
+/// Keys whose patch line has been logged: since 26949954 every eviction is a
+/// reload through the hook, so the line is logged once per key, not per load.
+static PATCH_LOGGED: KeySet = KeySet::new();
 
 /// `(records seen, gather records patched, scalars written)`.
 pub fn counters() -> Counters {
@@ -302,6 +424,7 @@ pub fn counters() -> Counters {
         recognised: r(&RECORDS_RECOGNISED),
         patched: r(&RECORDS_PATCHED),
         written: r(&EDITS_WRITTEN),
+        key_mismatches: r(&KEY_MISMATCHES),
     }
 }
 
@@ -318,15 +441,22 @@ pub struct Counters {
     pub recognised: u64,
     pub patched: u64,
     pub written: u64,
+    pub key_mismatches: u64,
 }
 
 impl Counters {
     /// The `[stat]` line's body.
     pub fn line(&self) -> String {
         format!(
-            "records seen {}, stream unread {}, headers unparsed {}, gather records recognised {}, \
-             patched {}, scalars written {}",
-            self.seen, self.stream_unread, self.headers_unparsed, self.recognised, self.patched, self.written
+            "records seen {}, stream unread {}, headers unparsed {}, key mismatches {}, gather records \
+             recognised {}, patched {}, scalars written {}",
+            self.seen,
+            self.stream_unread,
+            self.headers_unparsed,
+            self.key_mismatches,
+            self.recognised,
+            self.patched,
+            self.written
         )
     }
 }
@@ -365,6 +495,7 @@ fn record_header(bytes: &[u8]) -> Option<gimmick::RecordHeader> {
     let h = gimmick::parse_header(bytes)?;
     if HEADER_SHAPE.set(h.shape).is_ok() {
         let what = match h.shape {
+            HeaderShape::KeyOnly => "key and index first, no name (26949954 shape)",
             HeaderShape::NameFirst => "name first, key after it (26361232 shape)",
             HeaderShape::KeyFirst => "key first (25477059 shape)",
         };
@@ -375,26 +506,6 @@ fn record_header(bytes: &[u8]) -> Option<gimmick::RecordHeader> {
         Some(&s) if s != h.shape => gimmick::parse_header_as(bytes, s),
         _ => Some(h),
     }
-}
-
-/// True the first time this key is passed. Best effort: a full table simply
-/// stops reporting rather than growing or blocking.
-fn first_warning_for(key: u32) -> bool {
-    if key == 0 {
-        return false;
-    }
-    let start = (key as usize) % WARN_SLOTS;
-    for i in 0..WARN_SLOTS {
-        // `(start + i) % WARN_SLOTS` is always in range; a miss simply moves
-        // on to the next probe, which is what the loop does anyway.
-        let Some(slot) = NAME_WARNED.get((start + i) % WARN_SLOTS) else { continue };
-        match slot.compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire) {
-            Ok(_) => return true,
-            Err(v) if v == key => return false,
-            Err(_) => continue,
-        }
-    }
-    false
 }
 
 /// The name `desert_core::collect` has on file for a key.
@@ -439,23 +550,24 @@ pub fn describe_layout(l: &StreamLayout) -> String {
 
 /// The first call's one-off work, on whichever game thread got there first:
 /// settle the stream layout if install time could not (the probe), print the
-/// raw values a log from a new build is read for, and take the table dump.
+/// raw values a log from a new build is read for, and say what became of the
+/// table dump.
 ///
 /// The probe is here because only a live stream can validate a layout, and
 /// here only, so exactly one thread runs it; every other call returns without
 /// touching anything until [`STREAM`] is set, and for good once the probe has
 /// failed.
 fn first_call(mgr: usize, count: usize, idx: usize, stream: usize) {
-    let entry = manager::view_of(mgr).and_then(|(_, entries)| manager::file_offset(entries, idx));
+    let entry = manager::view_of(mgr).and_then(|(_, entries)| manager::entry(entries, idx));
     let layout = match STREAM.get() {
         Some(l) => Some(*l),
         None => probe_layout(stream, entry),
     };
+    let (key, offset, esize) = entry.map_or((0, 0, 0), |e| (e.key, e.file_offset, e.size));
     let Some(l) = layout else {
         crate::log!(
             "[gimmick] first call: mgr=0x{mgr:X} count={count} idx={idx} stream=0x{stream:X} \
-             stream layout unknown entry[idx].file_offset=0x{:X}",
-            entry.unwrap_or(0)
+             stream layout unknown entry[idx] key={key} offset=0x{offset:X} size=0x{esize:X}"
         );
         return;
     };
@@ -464,20 +576,21 @@ fn first_call(mgr: usize, count: usize, idx: usize, stream: usize) {
     let cursor = safe::read::<u32>(stream + l.cursor as usize).unwrap_or(0);
     crate::log!(
         "[gimmick] first call: mgr=0x{mgr:X} count={count} idx={idx} stream=0x{stream:X} \
-         buf=0x{buf:X} size=0x{size:X} cursor=0x{cursor:X} entry[idx].file_offset=0x{:X} ({})",
-        entry.unwrap_or(0),
+         buf=0x{buf:X} size=0x{size:X} cursor=0x{cursor:X} entry[idx] key={key} offset=0x{offset:X} \
+         size=0x{esize:X} ({})",
         describe_layout(&l)
     );
-    // A size that would not read is the 0 above, which the decision
-    // refuses, and a buffer pointer that would not read is a 0 that
-    // `safe::read_into` refuses: neither guesses.
-    take_dump(buf, size as usize);
+    // A stream whose size is the record's own is one record, not the table.
+    // On the first 26949954 launch the first call was a boot whole-table
+    // stream (size 0x103AE31 against an entry of 0x21B), so this is `true`
+    // there and the dump is decided as it was through 26636972.
+    take_dump(buf, size as usize, size != esize || esize == 0);
 }
 
 /// Try every known layout against the live stream and keep the one that
 /// validates; see [`gimmick::choose_layout`]. Logs which won and why, or that
 /// none did, once (it is only reached from [`first_call`]).
-fn probe_layout(stream: usize, entry: Option<u32>) -> Option<StreamLayout> {
+fn probe_layout(stream: usize, entry: Option<manager::Entry>) -> Option<StreamLayout> {
     let readings = StreamLayout::KNOWN.map(|l| StreamReading {
         layout: l,
         buf: safe::read_ptr(stream + l.buf as usize),
@@ -485,7 +598,7 @@ fn probe_layout(stream: usize, entry: Option<u32>) -> Option<StreamLayout> {
         cursor: safe::read::<u32>(stream + l.cursor as usize),
     });
     let chosen = match entry {
-        Some(expected) => gimmick::choose_layout(&readings, expected, dump::MAX_DUMP as u32),
+        Some(e) => gimmick::choose_layout(&readings, e.size),
         None => Err("the manager entry for this record is unreadable".to_string()),
     };
     match chosen {
@@ -506,12 +619,13 @@ fn probe_layout(stream: usize, entry: Option<u32>) -> Option<StreamLayout> {
     }
 }
 
-/// Read the record's raw bytes out of the stream buffer.
+/// Read the record's raw bytes out of the stream buffer, with its manager
+/// entry's key.
 ///
 /// Returns `None` for every reason the record must be left alone: no stream
 /// layout, a read that failed, an index out of range, a record already loaded,
-/// or a manager entry that disagrees with the stream cursor.
-fn record_bytes(mgr: usize, idx: usize, stream: usize) -> Option<(usize, Vec<u8>)> {
+/// or a stream that is neither of the two shapes [`stream_record`] reads.
+fn record_bytes(mgr: usize, idx: usize, stream: usize) -> Option<(usize, Vec<u8>, u32)> {
     // The count comes first and alone, *before* the first-call diagnostic
     // below; the entries array is read after it. Every address is
     // `desert_core::manager`'s: this file computes none.
@@ -531,75 +645,80 @@ fn record_bytes(mgr: usize, idx: usize, stream: usize) -> Option<(usize, Vec<u8>
         return unread();
     }
     let Some((_, entries)) = manager::view_of(mgr) else { return unread() };
-    // The two callers only reach the loader when the entry's object is null.
+    let Some(entry) = manager::entry(entries, idx) else { return unread() };
+    // The accessor only reaches the loader when the entry's object is null.
     // If it is not, the game will not parse anything and a patch would be
-    // pointless (and, since the buffer may hold a different record's bytes,
-    // wrong). Not a failure, so not counted.
-    match manager::slot(entries, idx) {
-        manager::Slot::Empty => {}
-        manager::Slot::Loaded(_) => return None,
-        manager::Slot::Unreadable => return unread(),
+    // pointless. Not a failure, so not counted.
+    if entry.object != 0 {
+        return None;
     }
-    match stream_record(entries, idx, count, stream, layout) {
-        Some(r) => {
+    match stream_record(idx, entry, stream, layout) {
+        Some((at, bytes)) => {
             STREAM_READ.fetch_add(1, Ordering::Relaxed);
-            Some(r)
+            Some((at, bytes, entry.key))
         }
         None => unread(),
     }
 }
 
 /// The record's bytes out of the stream buffer at `layout`, checked against
-/// the manager's entries; `None` (counted as unread by the caller) on any
-/// doubt.
-fn stream_record(
-    entries: usize,
-    idx: usize,
-    count: usize,
-    stream: usize,
-    layout: StreamLayout,
-) -> Option<(usize, Vec<u8>)> {
+/// its manager entry. Either the buffer is that one record (cursor 0, the
+/// stream's size the entry's size) or it is the whole table body with the
+/// cursor at the entry's file offset and the record inside the stream; the
+/// record is the `entry.size` bytes at `buffer + cursor` in both. `None`
+/// (counted as unread by the caller) on any doubt. Until the same-day fix of
+/// 2026-11-29 only the first shape was accepted, and the boot pass of the
+/// first launch was refused whole; the second launch read all 14218 records
+/// through the whole-table arm.
+fn stream_record(idx: usize, entry: manager::Entry, stream: usize, layout: StreamLayout) -> Option<(usize, Vec<u8>)> {
     let buf = safe::read_ptr(stream + layout.buf as usize)?;
-    let size = safe::read::<u32>(stream + layout.size as usize)? as usize;
-    let cursor = safe::read::<u32>(stream + layout.cursor as usize)? as usize;
-    if cursor >= size {
-        return None;
-    }
-
-    // entry[idx].file_offset must be exactly where the stream is parked. If it
-    // is not, our model of the manager is wrong on this build: say so once and
-    // never guess at a record boundary.
-    let expected = manager::file_offset(entries, idx)? as usize;
-    if expected != cursor {
+    let size = safe::read::<u32>(stream + layout.size as usize)?;
+    let cursor = safe::read::<u32>(stream + layout.cursor as usize)?;
+    // Two stream shapes reach the loader on 26949954. Seen in game: at boot
+    // the game parses each table whole, out of one stream over the table
+    // body with the cursor at the record's file offset. Read off the lazy
+    // accessor's code and not yet seen in game: a load on demand (first
+    // access, or after an eviction) gets a stream holding that one record,
+    // cursor 0.
+    let one_record = cursor == 0 && size == entry.size;
+    let whole_table = cursor == entry.file_offset && u64::from(cursor) + u64::from(entry.size) <= u64::from(size);
+    if !one_record && !whole_table {
         if !CURSOR_MISMATCH_LOGGED.swap(true, Ordering::Relaxed) {
             crate::log!(
-                "[gimmick] idx {idx}: stream cursor 0x{cursor:X} != entry[idx].file_offset \
-                 0x{expected:X}; not patching anything (logged once)"
+                "[gimmick] idx {idx}: stream cursor 0x{cursor:X} size 0x{size:X} is neither a one-record \
+                 stream (cursor 0, size 0x{:X}) nor a whole-table one (cursor at entry[idx].offset \
+                 0x{:X}); not patching anything (logged once)",
+                entry.size, entry.file_offset
             );
         }
         return None;
     }
-
-    let end = if idx + 1 < count {
-        manager::file_offset(entries, idx + 1)? as usize
-    } else {
-        size
-    };
-    if !(cursor < end && end <= size && end - cursor <= MAX_RECORD) {
+    if !STREAM_SHAPE_LOGGED.swap(true, Ordering::Relaxed) {
+        crate::log!(
+            "[gimmick] first record stream read: {} (idx {idx}, cursor 0x{cursor:X}, stream size 0x{size:X}, \
+             record size 0x{:X})",
+            if one_record { "one record per load" } else { "whole table, cursor at the record's offset" },
+            entry.size
+        );
+    }
+    let buf = if buf == 0 { 0 } else { buf.checked_add(cursor as usize)? };
+    let size = entry.size as usize;
+    if size == 0 || size > MAX_RECORD || buf == 0 {
         if !BAD_END_LOGGED.swap(true, Ordering::Relaxed) {
             crate::log!(
-                "[gimmick] idx {idx}: record end 0x{end:X} not in (0x{cursor:X}, 0x{size:X}]; \
+                "[gimmick] idx {idx}: record size 0x{size:X} at 0x{buf:X} not in (0, 0x{MAX_RECORD:X}]; \
                  not patching this record (logged once)"
             );
         }
         return None;
     }
-
-    let mut bytes = vec![0u8; end - cursor];
-    if !safe::read_into(buf + cursor, &mut bytes) {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size).ok()?;
+    bytes.resize(size, 0);
+    if !safe::read_into(buf, &mut bytes) {
         return None;
     }
-    Some((buf + cursor, bytes))
+    Some((buf, bytes))
 }
 
 /// Installed on `FUN_140385cd0`. Runs before the deserializer, on a game thread.
@@ -620,19 +739,32 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     // address is ever seen. `reapply` needs it after the load pass is over.
     MANAGER.store(mgr, Ordering::Relaxed);
 
-    let Some((at, bytes)) = record_bytes(mgr, idx, stream) else { return };
+    let Some((at, bytes, entry_key)) = record_bytes(mgr, idx, stream) else { return };
     let Some(header) = record_header(&bytes) else {
         HEADERS_UNPARSED.fetch_add(1, Ordering::Relaxed);
         return;
     };
     HEADERS_PARSED.fetch_add(1, Ordering::Relaxed);
+    // The cheap identity check the key-first prefix allows, in either stream
+    // shape: the record read is the one the game asked for.
+    if header.key != entry_key {
+        KEY_MISMATCHES.fetch_add(1, Ordering::Relaxed);
+        if !KEY_MISMATCH_LOGGED.swap(true, Ordering::Relaxed) {
+            crate::log!(
+                "[gimmick] idx {idx}: record key {} != entry[idx] key {entry_key}; not patching it \
+                 (logged once)",
+                header.key
+            );
+        }
+        return;
+    }
+    // The record carries no name since 26949954; the collect table's is the
+    // one every line names it by.
+    let name = if header.name.is_empty() { table_name(header.key).unwrap_or("?") } else { header.name.as_str() };
 
     let Some(family) = collect::family_by_key(header.key) else {
         if LIVE.debug() && DEBUG_LINES.fetch_add(1, Ordering::Relaxed) < DEBUG_CAP {
-            crate::log!(
-                "[gimmick] idx {idx} key {} {:?}: not a gather record",
-                header.key, header.name
-            );
+            crate::log!("[gimmick] idx {idx} key {}: not a gather record", header.key);
         }
         return;
     };
@@ -640,8 +772,8 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
 
     // A key whose name moved means the table was regenerated under us. Worth
     // knowing, but the key is what identifies the record, so carry on.
-    if let Some(expected) = table_name(header.key) {
-        if !expected.eq_ignore_ascii_case(&header.name) && first_warning_for(header.key) {
+    if let Some(expected) = table_name(header.key).filter(|_| !header.name.is_empty()) {
+        if !expected.eq_ignore_ascii_case(&header.name) && NAME_WARNED.first(header.key) {
             crate::log!(
                 "[gimmick] key {}: collect table says {expected:?}, the game says {:?}; continuing",
                 header.key, header.name
@@ -650,10 +782,11 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     }
 
     // Before any gate, and for every gather record: these bytes are the only
-    // place the vanilla yields exist, they are freed a couple of seconds after
-    // the load pass, and `reapply` cannot scale a number it never saw. That
-    // holds even at `Enabled=0` and 1x - both of those can be turned up later,
-    // and this is the only chance to record what to turn up from.
+    // place the vanilla yields exist, and `reapply` cannot scale a number it
+    // never saw. That holds even at `Enabled=0` and 1x - both of those can be
+    // turned up later, and this is the only chance to record what to turn up
+    // from. Every reload of an evicted record lands here again with the same
+    // vanilla bytes, and `remember` rewrites its one slot in place.
     remember::remember(header.key, idx as u16, &gimmick::output_blocks(&bytes));
 
     // `Enabled=0` writes nothing. The reads above already happened; they cost
@@ -673,23 +806,26 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
 
     let edits = gimmick::multiply(&bytes, mult);
     if edits.is_empty() {
-        crate::log!(
-            "[gimmick] {} (key {}, {family:?}) x{mult}: no output lists",
-            header.name, header.key
-        );
+        if PATCH_LOGGED.first(header.key) {
+            crate::log!("[gimmick] {name} (key {}, {family:?}) x{mult}: no output lists", header.key);
+        }
         return;
     }
     let blocks = edits.len().div_ceil(2);
     let detail = describe(&edits);
 
+    // Once per key, or every load under `Debug=1`: an evicted record is
+    // reloaded through here every time the game wants it again.
+    let say = PATCH_LOGGED.first(header.key) || LIVE.debug();
     if LIVE.dry_run() {
         RECORDS_PATCHED.fetch_add(1, Ordering::Relaxed);
-        crate::log!(
-            "[dry] {} key={} {family:?} x{mult} blocks={blocks} would write {}: {detail}",
-            header.name,
-            header.key,
-            edits.len()
-        );
+        if say {
+            crate::log!(
+                "[dry] {name} key={} {family:?} x{mult} blocks={blocks} would write {}: {detail}",
+                header.key,
+                edits.len()
+            );
+        }
         return;
     }
 
@@ -701,12 +837,13 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     }
     RECORDS_PATCHED.fetch_add(1, Ordering::Relaxed);
     EDITS_WRITTEN.fetch_add(applied as u64, Ordering::Relaxed);
-    crate::log!(
-        "[gimmick] {} key={} {family:?} x{mult} blocks={blocks} applied {applied}/{}: {detail}",
-        header.name,
-        header.key,
-        edits.len()
-    );
+    if say {
+        crate::log!(
+            "[gimmick] {name} key={} {family:?} x{mult} blocks={blocks} applied {applied}/{}: {detail}",
+            header.key,
+            edits.len()
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -721,8 +858,9 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
 /// one first.
 ///
 /// ```text
-/// mgr+0x08    u32   record_count            (mgr+0x28 since 26636972)
-/// mgr+0x58    ptr   array of record pointers (entries+idx*24+8 since 26636972)
+/// mgr+0x08    u32   record_count            (mgr+0x28 on 26636972, +0x20 since 26949954)
+/// mgr+0x58    ptr   array of record pointers (entries+idx*24+8 on 26636972,
+///                   entries+idx*48+0x20 since 26949954)
 /// rec+0x08    u32   key, the same one the raw record header carries
 /// rec+0x278   ptr   output list data: entries of 16 bytes
 /// rec+0x280   u32   entry count
@@ -759,7 +897,9 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
 //   `+5`, a pad.
 //
 // On 26361232 the key is no longer at `+0x08` on any remembered record, so the
-// layout is probed once per session by [`parsed_layout`].
+// layout is probed once per session by [`parsed_layout`]; on 26949954 it is at
+// `+0x08` again and the block's scalars moved (`gimmick::ParsedLayout::LAZY`,
+// derived offline, confirmed in game 2026-11-29).
 ///
 /// The parsed record layout this session's re-apply passes use, probed on the
 /// first pass that has a manager and loaded remembered records.
@@ -964,6 +1104,9 @@ pub struct Outcome {
     pub rewritten: usize,
     /// Records already carrying exactly the wanted numbers.
     pub unchanged: usize,
+    /// Remembered records not loaded right now (evicted, or not asked for
+    /// yet): not a skip, the hook multiplies them at their next load.
+    pub not_loaded: usize,
     /// Records nothing was attempted on; the sum of the five reasons below.
     pub skipped: usize,
     /// `u64` yields written (would have been, in DryRun).
@@ -973,10 +1116,16 @@ pub struct Outcome {
 
     /// The remembered index is past the manager's record count.
     pub skip_index: usize,
-    /// The record's slot is still null: the game never loaded it.
+    /// Unused since 26949954, where a null slot is [`Self::not_loaded`]; kept
+    /// so the warning's reasons read the same.
     pub skip_unloaded: usize,
-    /// The object at that slot carries a different key than we remembered.
+    /// The entry or the object at that slot carries a different key than we
+    /// remembered.
     pub skip_key: usize,
+    /// The record was not in place after the pin (loaded after it, or
+    /// evicted during its wait), or the entry's object pointer or key changed
+    /// between the checks and the write.
+    pub skip_moved: usize,
     /// The parsed list has a different number of entries than the raw record had.
     pub skip_count: usize,
     /// The record has no output list pointer at all.
@@ -1010,12 +1159,14 @@ impl Outcome {
             visited: 0,
             rewritten: 0,
             unchanged: 0,
+            not_loaded: 0,
             skipped: 0,
             scalars: 0,
             blocks_skipped: 0,
             skip_index: 0,
             skip_unloaded: 0,
             skip_key: 0,
+            skip_moved: 0,
             skip_count: 0,
             skip_list: 0,
             skip_read: 0,
@@ -1027,19 +1178,21 @@ impl Outcome {
         }
     }
 
-    /// `"82 records rewritten, 193 unchanged, 0 skipped; 644 scalars written"`.
+    /// `"82 records rewritten, 193 unchanged, 19 not loaded, 0 skipped; 644
+    /// scalars written"`.
     pub fn summary(&self) -> String {
         format!(
-            "{} records rewritten, {} unchanged, {} skipped; {} scalars written",
-            self.rewritten, self.unchanged, self.skipped, self.scalars
+            "{} records rewritten, {} unchanged, {} not loaded, {} skipped; {} scalars written",
+            self.rewritten, self.unchanged, self.not_loaded, self.skipped, self.scalars
         )
     }
 
     /// The reasons anything was skipped, or `None` when nothing was.
     ///
     /// This is the line that says a game update moved the parsed layout: in a
-    /// healthy session every remembered record is loaded, keyed and shaped
-    /// exactly as it was on disk, so nothing is skipped at all.
+    /// healthy session every remembered record that is loaded is keyed and
+    /// shaped exactly as it was on disk, so nothing is skipped at all. Records
+    /// not loaded are not skips (every table is lazy since 26949954).
     pub fn warning(&self) -> Option<String> {
         if self.manager_unreadable {
             return Some("the record manager is unreadable; nothing was re-applied".to_string());
@@ -1059,6 +1212,7 @@ impl Outcome {
             (self.skip_index, "index past the record count"),
             (self.skip_unloaded, "not loaded"),
             (self.skip_key, "key mismatch"),
+            (self.skip_moved, "evicted or reloaded mid-pass"),
             (self.skip_count, "block count mismatch"),
             (self.skip_list, "no output list"),
             (self.skip_read, "unreadable record"),
@@ -1152,7 +1306,27 @@ pub fn reapply() -> Outcome {
         return out;
     };
 
-    for rec in remember::snapshot() {
+    // Pin the loaded remembered records before anything is written into
+    // them, so the eviction sweep cannot free one mid-write; only the objects
+    // still in place after the pin's wait are written below. A dry pass
+    // writes nothing, so it pins nothing.
+    let remembered = remember::snapshot();
+    let pinned: std::collections::HashSet<(usize, usize)> = if dry {
+        std::collections::HashSet::new()
+    } else {
+        let candidates: Vec<(usize, usize)> = remembered
+            .iter()
+            .map(|r| r.idx as usize)
+            .filter(|&idx| idx < count)
+            .filter_map(|idx| match manager::slot(entries, idx) {
+                manager::Slot::Loaded(obj) => Some((idx, obj)),
+                _ => None,
+            })
+            .collect();
+        manager::pin(entries, &candidates).into_iter().collect()
+    };
+
+    for rec in remembered {
         out.visited += 1;
         let idx = rec.idx as usize;
         if idx >= count {
@@ -1160,15 +1334,30 @@ pub fn reapply() -> Outcome {
             out.skip_index += 1;
             continue;
         }
-        // Read, null, `plausible`, charged to two counters. `manager::slot` is
-        // where `desert_dispatch` walks its managers through as well.
+        // The entry's own key first: it is there loaded or not, and a
+        // different one means the index no longer names the record.
+        match manager::key(entries, idx) {
+            Some(k) if k == rec.key => {}
+            Some(_) => {
+                out.skipped += 1;
+                out.skip_key += 1;
+                continue;
+            }
+            None => {
+                out.skipped += 1;
+                out.skip_read += 1;
+                continue;
+            }
+        }
+        // Read, null, `plausible`. `manager::slot` is where `desert_dispatch`
+        // walks its managers through as well.
         let obj = match manager::slot(entries, idx) {
             manager::Slot::Loaded(p) => p,
             manager::Slot::Empty => {
-                // The slot was never filled: the lazy loader will fill it
-                // through the hook, which applies the current multiplier itself.
-                out.skipped += 1;
-                out.skip_unloaded += 1;
+                // Not loaded right now (not yet, or evicted): the loader will
+                // fill it through the hook, which applies the current
+                // multiplier itself. Not a skip.
+                out.not_loaded += 1;
                 continue;
             }
             manager::Slot::Unreadable => {
@@ -1177,6 +1366,13 @@ pub fn reapply() -> Outcome {
                 continue;
             }
         };
+        // Loaded after the pin, or evicted during its wait: not pinned, so
+        // not written this pass (the hook multiplies a record loaded later).
+        if !dry && !pinned.contains(&(idx, obj)) {
+            out.skipped += 1;
+            out.skip_moved += 1;
+            continue;
+        }
         match safe::read::<u32>(obj + layout.key) {
             Some(k) if k == rec.key => {}
             Some(_) => {
@@ -1281,6 +1477,15 @@ pub fn reapply() -> Outcome {
             }
             if cur_min == want_min && cur_max == want_max {
                 continue;
+            }
+            // The object is pinned (see above), so the sweep will not free
+            // it; read the entry again anyway and write only if it still
+            // holds the same object for the same key, which is the check
+            // that a record was not replaced since the pin.
+            if !dry && (manager::record(entries, idx) != Some(obj) || manager::key(entries, idx) != Some(rec.key)) {
+                out.blocks_skipped += 1;
+                out.skip_moved += 1;
+                break;
             }
             if !dry {
                 // Both writes are attempted: the pair was just read, so a

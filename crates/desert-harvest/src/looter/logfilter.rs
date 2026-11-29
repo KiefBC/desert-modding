@@ -26,11 +26,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 use crate::looter::config::{Config, LOOT_LOG_TIER_RANGE};
 
-/// `itemType`, `u8`, in a parsed `ItemInfo` record (26361232,
-/// `analysis/field-offsets-26361232.md`).
-pub const ITEM_TYPE_OFF: usize = 0x37;
-/// `itemTier`, `u8`, in a parsed `ItemInfo` record (26361232).
-pub const ITEM_TIER_OFF: usize = 0x39;
+/// `itemType`, `u8`, in a parsed `ItemInfo` record. `+0x38` on 26949954
+/// (`analysis/field-offsets-26949954.md`, off the deserializer; the item-log
+/// builder agrees, testing this byte against the currency type with `cmp byte
+/// [rcx+0x38],0x20` at `+0x121E314`). `+0x37` on 26361232 through 26636972.
+pub const ITEM_TYPE_OFF: usize = 0x38;
+/// `itemTier`, `u8`, in a parsed `ItemInfo` record. `+0x3A` on 26949954 (the
+/// same table: one new byte in front of `itemType` moved both); `+0x39`
+/// through 26636972.
+pub const ITEM_TIER_OFF: usize = 0x3A;
 
 /// `ItemInfo.itemType` of the currency group (Copper, Camp Funds, ...).
 pub const MONEY_ITEM_TYPE: u8 = 32;

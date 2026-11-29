@@ -36,14 +36,19 @@ fn headers_are_the_expected_shape() {
     assert_eq!(pe.sections.len(), 12);
 
     // DO NOT select a section by its name. This exe's section names are
-    // scrambled, and scrambled differently on every build. Build 26636972:
+    // scrambled, and scrambled differently on every build. Build 26949954:
     //
-    //   .reloc .00cfg .sxdata .debug$P .tls$ .srdata .ecode .data1 .sbss
-    //   .xcode .trace .rodata
+    //   .srdata .sdata .bss .tls .impdata .rdata .tls$ .reloc .ecode .xpdata
+    //   .data1 .data2
     //
-    // and the 90 MB first one holding the code is the one called `.reloc`.
-    // `.data1` is the 200 MB one that is not where the functions start, and
-    // the exception directory (data directory 3) is the whole of `.rodata`.
+    // and the 90 MB first one holding the code is the one called `.srdata`.
+    // `.reloc` is the 200 MB one that is not where the functions start, and
+    // the exception directory (data directory 3) is the whole of `.data2`.
+    //
+    // 26636972, the build it replaced, was `.reloc .00cfg .sxdata .debug$P
+    // .tls$ .srdata .ecode .data1 .sbss .xcode .trace .rodata`: the code in
+    // `.reloc`, the 200 MB one `.data1`, and the exception directory the
+    // whole of `.rodata`.
     //
     // 26480954, the build it replaced, was `.text1 .arch .rodata .sdata
     // .edata .tls .ecode .tls$ .rsrc .reloc .xpdata .shared`: the code in
@@ -87,31 +92,34 @@ fn headers_are_the_expected_shape() {
     assert_eq!(
         names,
         [
-            ".reloc", ".00cfg", ".sxdata", ".debug$P", ".tls$", ".srdata", ".ecode", ".data1", ".sbss",
-            ".xcode", ".trace", ".rodata",
+            ".srdata", ".sdata", ".bss", ".tls", ".impdata", ".rdata", ".tls$", ".reloc", ".ecode",
+            ".xpdata", ".data1", ".data2",
         ],
         "the section names moved again - a game update, not a parser bug"
     );
-    // `get_pos` (RVA 0x199F370 on 26636972, 0x19399B0 on 26480954, 0x1938D70
-    // on 26423880, 0x19375C0 on 26361232, 0x1937610 on 26356046 as on
-    // 26345091, see tests/dis_cli.rs) is code, in the section that happens to
-    // be called `.reloc` this build (`.text1` on 26480954, `.rsrc` on
-    // 26423880, `.sxdata` on 26361232, `.xtext` on 26356046).
-    let get_pos = 0x199_F370;
+    // `get_pos` (RVA 0x1A36070 on 26949954, 0x199F370 on 26636972, 0x19399B0
+    // on 26480954, 0x1938D70 on 26423880, 0x19375C0 on 26361232, 0x1937610 on
+    // 26356046 as on 26345091, see tests/dis_cli.rs) is code, in the section
+    // that happens to be called `.srdata` this build (`.reloc` on 26636972,
+    // `.text1` on 26480954, `.rsrc` on 26423880, `.sxdata` on 26361232,
+    // `.xtext` on 26356046).
+    let get_pos = 0x1A3_6070;
     let holding = pe.section_of(get_pos).expect("get_pos is in no section");
-    assert_eq!(holding.name, ".reloc");
+    assert_eq!(holding.name, ".srdata");
     assert_eq!(holding.virtual_address, 0x1000);
 
     // The exception directory, found by index and never by name.
     let x = pe.exception_directory().expect("the exe has an exception directory");
+    // 26636972: (0x1420_D000, 0x2D_B358) in `.rodata`, SizeOfImage
+    // 0x144E_9000, timestamp 0x6AF5_D198, (249_586, 51_340) functions.
     // 26480954: (0x139E_B000, 0x2D_8C4C) in `.shared`, SizeOfImage
     // 0x13CC_4000, timestamp 0x6AED_2E85, (248_753, 51_092) functions.
-    assert_eq!((x.rva, x.size), (0x1420_D000, 0x2D_B358));
-    assert_eq!(pe.section_of(x.rva).map(|s| s.name.as_str()), Some(".rodata"));
-    assert_eq!(pe.size_of_image(), 0x144E_9000);
-    assert_eq!(pe.timestamp(), 0x6AF5_D198);
+    assert_eq!((x.rva, x.size), (0x13A2_3000, 0x2E_19E8));
+    assert_eq!(pe.section_of(x.rva).map(|s| s.name.as_str()), Some(".data2"));
+    assert_eq!(pe.size_of_image(), 0x13D0_5000);
+    assert_eq!(pe.timestamp(), 0x6B07_E5E9);
     let funcs = desert_tools::funcs::FunctionTable::from_image(&pe.image(), x.rva, x.size).unwrap();
-    assert_eq!((funcs.len(), funcs.chained), (249_586, 51_340));
+    assert_eq!((funcs.len(), funcs.chained), (251_774, 51_847));
     let (_, root) = funcs.containing(get_pos + 0x20).expect("get_pos has a RUNTIME_FUNCTION");
     assert_eq!(root.begin, get_pos);
     assert!(pe.size_of_image as usize > data.len() / 2);

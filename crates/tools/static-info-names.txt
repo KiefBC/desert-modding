@@ -15,6 +15,11 @@
 # itemmeshgroupinfo, LightDataInfo, TextGuideInfo/textguideInfo: eight names, none
 # of them in the archive any more) and two arrived (the block at the end), so
 # 221 - 8 + 4 = 217 names.
+# 2026-11-29, build 26949954: five names occur nowhere in the exe any more, not
+# even as a substring (DialogSetInfo/dialogsetinfo, FactionEventProcessInfo,
+# FrameEventAttrGroupInfo, RecoverableLostItemInfo; `frameeventattrgroupinfo`
+# left the archive too, 135 tables where there were 136), so 212 names. On this build the lazy accessors pass 139 of the names; the
+# rest are read by whole-table accessors the census does not walk.
 
 AIActionAttributeInfo
 AIDialogStringInfo
@@ -48,7 +53,6 @@ CraftToolInfo
 DailyRoutineInfo
 DetectInfo
 DetectReactionInfo
-DialogSetInfo
 DialogVoiceInfo
 DropSetInfo
 DyeColorGroupInfo
@@ -57,7 +61,6 @@ ElementalMaterialInfo
 EntitlementInfo
 EquipInfo
 EquipTypeInfo
-FactionEventProcessInfo
 FactionGroup
 FactionGroupInfo
 FactionInfo
@@ -74,7 +77,6 @@ FieldInfo
 FieldLevelNameTableInfo
 FieldReviveInfo
 FormationInfo
-FrameEventAttrGroupInfo
 GameAdviceGroupInfo
 GameAdviceInfo
 GameEventHandlerInfo
@@ -130,7 +132,6 @@ QuestGroupInfo
 QuestInfo
 QuickSlotInfo
 QuickTimeEventInfo
-RecoverableLostItemInfo
 RegionInfo
 RelationInfo
 ReserveSlotInfo
@@ -175,7 +176,6 @@ charactergroupinfo
 characterinfo
 conditioninfo
 detectinfo
-dialogsetinfo
 dialogvoiceinfo
 dropsetinfo
 dyecolorgroupinfo

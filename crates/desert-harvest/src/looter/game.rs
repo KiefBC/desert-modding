@@ -35,38 +35,51 @@ pub const LOOT_GRANT_SIG: &str = "loot_grant";
 /// the same five callers in three functions (two, one, two) as the evidence
 /// export records for that build. `+0x2E1F340` on the 26356046 hotfix and
 /// `+0x2E1F2F0` on 26361232, `+0x2E24BA0` on 26423880, `+0x2E25810` on
-/// 26480954 and `+0x2E8CFC0` on 26636972.
+/// 26480954, `+0x2E8CFC0` on 26636972 and `+0x2FD5670` on 26949954.
 ///
 /// Build 26636972 dropped the `mov [rsp+0x10],rdx` spill again (the prologue
 /// is the 25477059 one, two spills then the pushes) and the 26480954 pattern
 /// died on it; identity on 26636972: the same body opening, the same five
 /// callers in three functions (two, one, two). Was
 /// `+0x2B84650` on 25477059 and `+0x2AB6F20` on 25246367.
-pub const LOOT_GRANT_PATTERN: &str = "48 89 5C 24 08 4C 89 4C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B F9 4C 8B E2 4C 8B E9";
+///
+/// Build 26949954 put the `rdx` spill back, now third (`rbx`, `r9`, `rdx`),
+/// and moved the arguments to `r13`/`r12`/`r15` (`&out`, `&mask`, the
+/// component), which killed the 26636972 pattern. Identity on 26949954: the
+/// body still opens `movzx ecx,r8b; test r8b,r8b` and walks `comp+0x58`/`+0x60`
+/// and `comp+0x48`/`+0x50`, its size is 0x7C0, and it has the same five
+/// callers in three functions (two, one, two).
+pub const LOOT_GRANT_PATTERN: &str = "48 89 5C 24 08 4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B E9 4C 8B E2 4C 8B F9";
 
 /// The name [`SIGNATURES`] gives the HUD item-log line builder, so
 /// [`crate::looter::itemlog`] and the table cannot come to spell it differently.
 pub const ITEM_LOG_SIG: &str = "item_log";
 
 /// The HUD side item log's line builder, `(this, const Grant*, u16 source,
-/// ...)`, RVA `0x116A5B0` on 26361232 (`0x116B800` on 26423880, `0x116BFB0` on 26480954, `0x11A43C0` on 26636972), reached only through a `jmp` thunk in
+/// ...)`, RVA `0x116A5B0` on 26361232 (`0x116B800` on 26423880, `0x116BFB0` on 26480954, `0x11A43C0` on 26636972, `0x121E290` on 26949954), reached only through a `jmp` thunk in
 /// the UI notification manager's handler table. Found in game 2026-11-03: the
 /// only `ItemLogData` builder that fired on pickups. Named separately because
 /// `crate::looter::itemlog` holds its stolen bytes to being a literal prefix
 /// of it.
 ///
 /// It runs on into the body because the prologue alone is shared: the four
-/// argument moves (`movzx edi,r9w; movzx r15d,r8w; mov r13,rdx; mov
+/// argument moves (`movzx edi,r9w; movzx r14d,r8w; mov r13,rdx; mov
 /// r12,rcx`), the stack-flag early-out (`cmp byte [rsp+..],0; jne`) and the
 /// `source` switch's first two cases (`sub r9d,7; je`, `sub r9d,0x11; je`),
 /// which are what make it this function. The frame size, the flag's stack
 /// offset and the branch displacements are wildcarded.
 ///
 /// Build 26636972 reordered the spills (`rbx, rsi, rdi, rcx`, then `push rbp`
-/// and `mov rbp,rsp`), so the flag is read `[rbp+d8]` and the grant's `u16`
-/// index (`movzx eax,[rdx+8]`, the `GRANT_INDEX` the hook reads) is now loaded
-/// before the switch; the pattern carries both.
-pub const ITEM_LOG_PATTERN: &str = "48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 48 89 4C 24 08 55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC ?? 41 0F B7 F9 45 0F B7 F8 4C 8B EA 4C 8B E1 80 7D ?? 00 0F 85 ?? ?? ?? ?? 0F B7 42 08 66 89 45 ?? 45 8B CF 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84";
+/// and `mov rbp,rsp`), so the flag was read `[rbp+d8]` and the grant's `u16`
+/// index (`movzx eax,[rdx+8]`, the `GRANT_INDEX` the hook reads) was loaded
+/// before the switch.
+///
+/// Build 26949954 went back to no frame pointer: the spills are `rbx, rbp,
+/// rsi, rcx`, the pushes start at `rdi`, the `source` lands in `r14w` (not
+/// `r15w`), the flag is read `[rsp+d32]` and the index load is back inside
+/// the switch (`movzx edx,word [rdx+8]` at +0x66, straight into the
+/// `iteminfo` getter).
+pub const ITEM_LOG_PATTERN: &str = "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 48 89 4C 24 08 57 41 54 41 55 41 56 41 57 48 83 EC ?? 41 0F B7 F9 45 0F B7 F0 4C 8B EA 4C 8B E1 80 BC 24 ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 45 8B CE 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84";
 
 /// The `enqueue` signature, named separately because `crate::looter::entry`
 /// holds its stolen bytes to being a literal prefix of it. Function start,
@@ -79,22 +92,25 @@ pub const ENQUEUE_PATTERN: &str =
     "48 89 5C 24 08 48 89 74 24 20 57 48 83 EC 20 48 8B ?? 38 65 48 8B 04 25 58 00 00 00";
 
 /// The `own_check_site` signature: `mov rcx,[rcx+0x120]; call steal_check;
-/// test al,al; je +4; mov bl,2`. Named separately because
+/// test al,al; je +6; mov byte [rbp+d8],2`. Named separately because
 /// [`OWN_CHECK_LAYOUT`] describes it and `crate::looter::events::resolve`
 /// reads it through that layout.
 ///
 /// RVA `0x2D35585` on 26345091 (`0x2D358B5` on 26356046, `0x2D35865` on 26361232,
-/// `0x2D3B0A5` on 26423880, `0x2D3BD15` on 26480954, `0x2DA26DA` on 26636972),
-/// inside the function at `0x2D35230` (`0x2D35510` on 26361232, `0x2D3AD50` on
-/// 26423880, `0x2D3B9C0` on 26480954, `0x2DA2380` on 26636972) that calls the
-/// steal check twice, as `FUN_1429db730` did on 25116796. The steal check itself
-/// (`0x2801700`; `0x2801A10` on 26356046, `0x28019C0` on 26361232, `0x2805550`
-/// on 26423880, `0x28061C0` on 26480954, `0x2865990` on 26636972) has nine
-/// callers in every build, in the same address order; this is the seventh.
-/// `mov bl,2` became `mov dil,2` (`74 05 40 B7 02`) on 26345091, which killed
-/// the pattern once, and went back to `mov bl,2` (`74 04 B3 02`) on 26636972,
-/// which killed it again; the 26480954 form hits nowhere on 26636972.
-pub const OWN_CHECK_PATTERN: &str = "48 8B 89 20 01 00 00 E8 ?? ?? ?? ?? 84 C0 74 04 B3 02";
+/// `0x2D3B0A5` on 26423880, `0x2D3BD15` on 26480954, `0x2DA26DA` on 26636972,
+/// `0x2EE4D39` on 26949954), inside the function at `0x2D35230` (`0x2D35510`
+/// on 26361232, `0x2D3AD50` on 26423880, `0x2D3B9C0` on 26480954, `0x2DA2380`
+/// on 26636972, `0x2EE4980` on 26949954) that calls the steal check twice, as
+/// `FUN_1429db730` did on 25116796. The steal check itself (`0x2801700`;
+/// `0x2801A10` on 26356046, `0x28019C0` on 26361232, `0x2805550` on 26423880,
+/// `0x28061C0` on 26480954, `0x2865990` on 26636972, `0x298A880` on 26949954)
+/// has nine callers in every build, in the same address order; this is the
+/// seventh. The result store is what each build moves: `mov bl,2` through
+/// 25477059, `mov dil,2` (`74 05 40 B7 02`) on 26345091 through 26480954,
+/// `mov bl,2` (`74 04 B3 02`) again on 26636972, and a stack byte
+/// (`74 06 C6 45 68 02`, the disp8 wildcarded) on 26949954. Each change killed
+/// the pattern; the `lea r9,[rip+ctx]` is still 0xE before the hit.
+pub const OWN_CHECK_PATTERN: &str = "48 8B 89 20 01 00 00 E8 ?? ?? ?? ?? 84 C0 74 06 C6 45 ?? 02";
 
 /// Where things are inside an [`OWN_CHECK_PATTERN`] hit.
 pub struct OwnCheckLayout {
@@ -413,7 +429,9 @@ pub fn survey(m: &MainModule, w: &World, range: f32, max_lines: usize, debug: bo
                             .map(|sl| {
                                 let rec = crate::looter::tables::item_record(m, sl.item_index);
                                 let key = rec.and_then(crate::looter::tables::item_record_key).unwrap_or(0);
-                                let name = rec.and_then(crate::looter::tables::item_record_name).unwrap_or_else(|| "?".into());
+                                let name = crate::looter::tables::item_name(m, sl.item_index)
+                                    .or_else(|| rec.and_then(crate::looter::tables::item_record_name))
+                                    .unwrap_or_else(|| "?".into());
                                 let tab = rec.and_then(crate::looter::tables::item_record_tab).unwrap_or(-2);
                                 format!("[{}] {name} key={key} x{} tab={tab}", sl.slot, sl.count)
                             })
@@ -1579,7 +1597,9 @@ pub fn dump_item_records(m: &MainModule, tabs: &[actors::InventoryTab], bag: &[a
     }
     for (label, sl) in picks {
         let Some(rec) = crate::looter::tables::item_record(m, sl.item_index) else { continue };
-        let name = crate::looter::tables::item_record_name(rec).unwrap_or_else(|| "?".into());
+        let name = crate::looter::tables::item_name(m, sl.item_index)
+            .or_else(|| crate::looter::tables::item_record_name(rec))
+            .unwrap_or_else(|| "?".into());
         crate::log!("[itemrec] {label} slot {} {name} x{} rec=0x{rec:X} idx={}", sl.slot, sl.count, sl.item_index);
         for line in 0..(0x480 / 32) {
             crate::log!("[itemrec]   +0x{:03X}: {}", line * 32, hexascii(rec + line * 32, 32));

@@ -22,6 +22,7 @@ pub struct Counts {
 pub fn dropset_table_rs(
     rows: &[Row],
     refused: &[(u32, Group, String)],
+    dispatch_keys: &[u32],
     names: &HashMap<u32, String>,
     c: &Counts,
     build: &str,
@@ -74,10 +75,19 @@ pub fn dropset_table_rs(
         "//! 26361232 and 26423880 and shared none of these rows; repeat that query after an".into(),
         "//! update.".into(),
         "//!".into(),
-        "//! Each row carries what the plugin checks the parsed row against before it".into(),
-        "//! writes: the record index the manager files it under (the archive header's".into(),
-        "//! order), the declared entry count, and `sum(min + max)` over its item".into(),
-        "//! entries (kind 0), the only entries either lever multiplies.".into(),
+        "//! Each row carries what the plugin checks the row against before it writes:".into(),
+        "//! the record index the manager files it under (the archive header's order),".into(),
+        "//! the declared entry count, and `sum(min + max)` over its item entries (kind".into(),
+        "//! 0), the only entries either lever multiplies.".into(),
+        "//!".into(),
+        format!(
+            "//! [`DISPATCH_REWARD_KEYS`]: the {} rows a dispatch operation's `rewardDropSetInfo`",
+            dispatch_keys.len()
+        ),
+        "//! or `rewardDropMoney` names, the rows `[Dispatch] Rewards` multiplies. Static".into(),
+        "//! because since 26949954 a row is parsed at the moment it is rolled and patched".into(),
+        "//! by the loader hook, before any faction node naming it need be loaded. No key".into(),
+        "//! is in both that list and [`ROWS`].".into(),
         "".into(),
         "/// Which lever a row belongs to.".into(),
         "#[derive(Clone, Copy, Debug, PartialEq, Eq)]".into(),
@@ -105,10 +115,10 @@ pub fn dropset_table_rs(
         "    /// The `dropsetinfo` key.".into(),
         "    pub key: u32,".into(),
         "    /// The record index: the row's position in the archive header, which is".into(),
-        "    /// the manager's `+0x58` slot the parsed row is filed under.".into(),
+        "    /// the manager index the row is loaded under (and its record prefix).".into(),
         "    pub index: u16,".into(),
         "    pub group: RowGroup,".into(),
-        "    /// The declared entry count, the parsed row's `+0x28`.".into(),
+        "    /// The declared entry count (absent entries included).".into(),
         "    pub entries: u16,".into(),
         "    /// `sum(min + max)` over the item (kind 0) entries, vanilla.".into(),
         "    pub item_amounts: i64,".into(),
@@ -155,6 +165,25 @@ pub fn dropset_table_rs(
     for l in [
         "];".to_string(),
         "".into(),
+        "/// Every `dropsetinfo` key a dispatch operation pays from (`rewardDropSetInfo`".into(),
+        "/// and `rewardDropMoney`), ascending, so [`is_dispatch_reward`] can".into(),
+        "/// binary-search it.".into(),
+        "pub const DISPATCH_REWARD_KEYS: &[u32] = &[".into(),
+    ] {
+        push(l);
+    }
+    for chunk in dispatch_keys.chunks(10) {
+        let keys: Vec<String> = chunk.iter().map(u32::to_string).collect();
+        push(format!("    {},", keys.join(", ")));
+    }
+    for l in [
+        "];".to_string(),
+        "".into(),
+        "/// Whether `key` is a row a dispatch operation pays from.".into(),
+        "pub fn is_dispatch_reward(key: u32) -> bool {".into(),
+        "    DISPATCH_REWARD_KEYS.binary_search(&key).is_ok()".into(),
+        "}".into(),
+        "".into(),
         "#[cfg(test)]".into(),
         "mod tests {".into(),
         "    use super::*;".into(),
@@ -178,6 +207,18 @@ pub fn dropset_table_rs(
         format!("        assert_eq!(count(RowGroup::Pouch), {});", c.pouch),
         format!("        assert_eq!(count(RowGroup::Breakable), {});", c.breakable),
         format!("        assert_eq!(REFUSED.len(), {});", c.refused_pouch + c.refused_breakable),
+        format!("        assert_eq!(DISPATCH_REWARD_KEYS.len(), {});", dispatch_keys.len()),
+        "    }".into(),
+        "".into(),
+        "    /// The dispatch reward keys are sorted, unique and in no lever group.".into(),
+        "    #[test]".into(),
+        "    fn dispatch_reward_keys_are_sorted_and_apart_from_the_levers() {".into(),
+        "        assert!(DISPATCH_REWARD_KEYS.windows(2).all(|w| w[0] < w[1]));".into(),
+        "        for k in DISPATCH_REWARD_KEYS {".into(),
+        "            assert!(is_dispatch_reward(*k));".into(),
+        "            assert_eq!(lookup(*k), None, \"dispatch reward row {k} is a lever row\");".into(),
+        "        }".into(),
+        "        assert!(!is_dispatch_reward(0));".into(),
         "    }".into(),
         "".into(),
         "    /// A key is in one group at most, and a refused key in none.".into(),
@@ -269,7 +310,7 @@ mod tests {
             pouch_items: 1,
             breakable_gimmicks: 1,
         };
-        let text = dropset_table_rs(&rows, &[], &HashMap::new(), &c, "1");
+        let text = dropset_table_rs(&rows, &[], &[5, 6], &HashMap::new(), &c, "1");
         let got = previous_rows(&text);
         assert_eq!(got.len(), 2);
         assert_eq!(got[&7], "Pouch");

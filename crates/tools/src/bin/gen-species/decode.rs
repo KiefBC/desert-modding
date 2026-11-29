@@ -4,10 +4,12 @@
 //! A port of `analysis/items_catalog.py`'s `tribes()` and `characters()` and
 //! `analysis/npc_catalog.py`'s `groups()`, verified on build 26361232 (every
 //! one of the 383 tribe records, the 7315 character records and the 517
-//! character group records passes the check below there). All three use the
-//! `NameFirst` record start: `u32 name_len, name, key` (a `u32` key on the
-//! first two, a `u16` on `charactergroupinfo`); the key repeats the header's
-//! and the fields follow it.
+//! character group records passes the check below there), and on 26949954
+//! (383, 7315, 518). Each decoder is handed where the record's fields start
+//! (`desert_tools::staticinfo::Row::fields`, past `key, u32 index` on
+//! 26949954 and past `u32 name_len, name, key` before; a `u32` key on the
+//! first two tables, a `u16` on `charactergroupinfo`) and the record's name,
+//! which on 26949954 only the header carries.
 
 use std::collections::HashSet;
 
@@ -25,17 +27,6 @@ fn u32_at(b: &[u8], o: usize) -> Option<u32> {
 
 fn u64_at(b: &[u8], o: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(o..o.checked_add(8)?)?.try_into().ok()?))
-}
-
-/// The record's name and where its fields start (just past the `u32 key`),
-/// when the name is printable ASCII and the key after it is `key`.
-pub fn record_start(rec: &[u8], key: u32) -> Option<(String, usize)> {
-    let len = u32_at(rec, 0)? as usize;
-    let name = rec.get(4..4usize.checked_add(len)?)?;
-    if u32_at(rec, 4 + len)? != key || !name.iter().all(|c| (0x20..=0x7E).contains(c)) {
-        return None;
-    }
-    Some((String::from_utf8_lossy(name).into_owned(), 4 + len + 4))
 }
 
 /// A plain string (reader `0x1601490`): `u32 len`, bytes. Returns the text and
@@ -70,8 +61,7 @@ pub struct Tribe {
 /// editor name, a plain string (empty on some), at fields + 69 on every
 /// record. The caller
 /// checks the parent resolves.
-pub fn tribe(rec: &[u8], key: u32) -> Result<Tribe, String> {
-    let (_, f) = record_start(rec, key).ok_or("no NameFirst record start")?;
+pub fn tribe(rec: &[u8], f: usize) -> Result<Tribe, String> {
     // items_catalog.py counts from the key (`body`), the fields start 4 later.
     let b = f - 4;
     let parent = u32_at(rec, b + 25).ok_or("parentTribeInfo past the record end")?;
@@ -87,6 +77,8 @@ pub fn tribe(rec: &[u8], key: u32) -> Result<Tribe, String> {
 pub const CHAR_LAY: &[(&str, usize)] = &[
     ("dailyRoutineInfo", 4),
     ("interactionCategoryGroupInfo", 2),
+    // New on 26949954, read by interactionCategoryGroupInfo's reader.
+    ("interactionCategoryGroupInfoForPlayer", 2),
     ("activityPresetInfo", 4),
     ("statChangeInfoWrapper", 4),
     ("detectReactionInfo", 4),
@@ -199,8 +191,8 @@ fn field(v: &[u32], name: &str) -> u32 {
 /// `interactioninfo` keys that repeats at once
 /// (`interactionInfoListWithRecursiveChild`); failing that, the first such
 /// list with a key of at least 1000; failing that, none.
-pub fn character(rec: &[u8], key: u32, refs: &Refs) -> Result<Character, String> {
-    let (name, f) = record_start(rec, key).ok_or("no NameFirst record start")?;
+pub fn character(rec: &[u8], key: u32, f: usize, name: &str, refs: &Refs) -> Result<Character, String> {
+    let name = name.to_string();
     let enable_friendly = u8_at(rec, f + IS_ENABLE_FRIENDLY).ok_or("isEnableFriendly past the record end")?;
     if enable_friendly > 1 {
         return Err(format!("isEnableFriendly reads {enable_friendly}, not a bool"));
@@ -288,8 +280,8 @@ fn ulist(b: &[u8], o: usize, w: usize) -> Option<(Vec<u32>, usize)> {
     Some((v, end))
 }
 
-/// `CharacterGroupInfo` (deserialiser `0x1416FE6A0`): `u32 name_len, name,
-/// u16 key`, `u8 isBlocked`, `u8 stopAnimConstraintDead`, `u32 groupName`
+/// `CharacterGroupInfo` (deserialiser `0x1416FE6A0`): the prefix (`u16 key`
+/// and a `u32` index, or `u32 name_len, name, u16 key`), `u8 isBlocked`, `u8 stopAnimConstraintDead`, `u32 groupName`
 /// hash, then ten lists, each a `u32` count of elements:
 /// `characterInfoList` (`u32`), `groupTierList` (`u8`), `groupTribeList`
 /// (`u32`), `groupRegionInfoList` (`u16`), `groupAgeList` (`u8`),
@@ -298,18 +290,12 @@ fn ulist(b: &[u8], o: usize, w: usize) -> Option<(Vec<u32>, usize)> {
 /// `groupJobInfoList` (`u16`). The record passes when the last list ends
 /// exactly at the record end and every member, tribe, region and job key
 /// resolves.
-pub fn character_group(rec: &[u8], key: u32, refs: &GroupRefs) -> Result<Group, String> {
-    let len = u32_at(rec, 0).ok_or("no name length")? as usize;
-    let name = rec.get(4..4 + len).ok_or("the name runs past the record end")?;
-    if !name.iter().all(|c| (0x20..=0x7E).contains(c)) {
+pub fn character_group(rec: &[u8], f: usize, name: &str, refs: &GroupRefs) -> Result<Group, String> {
+    if !name.bytes().all(|c| (0x20..=0x7E).contains(&c)) {
         return Err("the name is not printable ASCII".into());
     }
-    let name = String::from_utf8_lossy(name).into_owned();
-    let k = u16_at(rec, 4 + len).ok_or("no u16 key")?;
-    if u32::from(k) != key {
-        return Err(format!("body key {k} is not the header's {key}"));
-    }
-    let mut o = 4 + len + 2 + 1 + 1 + 4;
+    let name = name.to_string();
+    let mut o = f + 1 + 1 + 4;
     let mut lists: Vec<Vec<u32>> = Vec::with_capacity(GROUP_LISTS.len());
     for (what, w) in GROUP_LISTS {
         let (v, next) = ulist(rec, o, *w).ok_or_else(|| format!("{what} runs past the record end"))?;
@@ -379,10 +365,11 @@ mod tests {
         v.to_le_bytes()
     }
 
-    fn group_rec(name: &str, key: u16, chars: &[u32], tail: usize) -> Vec<u8> {
-        let mut r = le(name.len() as u32).to_vec();
-        r.extend_from_slice(name.as_bytes());
-        r.extend_from_slice(&key.to_le_bytes());
+    /// A 26949954 group record: `u16 key, u32 index`, then the fields; they
+    /// start at 6.
+    fn group_rec(key: u16, chars: &[u32], tail: usize) -> Vec<u8> {
+        let mut r = key.to_le_bytes().to_vec();
+        r.extend_from_slice(&le(0));
         r.extend_from_slice(&[0, 0]);
         r.extend_from_slice(&le(0xDEAD_BEEF));
         r.extend_from_slice(&le(chars.len() as u32));
@@ -407,24 +394,14 @@ mod tests {
 
     #[test]
     fn a_character_group_reads_its_members_and_ends_at_the_record_end() {
-        let r = group_rec("CharacterGroup_Ally_Enemy", 7, &[10, 11], 0);
-        let g = character_group(&r, 7, &group_refs()).unwrap();
+        let r = group_rec(7, &[10, 11], 0);
+        let g = character_group(&r, 6, "CharacterGroup_Ally_Enemy", &group_refs()).unwrap();
         assert_eq!(g.name, "CharacterGroup_Ally_Enemy");
         assert_eq!(g.characters, vec![10, 11]);
-        // A byte past the last list, a wrong key or an unknown member fails.
-        assert!(character_group(&group_rec("G", 7, &[10], 1), 7, &group_refs()).is_err());
-        assert!(character_group(&r, 8, &group_refs()).is_err());
-        assert!(character_group(&group_rec("G", 7, &[12], 0), 7, &group_refs()).is_err());
-        assert!(character_group(&r[..r.len() - 1], 7, &group_refs()).is_err());
-    }
-
-    #[test]
-    fn record_start_checks_the_key() {
-        let mut r = le(3).to_vec();
-        r.extend_from_slice(b"abc");
-        r.extend_from_slice(&le(77));
-        assert_eq!(record_start(&r, 77), Some(("abc".to_string(), 11)));
-        assert_eq!(record_start(&r, 78), None);
+        // A byte past the last list, an unknown member or a cut record fails.
+        assert!(character_group(&group_rec(7, &[10], 1), 6, "G", &group_refs()).is_err());
+        assert!(character_group(&group_rec(7, &[12], 0), 6, "G", &group_refs()).is_err());
+        assert!(character_group(&r[..r.len() - 1], 6, "G", &group_refs()).is_err());
     }
 
     #[test]

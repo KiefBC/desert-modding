@@ -35,9 +35,15 @@
 //! 26361232 and 26423880 the catalogue database (`analysis/catalog_db.py`, which does walk
 //! the characters and quests) finds none of the emitted rows shared with them.
 //!
-//! Each emitted row carries what the plugin checks the parsed row against
-//! before it writes: its archive index (the manager's record index), its
-//! declared entry count and the sum of `min + max` over its item entries.
+//! Each emitted row carries what the plugin checks the row against before it
+//! writes: its archive index (the manager's record index), its declared entry
+//! count and the sum of `min + max` over its item entries.
+//!
+//! It also emits `DISPATCH_REWARD_KEYS`, every row a dispatch operation's
+//! `rewardDropSetInfo` or `rewardDropMoney` names: the rows `[Dispatch]
+//! Rewards` multiplies. The plugin needs the set before any row is parsed
+//! (since 26949954 a row is loaded when it is rolled, and patched in the
+//! loader hook), so it is static. No row is in both it and a lever group.
 
 #[path = "gen-dropsets/render.rs"]
 mod render;
@@ -184,29 +190,25 @@ impl Source {
     }
 }
 
-/// One record: its header index and key, and its bytes.
+/// One record: its header index and key, its name (the header's on
+/// 26949954, the record's own before), its bytes and where its fields start.
 struct Rec {
     index: usize,
     key: u32,
+    name: String,
     bytes: Vec<u8>,
+    fields: usize,
 }
 
 fn records_of(src: &Source, name: &str) -> Result<Vec<Rec>> {
     let t = src.read(name)?;
-    let recs = t.split().with_context(|| format!("{name}: the header does not split the body"))?;
-    recs.iter()
+    let rows = t.rows().with_context(|| format!("{name}: the header does not split the body"))?;
+    rows.into_iter()
         .map(|r| {
             let key = u32::try_from(r.key).with_context(|| format!("{name}: key {} is wider than u32", r.key))?;
-            let bytes = t.body.get(r.offset..r.end).with_context(|| format!("{name}: record {} out of range", r.index))?;
-            Ok(Rec { index: r.index, key, bytes: bytes.to_vec() })
+            Ok(Rec { index: r.index, key, name: r.name, bytes: r.bytes, fields: r.fields })
         })
         .collect()
-}
-
-/// A record's name: `u32 len`, bytes.
-fn record_name(rec: &[u8]) -> String {
-    let n = rec.get(0..4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes).unwrap_or(0) as usize;
-    rec.get(4..4 + n).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
 }
 
 /// Walk every record of a table with `f`, all or nothing.
@@ -216,7 +218,7 @@ fn walk_all<T>(name: &str, recs: &[Rec], mut f: impl FnMut(&Rec) -> Result<T, gw
     for r in recs {
         match f(r) {
             Ok(v) => out.push(v),
-            Err(e) => fails.push(format!("{} {}: {e}", r.key, record_name(&r.bytes))),
+            Err(e) => fails.push(format!("{} {}: {e}", r.key, r.name)),
         }
     }
     if !fails.is_empty() {
@@ -236,13 +238,13 @@ fn walk_all<T>(name: &str, recs: &[Rec], mut f: impl FnMut(&Rec) -> Result<T, gw
 fn item_layout(recs: &[Rec]) -> Result<walks::ItemLayout> {
     let fits: Vec<walks::ItemLayout> = walks::ItemLayout::ALL
         .into_iter()
-        .filter(|l| recs.iter().all(|r| walks::item_use_list(&r.bytes, r.key, *l).is_ok()))
+        .filter(|l| recs.iter().all(|r| walks::item_use_list(&r.bytes, r.key, r.index, *l).is_ok()))
         .collect();
     match fits.as_slice() {
         [one] => Ok(*one),
         [] => {
             // Report the failures of the newest layout, the likelier one.
-            walk_all(ITEM, recs, |r| walks::item_use_list(&r.bytes, r.key, walks::ItemLayout::ALL[0]))?;
+            walk_all(ITEM, recs, |r| walks::item_use_list(&r.bytes, r.key, r.index, walks::ItemLayout::ALL[0]))?;
             bail!("{ITEM}: no ItemInfo layout walks every record")
         }
         _ => bail!("{ITEM}: every record walks under more than one ItemInfo layout ({fits:?}); nothing written"),
@@ -360,32 +362,29 @@ fn run(cli: &Cli) -> Result<()> {
 
     // dropsetinfo: key -> header index, and every row walked to its end.
     let ds_recs = records_of(&src, DROPSET)?;
-    let ds_rows = walk_all(DROPSET, &ds_recs, |r| walks::dropset(&r.bytes, r.key))?;
+    let ds_rows = walk_all(DROPSET, &ds_recs, |r| walks::dropset(&r.bytes, r.key, r.index))?;
     let index_of: HashMap<u32, usize> = ds_recs.iter().map(|r| (r.key, r.index)).collect();
     if index_of.len() != ds_recs.len() {
         bail!("{DROPSET}: a key occurs twice; nothing written");
     }
-    let ds_name: HashMap<u32, String> = ds_recs.iter().map(|r| (r.key, record_name(&r.bytes))).collect();
+    let ds_name: HashMap<u32, String> = ds_recs.iter().map(|r| (r.key, r.name.clone())).collect();
     let ds_by_key: HashMap<u32, &walks::Dropset> = ds_recs.iter().map(|r| r.key).zip(ds_rows.iter()).collect();
 
-    // breakableobjectinfo: u16 key -> name.
+    // breakableobjectinfo: u16 key -> name. The prefix (`u16 key, u32 index`
+    // on 26949954, `u32 name_len, name, u16 key` before) is checked by
+    // `records_of`; six u8 follow it.
     let brk_recs = records_of(&src, BREAKABLE)?;
     let brk_names = walk_all(BREAKABLE, &brk_recs, |r| {
-        let n = u32::from_le_bytes(r.bytes.get(0..4).ok_or("no name")?.try_into().map_err(|_| "name")?) as usize;
-        let k = r.bytes.get(4 + n..6 + n).ok_or("no key")?;
-        if u32::from(u16::from_le_bytes([k[0], k[1]])) != r.key {
-            return Err("the body key is not the header's".to_string());
+        if r.bytes.len() != r.fields + 6 {
+            return Err(format!("{} bytes, not the prefix ({}) + six u8", r.bytes.len(), r.fields));
         }
-        if r.bytes.len() != 4 + n + 2 + 6 {
-            return Err(format!("{} bytes, not name + u16 + six u8", r.bytes.len()));
-        }
-        Ok((r.key, record_name(&r.bytes)))
+        Ok((r.key, r.name.clone()))
     })?;
     let brk_name: HashMap<u32, String> = brk_names.into_iter().collect();
 
     // interactioninfo heads.
     let inter_recs = records_of(&src, INTERACTION)?;
-    let inters = walk_all(INTERACTION, &inter_recs, |r| gw::interaction_head(&r.bytes, r.key))?;
+    let inters = walk_all(INTERACTION, &inter_recs, |r| gw::interaction_head(&r.bytes, r.key, r.index, &r.name))?;
     let inter: HashMap<u32, gw::Interaction> = inter_recs.iter().map(|r| r.key).zip(inters).collect();
 
     let mut refs = Refs::default();
@@ -396,12 +395,12 @@ fn run(cli: &Cli) -> Result<()> {
     // gimmickinfo, walked to the end and classed.
     let gather: BTreeSet<u32> = collect_rows::read(&core_src.join("collect.rs"))?.iter().map(|r| r.key).collect();
     let gim_recs = records_of(&src, GIMMICK)?;
-    let gims = walk_all(GIMMICK, &gim_recs, |r| gw::full(&r.bytes, r.key))?;
+    let gims = walk_all(GIMMICK, &gim_recs, |r| gw::full(&r.bytes, r.key, r.index))?;
     let mut classes: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut breakable_gimmicks = 0usize;
     let mut fails = Vec::new();
     for (r, g) in gim_recs.iter().zip(&gims) {
-        let name = record_name(&r.bytes);
+        let name = r.name.clone();
         let mut inames = Vec::with_capacity(g.head.interactions.len());
         let mut lootable = Vec::with_capacity(g.head.interactions.len());
         for k in &g.head.interactions {
@@ -454,7 +453,7 @@ fn run(cli: &Cli) -> Result<()> {
 
     // itemuseinfo RandomBox records, and the items that use them.
     let use_recs = records_of(&src, ITEM_USE)?;
-    let uses = walk_all(ITEM_USE, &use_recs, |r| walks::item_use(&r.bytes, r.key))?;
+    let uses = walk_all(ITEM_USE, &use_recs, |r| walks::item_use(&r.bytes, r.key, r.index))?;
     let random_box: HashMap<u32, u32> = use_recs
         .iter()
         .zip(&uses)
@@ -462,7 +461,7 @@ fn run(cli: &Cli) -> Result<()> {
         .collect();
     let item_recs = records_of(&src, ITEM)?;
     let layout = item_layout(&item_recs)?;
-    let use_lists = walk_all(ITEM, &item_recs, |r| walks::item_use_list(&r.bytes, r.key, layout))?;
+    let use_lists = walk_all(ITEM, &item_recs, |r| walks::item_use_list(&r.bytes, r.key, r.index, layout))?;
     let used: BTreeSet<u32> = use_lists.iter().flatten().copied().collect();
     let mut pouch_items = 0usize;
     for l in &use_lists {
@@ -478,20 +477,29 @@ fn run(cli: &Cli) -> Result<()> {
 
     // The other referrers.
     let mc_recs = records_of(&src, MULTICHANGE)?;
-    for l in walk_all(MULTICHANGE, &mc_recs, |r| walks::multichange(&r.bytes, r.key))? {
+    for l in walk_all(MULTICHANGE, &mc_recs, |r| walks::multichange(&r.bytes, r.key, r.index))? {
         for d in l {
             refs.add(&index_of, d, "crafting (multichangeinfo)");
         }
     }
     let mi_recs = records_of(&src, MISSION)?;
-    for l in walk_all(MISSION, &mi_recs, |r| walks::mission(&r.bytes, r.key))? {
+    for l in walk_all(MISSION, &mi_recs, |r| walks::mission(&r.bytes, r.key, r.index))? {
         for d in l {
             refs.add(&index_of, d, "quest/mission (missioninfo)");
         }
     }
     let fn_recs = records_of(&src, FACTION_NODE)?;
-    for f in walk_all(FACTION_NODE, &fn_recs, |r| walks::factionnode(&r.bytes, r.key))? {
+    // The rows `[Dispatch] Rewards` multiplies: every row a dispatch
+    // operation's rewardDropSetInfo or rewardDropMoney names. Emitted as a
+    // static list because since 26949954 a row is parsed at the moment it is
+    // rolled, so the plugin's load-time hook must know the set before any
+    // faction node is parsed.
+    let mut dispatch_keys: BTreeSet<u32> = BTreeSet::new();
+    for f in walk_all(FACTION_NODE, &fn_recs, |r| walks::factionnode(&r.bytes, r.key, r.index))? {
         for d in f.dispatch {
+            if index_of.contains_key(&d) {
+                dispatch_keys.insert(d);
+            }
             refs.add(&index_of, d, "dispatch operation (factionnode)");
         }
         for d in f.research {
@@ -556,6 +564,12 @@ fn run(cli: &Cli) -> Result<()> {
     if let Some(w) = rows.windows(2).find(|w| w[0].key == w[1].key) {
         bail!("dropset {} landed in two groups; nothing written", w[0].key);
     }
+    // A dispatch reward row is refused from both lever groups by the
+    // "another source" rule above; say so rather than trust it.
+    if let Some(r) = rows.iter().find(|r| dispatch_keys.contains(&r.key)) {
+        bail!("dropset {} is both a dispatch reward row and a {:?} row; nothing written", r.key, r.group);
+    }
+    let dispatch_keys: Vec<u32> = dispatch_keys.into_iter().collect();
 
     let group_of = |k: u32| rows.iter().find(|r| r.key == k).map(|r| r.group);
     let wrong: Vec<String> = SPOT_CHECKS
@@ -579,7 +593,7 @@ fn run(cli: &Cli) -> Result<()> {
         breakable_gimmicks,
     };
     let previous = fs::read_to_string(&out_path).map(|t| render::previous_rows(&t)).unwrap_or_default();
-    let text = render::dropset_table_rs(&rows, &refused, &ds_name, &counts, &build);
+    let text = render::dropset_table_rs(&rows, &refused, &dispatch_keys, &ds_name, &counts, &build);
     fs::write(&out_path, text).with_context(|| format!("cannot write {}", out_path.display()))?;
 
     // The report.
@@ -615,6 +629,7 @@ fn run(cli: &Cli) -> Result<()> {
         counts.breakable,
         rows.iter().filter(|r| r.group == Group::Breakable).map(|r| r.items).sum::<usize>()
     );
+    println!("dispatch reward rows: {}", dispatch_keys.len());
     println!("refused: {}", refused.len());
     for (k, g, why) in &refused {
         println!("  refused {k} {} as {}: {why}", ds_name.get(k).map(String::as_str).unwrap_or("?"), g.variant());

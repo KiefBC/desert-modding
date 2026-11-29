@@ -1,46 +1,52 @@
 //! `retarget census`: the static-info access chain, measured over the whole image.
 //!
 //! The gatherer and dispatch reach every static-info table through one
-//! compiler template (`crates/desert-core/src/gimmick.rs`, module docs). Since
-//! build 26636972 it is a chain of three functions:
+//! compiler template (`crates/desert-core/src/gimmick.rs`, module docs). On
+//! build 26949954 every table is loaded lazily, one record at a time, and the
+//! chain is:
 //!
 //! ```text
-//! getter     sub rsp,0x28; movzx r8d,word [rcx]        (prologue varies; often inlined)
-//!            mov rcx,[rip+slot]                         the table's manager
-//!            cmp r8d,[rcx+0x28]                         record count
-//!            mov rax,[rcx+0x20]; lea rdx,[r8+r8*2]      entries, 24 bytes each
-//!            cmp qword [rax+rdx*8+8],0                  parsed object at entry+8
-//!            ... E8 accessor                            only when not loaded yet
-//! accessor   push/spill prologue, 0x30 or 0x31 bytes, then the HEAD:
-//!            xor r9d,r9d; lea|mov r8,<name>; mov rdx,[rcx+8]
-//!            lea rcx,[rbp+0x40]; E8 file-load           the TAIL
-//!            ... the stream object filled rbp-relative (buffer, size, cursor)
-//!            lea r9,[rbp-0x30]; movzx r8d,r14w; mov rdx,rdi; mov rcx,rsi; E8 loader
-//! loader     the record loader (`FUN_1403856b0` on 25116796), hooked for gimmickinfo
+//! caller     mov rcx,[rip+slot]; call getter            the table's manager (one vote per pair)
+//! getter     mov [rsp+8],rbx; mov [rsp+0x18],rbp; mov [rsp+0x20],rsi; push rdi; sub rsp,0x30
+//!            mov ebp,edx; mov rsi,rcx; cmp edx,[rcx+0x20]   record count
+//!            lea rdi,[rbp*2]; add rdi,rbp; shl rdi,4; add rdi,[rsi+0x18]   entries, 48 bytes
+//!            cmp qword [rdi+0x20],0                     parsed object at entry+0x20
+//!            ... E8 accessor (+0xC0..+0xCB)             only when not loaded
+//! accessor   push/spill prologue, entry lookup, then 0x66..0x71 in, the HEAD:
+//!            mov r9,[r9]; lea|mov r8,<name>; mov rdx,[r14+0x10]
+//!            lea rcx,[rbp+0x50]; E8 file-load           the TAIL: reads entry.size bytes
+//!            ... the stream object filled rbp-relative (buffer, size, cursor = 0)
+//!            lea r9,[rbp-0x30]; movzx r8d,r15w; mov rdx,rsi; mov rcx,r14; E8 loader
+//! loader     the record loader, hooked for gimmickinfo
 //! ```
 //!
-//! A game update changes the codegen around all three, and the plugin's
+//! A game update changes the codegen around all of it, and the plugin's
 //! patterns are only as good as the census they were written from. This is
-//! that census, re-measured in seconds: every getter (its slot load, the
-//! manager offsets its body uses, its prologue, how far its call is from the
-//! slot load), every accessor (head encoding, offset into its function,
-//! tail), every loader call (shape, distance from the head, the prologue at
-//! its target), every stream fill, one slot per table name, and the names
-//! against `static-info-names.txt`.
+//! that census, re-measured in seconds: every getter (its register moves, the
+//! manager layout its body indexes, how far its call is from its start, the
+//! slot its callers vote for), every accessor (head encoding, offset into its
+//! function, tail), every loader call (shape, distance from the head, the
+//! prologue at its target), every stream fill, one slot per table name, and
+//! the names against `static-info-names.txt`.
 //!
-//! History, for reading old findings notes: through 26480954 there was no
-//! getter. The slot load `mov rbx,[rip+slot]; cmp r32,[rbx+8]` sat 0x33/0x3B
-//! bytes before an accessor HEAD inside a larger function, the head ended
-//! `mov rdx,[rbx+0x10]`, the tail was `lea rcx,[rsp+d8]` (through 25477059)
-//! or `lea rcx,[r11+0x10]` (26345091 on), the loader call was
-//! `lea r9,[rsp+0x30]; ...; mov rcx,rbx; E8`, the fill was rsp-relative, the
-//! loader prologue 12 bytes, and the manager kept its count at +0x08, an
-//! offsets table (8-byte entries) at +0x28 and an object-pointer array at
-//! +0x58. 149 accessors through 25477059, 154 on 26345091..26480954.
+//! History, for reading old findings notes: on 26636972 the getter loaded the
+//! slot itself (`mov rcx,[rip+slot]; cmp r8d,[rcx+0x28]`, 159 getters, often
+//! inlined), the manager kept 24-byte entries at `+0x20` with the count at
+//! `+0x28`, the head was `xor r9d,r9d; lea|mov r8,name; mov rdx,[rcx+8]` with
+//! the tail `lea rcx,[rbp+0x40]`, 151 accessors, a 15-byte loader prologue and
+//! a whole-table stream whose cursor was the entry's file offset. Through
+//! 26480954 there was no getter: the slot load `mov rbx,[rip+slot]; cmp
+//! r32,[rbx+8]` sat 0x33/0x3B bytes before an accessor HEAD inside a larger
+//! function, the head ended `mov rdx,[rbx+0x10]`, the tail was `lea
+//! rcx,[rsp+d8]` (through 25477059) or `lea rcx,[r11+0x10]` (26345091 on), the
+//! fill was rsp-relative, the loader prologue 12 bytes, and the manager kept
+//! its count at +0x08, an offsets table at +0x28 and an object-pointer array
+//! at +0x58. 149 accessors through 25477059, 154 on 26345091..26480954.
 //!
 //! **The constants below mirror `crates/desert-core/src/gimmick.rs`** (the
-//! accessor heads, the slot-load pattern, `LOADER_PROLOGUE`, the loader-call
-//! grammar and `parse_stream_fill`) and `crates/desert-core/src/manager.rs`.
+//! accessor heads, the getter and caller patterns, `LOADER_PROLOGUE`,
+//! `LOADER_PREFIX`, the loader-call grammar, `parse_getter_entries` and
+//! `parse_stream_fill`) and `crates/desert-core/src/manager.rs`.
 //! `crates/tools/` does not depend on `desert-core`, deliberately; the
 //! plugin-side real-exe test (`crates/desert-core/tests/gimmick_real.rs`)
 //! asserts the same numbers this measures, so a drift between the two shows up
@@ -56,33 +62,39 @@ use desert_tools::pattern::Pattern;
 
 use crate::{hex_bytes, Exe};
 
-/// The four accessor heads: `xor r9d,r9d` (two encodings), the table name
-/// into `r8` (`lea` the string, or `mov` a cell holding its VA), then
-/// `mov rdx,[rcx+0x8]` (the manager's file context). 14 bytes each; what
-/// follows is the tail. The bool is "indirect": the operand is a pointer
-/// cell, not the string. Only the `45 33 C9` pair occurs on 26636972; the
-/// `45 31 C9` pair is kept because the compiler has emitted it before.
-pub const HEADS: [(&str, &str, bool); 4] = [
-    ("45 33 C9 + lea r8", "45 33 C9 4C 8D 05 ?? ?? ?? ?? 48 8B 51 08", false),
-    ("45 33 C9 + mov r8", "45 33 C9 4C 8B 05 ?? ?? ?? ?? 48 8B 51 08", true),
-    ("45 31 C9 + lea r8", "45 31 C9 4C 8D 05 ?? ?? ?? ?? 48 8B 51 08", false),
-    ("45 31 C9 + mov r8", "45 31 C9 4C 8B 05 ?? ?? ?? ?? 48 8B 51 08", true),
+/// The two lazy accessor heads: `mov r9,[r9]`, the table name into `r8`
+/// (`lea` the string, or `mov` a cell holding its VA), then `mov
+/// rdx,[r14+0x10]`. 14 bytes each; what follows is the tail. The bool is
+/// "indirect": the operand is a pointer cell, not the string. The
+/// whole-table accessors (`mov rdx,[rsi+0x10]`, tail `lea rcx,[rbp+0x67]`)
+/// have no getter and are not matched.
+pub const HEADS: [(&str, &str, bool); 2] = [
+    ("lea r8", "4D 8B 09 4C 8D 05 ?? ?? ?? ?? 49 8B 56 10", false),
+    ("mov r8", "4D 8B 09 4C 8B 05 ?? ?? ?? ?? 49 8B 56 10", true),
 ];
 pub const A_HEAD_LEN: usize = 14;
 const A_DISP_AT: usize = 6;
 const A_RIP_AT: usize = 10;
-/// How far past a getter's call target the accessor head may sit (it is
-/// 0x30 or 0x31 on 26636972).
+/// How far past a getter's call target the accessor head may sit (0x66 to
+/// 0x71 on 26949954).
 pub const HEAD_REACH: u32 = 0x80;
-/// How far past the slot load's bounds check the getter's call is looked for.
-pub const CALL_WINDOW: usize = 0x60;
-/// A getter whose function starts at most this far before its slot load is
-/// a standalone getter; anything further is the getter inlined into a caller.
-pub const STANDALONE_MAX: u32 = 0x30;
-/// The record loader's first 15 bytes (`gimmick::LOADER_PROLOGUE`): three
-/// whole 5-byte spills, nothing RIP-relative, no branch.
-pub const LOADER_PROLOGUE: [u8; 15] =
-    [0x48, 0x89, 0x5C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08];
+/// The getter's prologue and bounds check (`gimmick::GETTER_PATTERN`), the
+/// two register moves wildcarded.
+pub const GETTER_PATTERN: &str = "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30 8B ?? 48 8B ?? 3B 51 20";
+pub const GETTER_LEN: usize = 28;
+/// The record count's displacement the getter pattern compares against.
+pub const GETTER_COUNT: u8 = 0x20;
+/// How far past the getter's start its call to the accessor is looked for.
+pub const CALL_WINDOW: usize = 0x100;
+/// A caller handing a getter its manager (`gimmick::CALL_PATTERN`).
+pub const CALL_PATTERN: &str = "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ??";
+/// Fewest unanimous votes a slot is accepted on (`gimmick::MIN_SLOT_VOTES`).
+pub const MIN_SLOT_VOTES: usize = 2;
+/// The record loader's first 12 bytes (`gimmick::LOADER_PROLOGUE`): `mov
+/// [rsp+0x10],rbx; mov [rsp+0x18],rbp; push rsi; push rdi`.
+pub const LOADER_PROLOGUE: [u8; 12] = [0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x57];
+/// What every loader opens with (`gimmick::LOADER_PREFIX`), `mov [rsp+0x10],rbx`.
+pub const LOADER_PREFIX: [u8; 5] = [0x48, 0x89, 0x5C, 0x24, 0x10];
 
 const R64: [&str; 16] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
 const R32: [&str; 16] = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"];
@@ -93,42 +105,12 @@ fn reg(names: &'static [&'static str; 16], n: u8) -> &'static str {
     names[(n & 15) as usize]
 }
 
-/// A getter's slot load and bounds check:
-/// `48 8B modrm(00 r 101) disp32` (`mov r64,[rip+slot]`) directly followed
-/// by `[REX] 3B modrm(01 c r) d8` (`cmp r32,[r64+d8]`, base the same
-/// register). Returns the slot register, the slot's disp32, the compared
-/// register, the count displacement and the length of the pair.
-pub fn parse_slot_load(b: &[u8]) -> Option<(u8, i32, u8, u8, usize)> {
-    let [0x48, 0x8B, m, d0, d1, d2, d3, rest @ ..] = b else { return None };
-    if m & 0xC7 != 0x05 {
-        return None;
-    }
-    let base = (m >> 3) & 7;
-    if base == 4 {
-        return None;
-    }
-    let disp = i32::from_le_bytes([*d0, *d1, *d2, *d3]);
-    let (rex, rest) = match rest {
-        // REX without W and without B: a 32-bit compare against a legacy base.
-        [r @ 0x40..=0x46, rest @ ..] if r & 0x01 == 0 => (*r, rest),
-        _ => (0, rest),
-    };
-    match rest {
-        [0x3B, c, d, ..] if c & 0xC7 == 0x40 | base => {
-            let creg = ((rex >> 2) & 1) << 3 | (c >> 3) & 7;
-            Some((base, disp, creg, *d, 7 + usize::from(rex != 0) + 3))
-        }
-        _ => None,
-    }
-}
-
-/// The manager offsets a getter's body uses, from the bounds check to its
-/// call: the record count's displacement (from the bounds check), the entries
-/// pointer's (`mov r64,[slot_reg+d8]`, or `add r64,[slot_reg+d8]`), the entry
-/// stride (`lea r,[x+x*k]` times the scale of the indexed access, or a
-/// `shl r64,k`) and the parsed object's offset in an entry
-/// (`cmp qword [..+d8],0`). Most tables have 24-byte entries with the object
-/// at +8 on 26636972; four have 32-byte entries with the object at +0x10.
+/// The manager layout a getter's body indexes: the record count's
+/// displacement (from the getter pattern's `cmp edx,[rcx+d8]`), the entries
+/// pointer's (`add r64,[m+d8]`), the entry stride and the parsed object's
+/// offset in an entry (`cmp qword [r+d8],0`). 138 getters on 26949954 read
+/// 48-byte entries at `+0x18` with the object at `+0x20`; `AIEventTableInfo`
+/// reads 56 with the object at `+0x28`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ManagerLayout {
     pub count: u8,
@@ -150,90 +132,61 @@ impl ManagerLayout {
     }
 }
 
+fn modrm_rm(rex: u8, m: u8) -> u8 {
+    ((rex & 1) << 3) | (m & 7)
+}
+
+fn modrm_reg(rex: u8, m: u8) -> u8 {
+    (((rex >> 2) & 1) << 3) | ((m >> 3) & 7)
+}
+
 /// The entries load, stride and object offset in a getter body (the bytes
-/// from the end of the bounds check to the call). Byte-scanned rather than
-/// decoded, which the short window makes safe: the forms looked for are
-/// `mov|add r64,[slot+d8]` (`48|4C 8B|03`, mod 01, rm the slot register),
-/// `lea r,[x+x*s]` (index == base: the `*3`), `lea r,[b+i*s]` (index != base:
-/// the scale), `shl r64,k` (`48|49 C1 /4`: a `1 << k` stride, scale 1) and
-/// `cmp qword [b(+i*s)+d8],0` (`REX.W 83 /7` mod 01, imm8 0).
-pub fn parse_manager(body: &[u8], slot_reg: u8, count: u8) -> ManagerLayout {
-    let (mut entries, mut mult, mut scale, mut object) = (None, None, None, None);
-    for i in 0..body.len() {
-        let w = &body[i..];
-        // mov r64,[slot+d8] or add r64,[slot+d8]
-        if let [0x48 | 0x4C, 0x8B | 0x03, m, d, ..] = w {
-            if entries.is_none() && m & 0xC7 == 0x40 | slot_reg {
-                entries = Some(*d);
-                continue;
-            }
+/// from the end of the getter pattern to its call), the same reading as
+/// `gimmick::parse_getter_entries`: the first `add r64,[b+d8]` (mod 01, no
+/// SIB) names the entry register and the entries offset; the stride is the
+/// `imm8` of an `imul r,x,imm8` before it, or 48 for a `shl r,4` that a
+/// `lea r,[x*2]` / `lea r,[x+x*2]` precedes; the object is the first `cmp
+/// qword [r+d8],0` after it. Fields that do not parse are `None`.
+pub fn parse_manager(body: &[u8], count: u8) -> ManagerLayout {
+    let at = |i: usize| body.get(i..).unwrap_or_default();
+    let add = (0..body.len()).find_map(|i| match at(i) {
+        [rex @ 0x48..=0x4F, 0x03, m, d, ..] if m >> 6 == 1 && m & 7 != 4 => Some((i, modrm_reg(*rex, *m), *d)),
+        _ => None,
+    });
+    let Some((pos, r, entries)) = add else { return ManagerLayout { count, entries: None, stride: None, object: None } };
+    let imul = (0..pos).find_map(|i| match at(i) {
+        [rex @ 0x48..=0x4F, 0x6B, m, imm, ..] if m >> 6 == 3 && modrm_reg(*rex, *m) == r => Some(u32::from(*imm)),
+        _ => None,
+    });
+    let shl4 = (0..pos).find(|&i| {
+        matches!(at(i), [rex @ 0x48..=0x4F, 0xC1, m, 0x04, ..] if m >> 6 == 3 && (m >> 3) & 7 == 4 && modrm_rm(*rex, *m) == r)
+    });
+    let lea2 = |end: usize| {
+        (0..end).any(|i| {
+            matches!(at(i), [rex @ 0x48..=0x4F, 0x8D, m, sib, ..]
+                if m & 7 == 4 && m >> 6 == 0 && sib >> 6 == 1 && modrm_reg(*rex, *m) == r)
+        })
+    };
+    let stride = match (imul, shl4) {
+        (Some(s), None) => Some(s),
+        (None, Some(s)) if lea2(s) => Some(48),
+        _ => None,
+    };
+    let object = (pos..body.len()).find_map(|i| match at(i) {
+        [rex @ 0x48..=0x4F, 0x83, m, d, 0x00, ..] if m >> 6 == 1 && (m >> 3) & 7 == 7 && m & 7 != 4 && modrm_rm(*rex, *m) == r => {
+            Some(*d)
         }
-        // shl r64,imm8: a power-of-two stride with no scaled access after it.
-        if let [0x48 | 0x49, 0xC1, m, k, ..] = w {
-            if m & 0xF8 == 0xE0 && *k < 16 {
-                mult.get_or_insert(1u32 << k);
-                scale.get_or_insert(1);
-            }
-        }
-        if let [rex @ 0x48..=0x4F, 0x8D, m, sib, ..] = w {
-            if m & 0xC7 == 0x04 && sib & 7 != 5 {
-                let idx = ((rex >> 1) & 1) << 3 | (sib >> 3) & 7;
-                let base = (rex & 1) << 3 | sib & 7;
-                let s = 1u32 << (sib >> 6);
-                if idx == base {
-                    mult.get_or_insert(1 + s);
-                } else if idx != 4 {
-                    scale.get_or_insert(s);
-                }
-            }
-        }
-        if let [0x48..=0x4F, 0x83, m, rest @ ..] = w {
-            if m & 0xF8 == 0x78 {
-                match (m & 7, rest) {
-                    (4, [sib, d, 0, ..]) => {
-                        scale.get_or_insert(1u32 << (sib >> 6));
-                        object.get_or_insert(*d);
-                    }
-                    (r, [d, 0, ..]) if r != 4 => {
-                        object.get_or_insert(*d);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    ManagerLayout { count, entries, stride: mult.zip(scale).map(|(m, s)| m * s), object }
-}
-
-/// What a getter's slot load sits behind: its own short function, or a caller
-/// the compiler inlined it into.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum GetterPrologue {
-    /// The bytes from the function start to the slot load.
-    Standalone(String),
-    /// More than `STANDALONE_MAX` into a function, or no function start.
-    Inlined,
-}
-
-impl GetterPrologue {
-    pub fn label(&self) -> String {
-        match self {
-            GetterPrologue::Standalone(b) => format!("standalone {b}"),
-            GetterPrologue::Inlined => "inlined".into(),
-        }
-    }
+        _ => None,
+    });
+    ManagerLayout { count, entries: Some(entries), stride, object }
 }
 
 #[derive(Debug, Clone)]
 pub struct Getter {
-    /// The slot load.
+    /// The getter function, the getter pattern's hit.
     pub at: u32,
-    pub fn_start: Option<u32>,
-    pub prologue: GetterPrologue,
-    pub slot_reg: &'static str,
-    /// The global slot the load reads.
-    pub slot: u32,
-    pub count_reg: &'static str,
+    /// The two register moves the pattern wildcards, e.g. `mov ebp,edx; mov rsi,rcx`.
+    pub regs: String,
     pub manager: ManagerLayout,
     /// The `E8` that reaches the accessor.
     pub call_at: u32,
@@ -241,17 +194,45 @@ pub struct Getter {
     pub target: u32,
     /// Index into `Census::sites`.
     pub site: usize,
+    /// `slot -> callers loading it`, over the caller pairs whose call lands here.
+    pub votes: BTreeMap<u32, usize>,
 }
 
 impl Getter {
     pub fn call_dist(&self) -> u32 {
         self.call_at - self.at
     }
+
+    /// The slot the callers agree on: unanimous, at least `MIN_SLOT_VOTES`.
+    pub fn slot(&self) -> Option<u32> {
+        match self.votes.iter().collect::<Vec<_>>().as_slice() {
+            [(s, n)] if **n >= MIN_SLOT_VOTES => Some(**s),
+            _ => None,
+        }
+    }
+
+    pub fn vote_count(&self) -> usize {
+        self.votes.values().sum()
+    }
+}
+
+/// `mov ebp,edx; mov rsi,rcx` for the getter pattern's two wildcarded ModRMs.
+fn getter_regs(b: &[u8]) -> String {
+    match (b.get(21), b.get(24)) {
+        (Some(&m1), Some(&m2)) if m1 >> 6 == 3 && m2 >> 6 == 3 => format!(
+            "mov {},{}; mov {},{}",
+            reg(&R32, (m1 >> 3) & 7),
+            reg(&R32, m1 & 7),
+            reg(&R64, (m2 >> 3) & 7),
+            reg(&R64, m2 & 7)
+        ),
+        _ => "?".into(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tail {
-    /// `lea rcx,[rbp+d8]`, the frame-pointer codegen of 26636972.
+    /// `lea rcx,[rbp+d8]`, the frame-pointer codegen since 26636972.
     RbpDisp8(i8),
     /// Anything else, with its first bytes: the early warning.
     Other(String),
@@ -361,9 +342,9 @@ pub fn parse_loader_call(b: &[u8]) -> Option<(Shape, i8, usize)> {
     Some((Shape { index, rdx: reg(&R64, rdx), rcx: reg(&R64, rcx) }, *d as i8, b.len() - rest.len()))
 }
 
-/// Where the loader's stream object keeps the table body's buffer pointer,
-/// its size and the cursor (`gimmick::StreamLayout`): offsets from the
-/// object's start, which is the loader call's `lea r9,[rbp+d8]`.
+/// Where the loader's stream object keeps the buffer pointer, its size and
+/// the cursor (`gimmick::StreamLayout`): offsets from the object's start,
+/// which is the loader call's `lea r9,[rbp+d8]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StreamLayout {
     pub buf: u32,
@@ -375,6 +356,31 @@ impl StreamLayout {
     pub fn label(&self) -> String {
         format!("buffer +{:#x} size +{:#x} cursor +{:#x}", self.buf, self.size, self.cursor)
     }
+}
+
+/// What the cursor is stored from (`gimmick::CursorFill`): a dword loaded off
+/// the entry (the record's file offset in a whole-table buffer, through
+/// 26636972), or a register (0 in a one-record buffer, 26949954).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CursorFill {
+    FileOffset,
+    Register,
+}
+
+impl CursorFill {
+    pub fn label(self) -> &'static str {
+        match self {
+            CursorFill::FileOffset => "cursor loaded from the entry (whole table)",
+            CursorFill::Register => "cursor from a register (one record)",
+        }
+    }
+}
+
+/// `gimmick::StreamFill`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StreamFill {
+    pub layout: StreamLayout,
+    pub cursor: CursorFill,
 }
 
 /// `mov rax,[base]`: `48`/`49`, `8B`, ModRM mod 00 reg rax, no SIB or RIP.
@@ -409,15 +415,24 @@ fn rbp_store(b: &[u8], wide: bool) -> Option<i8> {
     }
 }
 
+/// `mov [rbp+d8],r32` for any register: its disp8.
+fn rbp_dword_store(b: &[u8]) -> Option<i8> {
+    match b {
+        [0x40..=0x47, 0x89, m, d, ..] | [0x89, m, d, ..] if m & 0xC7 == 0x45 => Some(*d as i8),
+        _ => None,
+    }
+}
+
 /// The stream layout an accessor's fill sequence encodes, from the bytes
 /// between its file-load call and the loader call, relative to the loader
 /// call's `lea r9,[rbp+d8]` displacement: the buffer is the only qword stored
-/// from `[holder]`, the size the dword from `[holder+0xC]`, the cursor the one
-/// other dword load-and-store (the offsets-table entry's `+4`). **Mirrors
-/// `gimmick::parse_stream_fill` in `crates/desert-core/src/gimmick.rs`**; the
-/// plugin-side census in `crates/desert-core/tests/gimmick_real.rs` asserts
-/// the same answer. Through 26480954 the stores were `[rsp+d8]`.
-pub fn parse_stream_fill(code: &[u8], r9_disp: i8) -> Option<StreamLayout> {
+/// from `[holder]`, the size the dword from `[holder+0xC]`, the cursor the
+/// one other dword field stored into, loaded off the entry
+/// ([`CursorFill::FileOffset`]) or from a register ([`CursorFill::Register`]).
+/// **Mirrors `gimmick::parse_stream_fill` in `crates/desert-core/src/gimmick.rs`**;
+/// the plugin-side census in `crates/desert-core/tests/gimmick_real.rs`
+/// asserts the same answer. Through 26480954 the stores were `[rsp+d8]`.
+pub fn parse_stream_fill(code: &[u8], r9_disp: i8) -> Option<StreamFill> {
     let field = |d: i8| (d >= r9_disp).then(|| (i16::from(d) - i16::from(r9_disp)) as u32);
     let tail = |i: usize| code.get(i..).unwrap_or_default();
     let mut buf = None;
@@ -432,6 +447,7 @@ pub fn parse_stream_fill(code: &[u8], r9_disp: i8) -> Option<StreamLayout> {
         }
     }
     let (holder, buf_d) = buf?;
+    let buf_f = field(buf_d)?;
     // Pairs keyed by store position: a disp8 of 0x40..0x47 before a load
     // decodes as a REX too, and the later start wins.
     let mut pairs: Vec<(usize, (u8, u8), u8, i8)> = Vec::new();
@@ -443,11 +459,28 @@ pub fn parse_stream_fill(code: &[u8], r9_disp: i8) -> Option<StreamLayout> {
             _ => pairs.push((i + n, reg, disp, d)),
         }
     }
-    let (sizes, cursors): (Vec<_>, Vec<_>) = pairs.iter().partition(|&&(_, reg, disp, _)| reg == holder && disp == 0x0C);
-    match (sizes.as_slice(), cursors.as_slice()) {
-        ([(_, _, _, s)], [(_, _, _, c)]) => Some(StreamLayout { buf: field(buf_d)?, size: field(*s)?, cursor: field(*c)? }),
-        _ => None,
+    let sizes: Vec<i8> = pairs.iter().filter(|&&(_, reg, disp, _)| reg == holder && disp == 0x0C).map(|p| p.3).collect();
+    let [size_d] = sizes.as_slice() else { return None };
+    let size_f = field(*size_d)?;
+    let mut others: Vec<u32> = Vec::new();
+    for i in 0..code.len() {
+        // `89 /r` right after a REX.W byte is the tail of a qword store.
+        if i > 0 && matches!(code.get(i - 1), Some(0x48..=0x4F)) && code.get(i) == Some(&0x89) {
+            continue;
+        }
+        let Some(d) = rbp_dword_store(tail(i)) else { continue };
+        let Some(f) = field(d) else { continue };
+        if f == size_f || (buf_f..buf_f + 8).contains(&f) || others.contains(&f) {
+            continue;
+        }
+        others.push(f);
     }
+    let [cursor_f] = others.as_slice() else { return None };
+    let loaded = pairs.iter().any(|&(_, reg, disp, d)| field(d) == Some(*cursor_f) && !(reg == holder && disp == 0x0C));
+    Some(StreamFill {
+        layout: StreamLayout { buf: buf_f, size: size_f, cursor: *cursor_f },
+        cursor: if loaded { CursorFill::FileOffset } else { CursorFill::Register },
+    })
 }
 
 /// Lower case with a trailing `info` removed: the key under which a table
@@ -489,7 +522,9 @@ pub struct LoaderCall {
     pub call_at: u32,
     pub target: u32,
     pub prologue: LoaderPrologue,
-    /// The target opens with `LOADER_PROLOGUE`.
+    /// The target opens with `LOADER_PREFIX` (a loader at all).
+    pub prefix_ok: bool,
+    /// The target opens with `LOADER_PROLOGUE` (the one the hook steals).
     pub prologue_ok: bool,
 }
 
@@ -507,12 +542,14 @@ pub struct Site {
     pub call_at: Option<u32>,
     /// Indices into `Census::getters` of the getters calling this accessor.
     pub getters: Vec<usize>,
-    /// The distinct slots those getters load.
+    /// The settled slots of those getters.
     pub slots: BTreeSet<u32>,
+    /// Votes cast for those getters' slots.
+    pub votes: usize,
     pub loader: Option<LoaderCall>,
-    /// The stream layout the fill sequence before the loader call encodes,
-    /// when there is a loader call and its fill parses.
-    pub stream: Option<StreamLayout>,
+    /// What the fill sequence before the loader call encodes, when there is a
+    /// loader call and its fill parses.
+    pub stream: Option<StreamFill>,
     pub name: Option<String>,
     pub known: bool,
 }
@@ -534,7 +571,7 @@ impl Site {
         Some(self.loader.as_ref()?.at - self.call_at?)
     }
 
-    /// The one slot this accessor's getters agree on.
+    /// The one slot this accessor's getters settled on.
     pub fn slot(&self) -> Option<u32> {
         match self.slots.len() {
             1 => self.slots.first().copied(),
@@ -545,8 +582,10 @@ impl Site {
 
 pub struct Census {
     pub getters: Vec<Getter>,
-    /// Slot-load + bounds-check pairs whose call reaches no accessor head.
+    /// Getter-pattern hits whose call reaches no accessor head.
     pub lookalikes: usize,
+    /// `CALL_PATTERN` hits, voting or not.
+    pub calls: usize,
     pub sites: Vec<Site>,
     pub b_window: usize,
     /// Names in the list file.
@@ -564,8 +603,8 @@ fn count_by<K: Ord, I: IntoIterator<Item = K>>(it: I) -> BTreeMap<K, usize> {
 }
 
 impl Census {
-    pub fn head_counts(&self) -> [usize; 4] {
-        let mut c = [0; 4];
+    pub fn head_counts(&self) -> [usize; 2] {
+        let mut c = [0; 2];
         for s in &self.sites {
             c[s.head] += 1;
         }
@@ -590,22 +629,17 @@ impl Census {
         self.sites.iter().filter(|s| s.fn_from_getter).count()
     }
 
-    /// Getters per prologue variant.
-    pub fn getter_prologues(&self) -> BTreeMap<String, usize> {
-        count_by(self.getters.iter().map(|g| g.prologue.label()))
+    /// Getters per register-move variant.
+    pub fn getter_regs(&self) -> BTreeMap<String, usize> {
+        count_by(self.getters.iter().map(|g| g.regs.clone()))
     }
 
-    /// Slot load to the accessor call, as `(distance, getters)`.
+    /// Getter start to the accessor call, as `(distance, getters)`.
     pub fn getter_call_dists(&self) -> BTreeMap<u32, usize> {
         count_by(self.getters.iter().map(Getter::call_dist))
     }
 
-    /// `(slot register, bounds-check register)` pairs.
-    pub fn getter_regs(&self) -> BTreeMap<(&'static str, &'static str), usize> {
-        count_by(self.getters.iter().map(|g| (g.slot_reg, g.count_reg)))
-    }
-
-    /// The manager offsets the getter bodies use.
+    /// The manager layouts the getter bodies use.
     pub fn manager_layouts(&self) -> BTreeMap<ManagerLayout, usize> {
         count_by(self.getters.iter().map(|g| g.manager))
     }
@@ -636,12 +670,35 @@ impl Census {
         self.sites.iter().filter(|s| s.getters.is_empty()).collect()
     }
 
-    /// Accessors whose getters load more than one slot.
+    /// Accessors with a getter but no settled slot: too few votes, or votes
+    /// for more than one slot.
+    pub fn sites_without_slot(&self) -> Vec<&Site> {
+        self.sites.iter().filter(|s| !s.getters.is_empty() && s.slots.is_empty()).collect()
+    }
+
+    /// Getters whose callers vote for more than one slot.
+    pub fn split_votes(&self) -> Vec<&Getter> {
+        self.getters.iter().filter(|g| g.votes.len() > 1).collect()
+    }
+
+    /// Votes per getter, bucketed `0`, `1`, `2-9`, `10-99`, `100-999`, `1000+`.
+    pub fn vote_buckets(&self) -> BTreeMap<usize, usize> {
+        count_by(self.getters.iter().map(|g| match g.vote_count() {
+            0 => 0,
+            1 => 1,
+            2..=9 => 2,
+            10..=99 => 10,
+            100..=999 => 100,
+            _ => 1000,
+        }))
+    }
+
+    /// Accessors whose getters settled on more than one slot.
     pub fn slot_disagreements(&self) -> Vec<&Site> {
         self.sites.iter().filter(|s| s.slots.len() > 1).collect()
     }
 
-    /// Table name to the slots its accessors' getters load.
+    /// Table name to the slots its accessors' getters settled on.
     pub fn slots_by_name(&self) -> BTreeMap<&str, BTreeSet<u32>> {
         let mut m: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
         for s in &self.sites {
@@ -653,13 +710,13 @@ impl Census {
     }
 
     /// Names passed by more than one accessor, or whose accessors' getters
-    /// load more than one slot.
+    /// settled on more than one slot.
     pub fn names_without_one_slot(&self) -> Vec<(&str, usize)> {
         self.slots_by_name().into_iter().filter(|(_, s)| s.len() > 1).map(|(n, s)| (n, s.len())).collect()
     }
 
     pub fn distinct_slots(&self) -> usize {
-        self.getters.iter().map(|g| g.slot).collect::<BTreeSet<_>>().len()
+        self.getters.iter().filter_map(Getter::slot).collect::<BTreeSet<_>>().len()
     }
 
     pub fn loader_shapes(&self) -> BTreeMap<String, usize> {
@@ -668,6 +725,10 @@ impl Census {
 
     pub fn loaders_found(&self) -> usize {
         self.sites.iter().filter(|s| s.loader.is_some()).count()
+    }
+
+    pub fn loaders_with_prefix(&self) -> usize {
+        self.sites.iter().filter(|s| s.loader.as_ref().is_some_and(|l| l.prefix_ok)).count()
     }
 
     pub fn loaders_with_prologue(&self) -> usize {
@@ -710,8 +771,8 @@ impl Census {
         self.sites.iter().filter(|s| !s.known).collect()
     }
 
-    /// Sites per parsed stream layout.
-    pub fn stream_hist(&self) -> BTreeMap<StreamLayout, usize> {
+    /// Sites per parsed stream fill.
+    pub fn stream_hist(&self) -> BTreeMap<StreamFill, usize> {
         count_by(self.sites.iter().filter_map(|s| s.stream))
     }
 
@@ -720,14 +781,16 @@ impl Census {
         self.sites.iter().filter(|s| s.loader.is_some() && s.stream.is_none()).collect()
     }
 
-    /// `stream fill: buffer +0x20 size +0x28 cursor +0x2c at 151 of 151 sites`,
-    /// with every other layout and the unparsed count after it.
+    /// `stream fill: buffer +0x20 size +0x28 cursor +0x2c, cursor from a
+    /// register (one record) at 137 of 139 sites`, with every other fill and
+    /// the unparsed count after it.
     pub fn stream_summary(&self) -> String {
         let h = self.stream_hist();
-        let mut v: Vec<(&StreamLayout, &usize)> = h.iter().collect();
+        let mut v: Vec<(&StreamFill, &usize)> = h.iter().collect();
         v.sort_by(|a, b| b.1.cmp(a.1));
         let n = self.sites.len();
-        let mut parts: Vec<String> = v.iter().map(|(l, c)| format!("{} at {c} of {n} sites", l.label())).collect();
+        let mut parts: Vec<String> =
+            v.iter().map(|(f, c)| format!("{}, {} at {c} of {n} sites", f.layout.label(), f.cursor.label())).collect();
         if parts.is_empty() {
             parts.push(format!("none parsed at {n} sites"));
         }
@@ -800,10 +863,10 @@ fn head_reached(heads: &[(usize, u32)], t: u32) -> Option<usize> {
     (a - t < HEAD_REACH).then_some(i)
 }
 
-/// The first `E8` in `[from, from + CALL_WINDOW)` whose target reaches an
-/// accessor head: the call's address, its target and the head's index.
-fn find_getter_call(img: &[u8], from: usize, heads: &[(usize, u32)]) -> Option<(u32, u32, usize)> {
-    for p in from..(from + CALL_WINDOW).min(img.len().saturating_sub(5)) {
+/// The first `E8` in `[from, to)` whose target reaches an accessor head: the
+/// call's address, its target and the head's index.
+fn find_getter_call(img: &[u8], from: usize, to: usize, heads: &[(usize, u32)]) -> Option<(u32, u32, usize)> {
+    for p in from..to.min(img.len().saturating_sub(5)) {
         if img[p] != 0xE8 {
             continue;
         }
@@ -835,12 +898,13 @@ fn find_loader(img: &[u8], from: u32, window: usize, stop: Option<u32>) -> Optio
         let target = rip_target(call_at as u32, 5, rel);
         let head = img.get(target as usize..target as usize + LOADER_PROLOGUE.len());
         let prologue_ok = head == Some(&LOADER_PROLOGUE[..]);
+        let prefix_ok = head.is_some_and(|h| h.starts_with(&LOADER_PREFIX));
         let prologue = match head {
             Some([0xE9, ..]) => LoaderPrologue::Jmp,
             Some(b) => LoaderPrologue::Bytes(hex_bytes(b)),
             None => LoaderPrologue::Bytes("(outside the image)".into()),
         };
-        return Some(LoaderCall { at: p as u32, shape, r9_disp, call_at: call_at as u32, target, prologue, prologue_ok });
+        return Some(LoaderCall { at: p as u32, shape, r9_disp, call_at: call_at as u32, target, prologue, prefix_ok, prologue_ok });
     }
     None
 }
@@ -857,37 +921,36 @@ pub fn measure(exe: &Exe, b_window: usize, names_file: &Path) -> Result<Census> 
     }
     heads.sort_by_key(|&(_, at)| at);
 
-    // Getters: every slot load + bounds check whose call reaches a head.
+    // Getters: every getter-pattern hit whose call reaches a head.
+    let getter_pat = Pattern::parse(GETTER_PATTERN).context("GETTER_PATTERN does not parse")?;
     let mut getters = Vec::new();
     let mut lookalikes = 0;
-    for p in 0..img.len().saturating_sub(12) {
-        if img[p] != 0x48 || img[p + 1] != 0x8B || img[p + 2] & 0xC7 != 0x05 {
-            continue;
-        }
-        let Some((slot_reg, disp, creg, count, len)) = parse_slot_load(&img[p..(p + 12).min(img.len())]) else { continue };
-        let Some((call_at, target, site)) = find_getter_call(img, p + len, &heads) else {
+    for p in getter_pat.find_all_overlapping(img) {
+        let Some((call_at, target, site)) = find_getter_call(img, p + GETTER_LEN, p + CALL_WINDOW, &heads) else {
             lookalikes += 1;
             continue;
         };
-        let manager = parse_manager(&img[p + len..call_at as usize], slot_reg, count);
-        let at = p as u32;
-        let fn_start = exe.function_start(at).0;
-        let prologue = match fn_start {
-            Some(s) if s <= at && at - s <= STANDALONE_MAX => GetterPrologue::Standalone(hex_bytes(&img[s as usize..p])),
-            _ => GetterPrologue::Inlined,
-        };
+        let manager = parse_manager(&img[p + GETTER_LEN..call_at as usize], GETTER_COUNT);
         getters.push(Getter {
-            at,
-            fn_start,
-            prologue,
-            slot_reg: reg(&R64, slot_reg),
-            slot: rip_target(at, 7, disp),
-            count_reg: reg(&R32, creg),
+            at: p as u32,
+            regs: getter_regs(&img[p..p + GETTER_LEN]),
             manager,
             call_at,
             target,
             site,
+            votes: BTreeMap::new(),
         });
+    }
+
+    // The vote: every `mov rcx,[rip+slot]; call` pair whose call lands on a getter.
+    let call_pat = Pattern::parse(CALL_PATTERN).context("CALL_PATTERN does not parse")?;
+    let calls = call_pat.find_all_overlapping(img);
+    let by_start: BTreeMap<u32, usize> = getters.iter().enumerate().map(|(i, g)| (g.at, i)).collect();
+    for &c in &calls {
+        let (Some(sd), Some(cd)) = (i32_at(img, c + 3), i32_at(img, c + 8)) else { continue };
+        let target = rip_target(c as u32, 12, cd);
+        let Some(&gi) = by_start.get(&target) else { continue };
+        *getters[gi].votes.entry(rip_target(c as u32, 7, sd)).or_insert(0) += 1;
     }
 
     let mut sites = Vec::with_capacity(heads.len());
@@ -905,7 +968,8 @@ pub fn measure(exe: &Exe, b_window: usize, names_file: &Path) -> Result<Census> 
             _ => None,
         };
         let mine: Vec<usize> = getters.iter().enumerate().filter(|(_, g)| g.site == n).map(|(i, _)| i).collect();
-        let slots: BTreeSet<u32> = mine.iter().map(|&i| getters[i].slot).collect();
+        let slots: BTreeSet<u32> = mine.iter().filter_map(|&i| getters[i].slot()).collect();
+        let votes = mine.iter().map(|&i| getters[i].vote_count()).sum();
         let from_getter = mine.iter().map(|&i| getters[i].target).min();
         let (fn_start, fn_from_getter) = match from_getter {
             Some(t) => (Some(t), true),
@@ -922,6 +986,7 @@ pub fn measure(exe: &Exe, b_window: usize, names_file: &Path) -> Result<Census> 
             call_at,
             getters: mine,
             slots,
+            votes,
             loader,
             stream,
             name,
@@ -931,7 +996,7 @@ pub fn measure(exe: &Exe, b_window: usize, names_file: &Path) -> Result<Census> 
 
     let seen: BTreeSet<String> = sites.iter().filter_map(|s| s.name.as_deref()).map(name_key).collect();
     let names_unseen = names.iter().filter(|n| !seen.contains(&name_key(n))).cloned().collect();
-    Ok(Census { getters, lookalikes, sites, b_window, names_total: names.len(), names_unseen })
+    Ok(Census { getters, lookalikes, calls: calls.len(), sites, b_window, names_total: names.len(), names_unseen })
 }
 
 fn hist<K: std::fmt::Display>(m: &BTreeMap<K, usize>) -> String {
@@ -944,7 +1009,7 @@ fn hist_hex(m: &BTreeMap<u32, usize>) -> String {
 
 pub fn print_sites(out: &mut impl Write, c: &Census, tsv: bool) -> Result<()> {
     if tsv {
-        writeln!(out, "rva\thead\tfn\thead_off\tfn_from\ttail\tcall_at\tgetters\tslots\tloader_at\tloader_head_dist\tloader_shape\tloader_call\tloader_target\tloader_prologue\tprologue_ok\tstream_buf\tstream_size\tstream_cursor\tname\tknown")?;
+        writeln!(out, "rva\thead\tfn\thead_off\tfn_from\ttail\tcall_at\tgetters\tvotes\tslots\tloader_at\tloader_head_dist\tloader_shape\tloader_call\tloader_target\tloader_prologue\tprologue_ok\tstream_buf\tstream_size\tstream_cursor\tcursor_fill\tname\tknown")?;
     }
     for s in &c.sites {
         let opt = |v: Option<u32>| v.map(|x| format!("{x:#x}")).unwrap_or_default();
@@ -957,21 +1022,30 @@ pub fn print_sites(out: &mut impl Write, c: &Census, tsv: bool) -> Result<()> {
                 format!("{:#x}", l.call_at),
                 format!("{:#x}", l.target),
                 l.prologue.label(),
-                if l.prologue_ok { "ok" } else { "NO" }.to_string(),
+                if l.prologue_ok { "ok" } else if l.prefix_ok { "prefix" } else { "NO" }.to_string(),
             ),
             None => Default::default(),
         };
         let name = s.name.clone().unwrap_or_else(|| "?".into());
-        let (fb, fs, fc) = match &s.stream {
-            Some(l) => (format!("{:#x}", l.buf), format!("{:#x}", l.size), format!("{:#x}", l.cursor)),
+        let (fb, fs, fc, ff) = match &s.stream {
+            Some(f) => (
+                format!("{:#x}", f.layout.buf),
+                format!("{:#x}", f.layout.size),
+                format!("{:#x}", f.layout.cursor),
+                match f.cursor {
+                    CursorFill::FileOffset => "entry",
+                    CursorFill::Register => "reg",
+                }
+                .to_string(),
+            ),
             None => Default::default(),
         };
-        let fill = if fb.is_empty() { "-".to_string() } else { format!("{fb}/{fs}/{fc}") };
+        let fill = if fb.is_empty() { "-".to_string() } else { format!("{fb}/{fs}/{fc} {ff}") };
         let from = if s.fn_from_getter { "getter" } else { "pdata" };
         if tsv {
             writeln!(
                 out,
-                "{:#x}\t{}\t{}\t{}\t{from}\t{}\t{}\t{}\t{slots}\t{la}\t{ld}\t{ls}\t{lc}\t{lt}\t{lp}\t{lok}\t{fb}\t{fs}\t{fc}\t{name}\t{}",
+                "{:#x}\t{}\t{}\t{}\t{from}\t{}\t{}\t{}\t{}\t{slots}\t{la}\t{ld}\t{ls}\t{lc}\t{lt}\t{lp}\t{lok}\t{fb}\t{fs}\t{fc}\t{ff}\t{name}\t{}",
                 s.at,
                 s.head,
                 opt(s.fn_start),
@@ -979,18 +1053,20 @@ pub fn print_sites(out: &mut impl Write, c: &Census, tsv: bool) -> Result<()> {
                 s.tail.label(),
                 opt(s.call_at),
                 s.getters.len(),
+                s.votes,
                 s.known
             )?;
         } else {
             writeln!(
                 out,
-                "  +{:#x} h{} fn {:<10} +{:<5} {:<18} getters {} slot {:<10} loader +{:<5} {:<50} {:<3} fill {:<14} {name}{}",
+                "  +{:#x} h{} fn {:<10} +{:<5} {:<18} getters {} votes {:<5} slot {:<10} loader +{:<5} {:<50} {:<6} fill {:<18} {name}{}",
                 s.at,
                 s.head,
                 opt(s.fn_start),
                 opt(s.head_offset()),
                 s.tail.label(),
                 s.getters.len(),
+                s.votes,
                 if slots.is_empty() { "-" } else { &slots },
                 if ld.is_empty() { "-" } else { &ld },
                 if ls.is_empty() { "-" } else { &ls },
@@ -1011,14 +1087,15 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
         writeln!(out, "key\tvalue")?;
         writeln!(out, "getters\t{}", c.getters.len())?;
         writeln!(out, "getter_lookalikes\t{}", c.lookalikes)?;
-        for (k, v) in c.getter_prologues() {
-            writeln!(out, "getter_prologue\t{k}\t{v}")?;
+        writeln!(out, "callers\t{}", c.calls)?;
+        for (k, v) in c.getter_regs() {
+            writeln!(out, "getter_regs\t{k}\t{v}")?;
         }
         for (k, v) in c.getter_call_dists() {
             writeln!(out, "getter_call_dist\t{k:#x}\t{v}")?;
         }
-        for ((s, r), v) in c.getter_regs() {
-            writeln!(out, "getter_regs\t{s}\t{r}\t{v}")?;
+        for (k, v) in c.vote_buckets() {
+            writeln!(out, "getter_votes\t{k}\t{v}")?;
         }
         for (k, v) in c.manager_layouts() {
             writeln!(out, "manager\t{}\t{v}", k.label())?;
@@ -1036,6 +1113,8 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
         for (k, v) in c.getters_per_site() {
             writeln!(out, "getters_per_site\t{k}\t{v}")?;
         }
+        writeln!(out, "sites_without_slot\t{}", c.sites_without_slot().len())?;
+        writeln!(out, "split_votes\t{}", c.split_votes().len())?;
         writeln!(out, "slot_disagreements\t{}", c.slot_disagreements().len())?;
         writeln!(out, "names_without_one_slot\t{}", c.names_without_one_slot().len())?;
         writeln!(out, "distinct_slots\t{}", c.distinct_slots())?;
@@ -1043,6 +1122,7 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
             writeln!(out, "loader_shape\t{k}\t{v}")?;
         }
         writeln!(out, "loaders\t{}", c.loaders_found())?;
+        writeln!(out, "loaders_with_prefix\t{}", c.loaders_with_prefix())?;
         writeln!(out, "loaders_with_prologue\t{}", c.loaders_with_prologue())?;
         for (k, v) in c.loader_prologues() {
             writeln!(out, "loader_prologue\t{}\t{v}", k.label())?;
@@ -1056,8 +1136,8 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
         if let Some(w) = c.suggested_b_window() {
             writeln!(out, "b_window_suggested\t{w:#x}")?;
         }
-        for (l, v) in c.stream_hist() {
-            writeln!(out, "stream_fill\t{:#x}\t{:#x}\t{:#x}\t{v}", l.buf, l.size, l.cursor)?;
+        for (f, v) in c.stream_hist() {
+            writeln!(out, "stream_fill\t{:#x}\t{:#x}\t{:#x}\t{:?}\t{v}", f.layout.buf, f.layout.size, f.layout.cursor, f.cursor)?;
         }
         writeln!(out, "stream_unparsed\t{}", c.streams_unparsed().len())?;
         writeln!(out, "names_total\t{}", c.names_total)?;
@@ -1077,10 +1157,10 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
         c.loaders_found(),
         c.b_window
     )?;
-    let regs: Vec<String> = c.getter_regs().iter().map(|((s, r), n)| format!("mov {s} / cmp {r}: {n}")).collect();
+    let regs: Vec<String> = c.getter_regs().iter().map(|(r, n)| format!("{r}: {n}")).collect();
     writeln!(
         out,
-        "  getters: slot load `mov r64,[rip+slot]; cmp r32,[r64+d8]` with a call into an accessor within {CALL_WINDOW:#x}; {} other slot-load pair(s) reach none; registers {}",
+        "  getters: prologue and `cmp edx,[rcx+0x20]` with a call into an accessor within {CALL_WINDOW:#x}; {} other prologue hit(s) reach none; registers {}",
         c.lookalikes,
         if regs.is_empty() { "none".to_string() } else { regs.join(", ") }
     )?;
@@ -1089,10 +1169,14 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
     for (m, names) in c.manager_outliers() {
         writeln!(out, "      {}: {}", m.label(), names.iter().copied().collect::<Vec<_>>().join(" "))?;
     }
-    writeln!(out, "    slot load -> accessor call: {}", hist_hex(&c.getter_call_dists()))?;
-    for (p, n) in c.getter_prologues() {
-        writeln!(out, "    prologue {p}: {n}")?;
-    }
+    writeln!(out, "    getter start -> accessor call: {}", hist_hex(&c.getter_call_dists()))?;
+    writeln!(
+        out,
+        "    slot vote: {} `mov rcx,[rip+slot]; call` pair(s) exe-wide; votes per getter {} (bucket: 0, 1, 2-9, 10-99, 100-999, 1000+); {} getter(s) with split votes; at least {MIN_SLOT_VOTES} unanimous to settle",
+        c.calls,
+        hist(&c.vote_buckets()),
+        c.split_votes().len()
+    )?;
     let hc = c.head_counts();
     writeln!(
         out,
@@ -1102,7 +1186,7 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
         hist_hex(&c.head_offsets())
     )?;
     for (i, (label, pat, _)) in HEADS.iter().enumerate() {
-        writeln!(out, "    head {i} {label:<18} {:>4}  {pat}", hc[i])?;
+        writeln!(out, "    head {i} {label:<8} {:>4}  {pat}", hc[i])?;
     }
     writeln!(out, "    tails: {}", hist(&c.tails()))?;
     for s in c.rejected_tails() {
@@ -1110,9 +1194,10 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
     }
     writeln!(
         out,
-        "  slots: getters per accessor {}; {} accessor(s) without a getter; {} with getters disagreeing on the slot; {} distinct slot(s); {} name(s) without exactly one slot",
+        "  slots: getters per accessor {}; {} accessor(s) without a getter; {} without a settled slot; {} with getters disagreeing on the slot; {} distinct slot(s); {} name(s) without exactly one slot",
         hist(&c.getters_per_site()),
         c.sites_without_getter().len(),
+        c.sites_without_slot().len(),
         c.slot_disagreements().len(),
         c.distinct_slots(),
         c.names_without_one_slot().len()
@@ -1120,15 +1205,19 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
     for s in c.sites_without_getter() {
         writeln!(out, "    no getter: +{:#x} {}", s.at, s.name.clone().unwrap_or_else(|| "?".into()))?;
     }
+    for s in c.sites_without_slot() {
+        writeln!(out, "    no settled slot: +{:#x} {} ({} vote(s))", s.at, s.name.clone().unwrap_or_else(|| "?".into()), s.votes)?;
+    }
     for (n, k) in c.names_without_one_slot() {
         writeln!(out, "    {n}: {k} slots")?;
     }
     let shapes: Vec<String> = c.loader_shapes().iter().map(|(s, n)| format!("{s}: {n}")).collect();
     writeln!(
         out,
-        "  loader calls: {}/{} found, {} open with LOADER_PROLOGUE ({} bytes); shapes {}",
+        "  loader calls: {}/{} found, {} open with LOADER_PREFIX, {} with LOADER_PROLOGUE ({} bytes); shapes {}",
         c.loaders_found(),
         c.sites.len(),
+        c.loaders_with_prefix(),
         c.loaders_with_prologue(),
         LOADER_PROLOGUE.len(),
         if shapes.is_empty() { "none".to_string() } else { shapes.join("; ") }
@@ -1176,10 +1265,10 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
         for x in c.getters_of("gimmickinfo") {
             writeln!(
                 out,
-                "    getter {} slot load +{:#x}, slot +{:#x}, call +{:#x}; {}",
-                x.fn_start.map(|s| format!("+{s:#x}")).unwrap_or_else(|| "?".into()),
+                "    getter +{:#x}, slot {} ({} vote(s)), call +{:#x}; {}",
                 x.at,
-                x.slot,
+                x.slot().map(|s| format!("+{s:#x}")).unwrap_or_else(|| "NOT SETTLED".into()),
+                x.vote_count(),
                 x.call_at,
                 x.manager.label()
             )?;
@@ -1197,7 +1286,7 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
             )?;
         }
         match &g.stream {
-            Some(l) => writeln!(out, "    stream fill: {}", l.label())?,
+            Some(f) => writeln!(out, "    stream fill: {}, {}", f.layout.label(), f.cursor.label())?,
             None => writeln!(out, "    stream fill: NOT PARSED")?,
         }
     } else {
@@ -1213,46 +1302,40 @@ pub fn print(out: &mut impl Write, c: &Census, sites: bool, tsv: bool) -> Result
 mod tests {
     use super::*;
 
-    /// The `gimmickinfo` getter on 26636972 (`+0x3dac70`, 0x76 bytes).
-    const GETTER_26636972: [u8; 0x76] = [
-        0x48, 0x83, 0xEC, 0x28, 0x44, 0x0F, 0xB7, 0x01, 0x48, 0x8B, 0x0D, 0x19, 0xB7, 0xE6, 0x06, 0x44, 0x3B, 0x41,
-        0x28, 0x72, 0x0C, 0x48, 0x8B, 0x05, 0xFC, 0xE8, 0xDD, 0x06, 0x48, 0x83, 0xC4, 0x28, 0xC3, 0x48, 0x8B, 0x41,
-        0x20, 0x4B, 0x8D, 0x14, 0x40, 0x48, 0x83, 0x7C, 0xD0, 0x08, 0x00, 0x48, 0x89, 0x5C, 0x24, 0x20, 0x48, 0x8D,
-        0x1C, 0xD0, 0x75, 0x20, 0x48, 0x8D, 0x54, 0x24, 0x30, 0xE8, 0x0C, 0x60, 0x00, 0x00, 0x83, 0x38, 0x00, 0x74,
-        0x11, 0x48, 0x8B, 0x05, 0xC8, 0xE8, 0xDD, 0x06, 0x48, 0x8B, 0x5C, 0x24, 0x20, 0x48, 0x83, 0xC4, 0x28, 0xC3,
-        0x48, 0x8B, 0x4B, 0x08, 0x48, 0x8B, 0x05, 0xB3, 0xE8, 0xDD, 0x06, 0x48, 0x85, 0xC9, 0x48, 0x8B, 0x5C, 0x24,
-        0x20, 0x48, 0x0F, 0x45, 0xC1, 0x48, 0x83, 0xC4, 0x28, 0xC3,
-    ];
+    fn hexv(s: &str) -> Vec<u8> {
+        s.split_whitespace().map(|h| u8::from_str_radix(h, 16).unwrap()).collect()
+    }
+
+    /// The `gimmickinfo` getter on 26949954 (`+0x3ead20`) up to its call to
+    /// the accessor at `+0xcb`.
+    const GETTER_26949954: &str = "48 89 5c 24 08 48 89 6c 24 18 48 89 74 24 20 57 48 83 ec 30 8b ea 48 8b f1 3b 51 20 \
+        0f 83 0e 01 00 00 48 8b 49 08 e8 a5 5f 54 02 84 c0 0f 84 fd 00 00 00 48 8d 3c 6d 00 00 00 00 48 03 fd \
+        48 c1 e7 04 48 03 7e 18 48 8b 46 08 80 78 18 00 0f 84 d6 00 00 00 80 78 20 00 0f 85 cc 00 00 00 80 78 \
+        21 00 0f 85 c2 00 00 00 e8 23 db ff ff 48 8b d8 48 89 44 24 20 c6 44 24 28 01 b8 01 00 00 00 f0 0f c1 \
+        43 08 ff c0 8b 4b 0c c1 e9 1f 84 c9 75 0f 83 f8 01 0f 94 c2 48 8b 03 48 8b cb ff 50 30 f7 43 0c 00 00 \
+        00 40 74 04 f0 ff 43 0c 48 8b 03 33 d2 48 8b cb ff 50 18 90 48 83 7f 20 00 75 1a 44 0f b7 c5 48 8d 54 \
+        24 48 48 8b ce e8 00 00 00 00";
 
     #[test]
-    fn the_getter_slot_load_and_manager_offsets_parse() {
-        let (slot_reg, disp, creg, count, len) = parse_slot_load(&GETTER_26636972[8..]).unwrap();
-        assert_eq!((reg(&R64, slot_reg), disp, reg(&R32, creg), count, len), ("rcx", 0x06E6B719, "r8d", 0x28, 11));
-        // From the end of the bounds check to the E8 at +0x3f.
-        let m = parse_manager(&GETTER_26636972[8 + len..0x3F], slot_reg, count);
-        assert_eq!(m, ManagerLayout { count: 0x28, entries: Some(0x20), stride: Some(24), object: Some(0x08) });
-        assert_eq!(m.label(), "count +0x28, entries +0x20, stride 24, object +0x8");
-        // The inlined form: lea first, entries into rsi, object through lea rdi.
-        // lea rdx,[rax+rax*2]; mov rax,[rcx+0x20]; lea rsi,[rax+rdx*8]; cmp qword [rsi+8],0
-        let inl = [0x48, 0x8D, 0x14, 0x40, 0x48, 0x8B, 0x41, 0x20, 0x48, 0x8D, 0x34, 0xD0, 0x48, 0x83, 0x7E, 0x08, 0x00];
-        assert_eq!(parse_manager(&inl, 1, 0x28), m);
-        // The 32-byte entries: mov rbx,r8; shl rbx,5; add rbx,[rcx+0x20]; cmp qword [rbx+0x10],0
-        let wide = [0x49, 0x8B, 0xD8, 0x48, 0xC1, 0xE3, 0x05, 0x48, 0x03, 0x59, 0x20, 0x48, 0x83, 0x7B, 0x10, 0x00];
-        assert_eq!(parse_manager(&wide, 1, 0x28), ManagerLayout { count: 0x28, entries: Some(0x20), stride: Some(32), object: Some(0x10) });
-        // The old shape (mov rbx,[rip]; cmp edi,[rbx+8]) still parses as a pair.
-        let old = [0x48, 0x8B, 0x1D, 1, 0, 0, 0, 0x3B, 0x7B, 0x08];
-        assert_eq!(parse_slot_load(&old).map(|t| (t.0, t.2, t.3, t.4)), Some((3, 7, 0x08, 10)));
-        // A compare against another base is not a bounds check.
-        assert_eq!(parse_slot_load(&[0x48, 0x8B, 0x0D, 1, 0, 0, 0, 0x44, 0x3B, 0x42, 0x28]), None);
-        assert_eq!(parse_slot_load(&[0x48, 0x8B, 0x0D, 1, 0, 0, 0, 0x90, 0x90, 0x90]), None);
+    fn the_getter_pattern_and_manager_layout_parse() {
+        let g = hexv(GETTER_26949954);
+        assert!(Pattern::parse(GETTER_PATTERN).unwrap().find_all(&g) == vec![0]);
+        assert_eq!(getter_regs(&g), "mov ebp,edx; mov rsi,rcx");
+        let m = parse_manager(&g[GETTER_LEN..0xCB], GETTER_COUNT);
+        assert_eq!(m, ManagerLayout { count: 0x20, entries: Some(0x18), stride: Some(48), object: Some(0x20) });
+        assert_eq!(m.label(), "count +0x20, entries +0x18, stride 48, object +0x20");
+        // AIEventTableInfo's 56-byte entries: imul rdi,rbp,0x38; add rdi,[rsi+0x18]; cmp qword [rdi+0x28],0
+        let wide = hexv("48 6b fd 38 48 03 7e 18 48 8b 46 08 48 83 7f 28 00");
+        assert_eq!(parse_manager(&wide, 0x20), ManagerLayout { count: 0x20, entries: Some(0x18), stride: Some(56), object: Some(0x28) });
+        // No entries load: nothing else is read.
+        assert_eq!(parse_manager(&[0x90; 16], 0x20), ManagerLayout { count: 0x20, entries: None, stride: None, object: None });
     }
 
     #[test]
     fn the_tail_parses_and_anything_else_is_rejected() {
-        assert_eq!(parse_tail(&[0x48, 0x8D, 0x4D, 0x40, 0xE8, 0, 0, 0, 0]), (Tail::RbpDisp8(0x40), Some(18)));
-        assert_eq!(Tail::RbpDisp8(0x40).label(), "lea rcx,[rbp+0x40]");
+        assert_eq!(parse_tail(&[0x48, 0x8D, 0x4D, 0x50, 0xE8, 0, 0, 0, 0]), (Tail::RbpDisp8(0x50), Some(18)));
+        assert_eq!(Tail::RbpDisp8(0x50).label(), "lea rcx,[rbp+0x50]");
         assert_eq!(Tail::RbpDisp8(-0x30).label(), "lea rcx,[rbp-0x30]");
-        // The 26345091..26480954 tail is not this build's.
         let (t, c) = parse_tail(&[0x49, 0x8D, 0x4B, 0x10, 0xE8, 0, 0, 0, 0]);
         assert!(matches!(t, Tail::Other(_)));
         assert_eq!(c, None);
@@ -1263,17 +1346,15 @@ mod tests {
     #[test]
     fn the_loader_call_grammar_covers_every_seen_shape() {
         let sh = |index, rdx, rcx| Shape { index, rdx, rcx };
-        let movzx = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC6, 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0];
-        assert_eq!(parse_loader_call(&movzx), Some((sh(IndexLoad::Movzx16("r14w"), "rdi", "rsi"), -0x30, 14)));
-        assert_eq!(sh(IndexLoad::Movzx16("r14w"), "rdi", "rsi").label(), "movzx r8d,r14w; mov rdx,rdi; mov rcx,rsi");
-        let mov = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x8B, 0xC6, 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0];
-        assert_eq!(parse_loader_call(&mov), Some((sh(IndexLoad::Mov("r14d"), "rdi", "rsi"), -0x30, 13)));
-        let byte = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB6, 0xC6, 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0];
-        assert_eq!(parse_loader_call(&byte).map(|t| t.0.index), Some(IndexLoad::Movzx8("r14b")));
-        // No index load, and the 89 encodings of the two moves.
+        let movzx = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC7, 0x48, 0x8B, 0xD6, 0x49, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0];
+        assert_eq!(parse_loader_call(&movzx), Some((sh(IndexLoad::Movzx16("r15w"), "rsi", "r14"), -0x30, 14)));
+        assert_eq!(sh(IndexLoad::Movzx16("r15w"), "rsi", "r14").label(), "movzx r8d,r15w; mov rdx,rsi; mov rcx,r14");
+        let mov = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x8B, 0xC7, 0x48, 0x8B, 0xD6, 0x49, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0];
+        assert_eq!(parse_loader_call(&mov), Some((sh(IndexLoad::Mov("r15d"), "rsi", "r14"), -0x30, 13)));
+        let byte = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB6, 0xC7, 0x48, 0x8B, 0xD6, 0x49, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0];
+        assert_eq!(parse_loader_call(&byte).map(|t| t.0.index), Some(IndexLoad::Movzx8("r15b")));
         let bare = [0x4C, 0x8D, 0x4D, 0xD0, 0x48, 0x89, 0xFA, 0x48, 0x89, 0xF1, 0xE8, 0, 0, 0, 0];
         assert_eq!(parse_loader_call(&bare), Some((sh(IndexLoad::None, "rdi", "rsi"), -0x30, 10)));
-        // Cut before the call, and the old rsp-relative lea r9: not a loader call.
         assert_eq!(parse_loader_call(&movzx[..15]), None);
         assert_eq!(parse_loader_call(&[0x4C, 0x8D, 0x4C, 0x24, 0x30, 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0]), None);
         assert_eq!(parse_loader_call(&[0x90; 20]), None);
@@ -1289,68 +1370,100 @@ mod tests {
 
     #[test]
     fn a_getter_call_must_reach_a_head() {
-        let heads = [(0usize, 0x130u32), (1, 0x400)];
+        let heads = [(0usize, 0x169u32), (1, 0x400)];
         assert_eq!(head_reached(&heads, 0x100), Some(0));
-        assert_eq!(head_reached(&heads, 0x130), Some(0));
-        assert_eq!(head_reached(&heads, 0x0B0), None, "0x80 or more before the head is not this accessor");
+        assert_eq!(head_reached(&heads, 0x169), Some(0));
+        assert_eq!(head_reached(&heads, 0x0E9), None, "0x80 or more before the head is not this accessor");
         assert_eq!(head_reached(&heads, 0x500), None);
         let mut img = vec![0x90u8; 0x100];
-        // A stray E8 to nowhere, then the real call to 0x100 -> head 0x130.
         img[0x10] = 0xE8;
         img[0x11..0x15].copy_from_slice(&0x1000i32.to_le_bytes());
         img[0x20] = 0xE8;
         img[0x21..0x25].copy_from_slice(&(0x100i32 - 0x25).to_le_bytes());
-        assert_eq!(find_getter_call(&img, 0x08, &heads), Some((0x20, 0x100, 0)));
-        assert_eq!(find_getter_call(&img, 0x21, &heads), None);
+        assert_eq!(find_getter_call(&img, 0x08, 0x100, &heads), Some((0x20, 0x100, 0)));
+        assert_eq!(find_getter_call(&img, 0x21, 0x100, &heads), None);
+        assert_eq!(find_getter_call(&img, 0x08, 0x20, &heads), None, "the window is honoured");
     }
 
     #[test]
     fn the_loader_search_stops_at_the_next_head() {
         let mut img = vec![0x90u8; 0x200];
-        let call = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC6, 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0];
+        let call = [0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC7, 0x48, 0x8B, 0xD6, 0x49, 0x8B, 0xCE, 0xE8, 0, 0, 0, 0];
         img[0x100..0x100 + call.len()].copy_from_slice(&call);
         img[0x113..0x113 + LOADER_PROLOGUE.len()].copy_from_slice(&LOADER_PROLOGUE);
         let l = find_loader(&img, 0x80, 0x400, None).unwrap();
-        assert_eq!((l.at, l.call_at, l.target, l.prologue_ok, l.r9_disp), (0x100, 0x10E, 0x113, true, -0x30));
+        assert_eq!((l.at, l.call_at, l.target, l.prologue_ok, l.prefix_ok, l.r9_disp), (0x100, 0x10E, 0x113, true, true, -0x30));
         assert!(find_loader(&img, 0x80, 0x400, Some(0xF0)).is_none(), "a head before it ends the search");
         assert!(find_loader(&img, 0x80, 0x40, None).is_none(), "the window is honoured");
+        img[0x118] = 0x4C; // still the prefix, not the prologue
+        let l = find_loader(&img, 0x80, 0x400, None).unwrap();
+        assert_eq!((l.prologue_ok, l.prefix_ok), (false, true));
         img[0x113] = 0xE9;
         assert_eq!(find_loader(&img, 0x80, 0x400, None).unwrap().prologue, LoaderPrologue::Jmp);
     }
 
     #[test]
     fn b_window_is_the_rounded_maximum_plus_slack() {
-        let c = Census { getters: Vec::new(), lookalikes: 0, sites: Vec::new(), b_window: 0, names_total: 0, names_unseen: Vec::new() };
+        let c = Census { getters: Vec::new(), lookalikes: 0, calls: 0, sites: Vec::new(), b_window: 0, names_total: 0, names_unseen: Vec::new() };
         assert_eq!(c.suggested_b_window(), None);
         let s = Site {
             head: 0,
-            at: 0xF0,
-            fn_start: Some(0xC0),
+            at: 0x169,
+            fn_start: Some(0x100),
             fn_from_getter: true,
-            tail: Tail::RbpDisp8(0x40),
-            call_at: Some(0x102),
+            tail: Tail::RbpDisp8(0x50),
+            call_at: Some(0x17B),
             getters: Vec::new(),
             slots: BTreeSet::new(),
+            votes: 0,
             loader: Some(LoaderCall {
-                at: 0x17D,
-                shape: Shape { index: IndexLoad::None, rdx: "rdi", rcx: "rsi" },
+                at: 0x203,
+                shape: Shape { index: IndexLoad::None, rdx: "rsi", rcx: "r14" },
                 r9_disp: -0x30,
-                call_at: 0x18B,
+                call_at: 0x211,
                 target: 0,
                 prologue: LoaderPrologue::Jmp,
+                prefix_ok: false,
                 prologue_ok: false,
             }),
             stream: None,
             name: None,
             known: false,
         };
-        assert_eq!((s.head_offset(), s.loader_head_dist(), s.loader_dist()), (Some(0x30), Some(0x8D), Some(0x7B)));
-        let c = Census { getters: Vec::new(), lookalikes: 0, sites: vec![s], b_window: 0, names_total: 0, names_unseen: Vec::new() };
-        assert_eq!(c.suggested_b_window(), Some(0xC0));
+        assert_eq!((s.head_offset(), s.loader_head_dist(), s.loader_dist()), (Some(0x69), Some(0x9A), Some(0x88)));
+        let c = Census { getters: Vec::new(), lookalikes: 0, calls: 0, sites: vec![s], b_window: 0, names_total: 0, names_unseen: Vec::new() };
+        assert_eq!(c.suggested_b_window(), Some(0xD0));
     }
 
-    /// The `gimmickinfo` fill on 26636972, `+0x3e0d35..+0x3e0d7e` (the record
-    /// path from the entry address to the loader call's `lea r9,[rbp-0x30]`).
+    #[test]
+    fn a_slot_settles_on_unanimous_votes_only() {
+        let mut g = Getter {
+            at: 0,
+            regs: String::new(),
+            manager: ManagerLayout { count: 0x20, entries: None, stride: None, object: None },
+            call_at: 0xCB,
+            target: 0,
+            site: 0,
+            votes: BTreeMap::new(),
+        };
+        assert_eq!(g.slot(), None);
+        g.votes.insert(0x73F2200, 1);
+        assert_eq!(g.slot(), None, "one vote is below MIN_SLOT_VOTES");
+        g.votes.insert(0x73F2200, 1259);
+        assert_eq!(g.slot(), Some(0x73F2200));
+        g.votes.insert(0x7000000, 1);
+        assert_eq!(g.slot(), None, "a split vote settles nothing");
+        assert_eq!(g.vote_count(), 1260);
+    }
+
+    /// The `gimmickinfo` fill on 26949954, `+0x3ed070..+0x3ed0f3` (from the
+    /// end of the file-load call to the loader call's `lea r9,[rbp-0x30]`).
+    const FILL_26949954: &str = "8b 45 50 85 c0 74 46 89 06 48 8b 5d 40 48 85 db 0f 84 fa 00 00 00 48 8b cb e8 22 25 \
+        23 01 e8 bd 21 23 01 41 be 0e 02 00 00 65 48 8b 04 25 58 00 00 00 48 8b 08 41 80 3c 0e 00 48 8b cb 0f 84 \
+        c4 00 00 00 e8 98 4d 90 04 e9 bf 00 00 00 4c 8d 2d 4c 38 8e 05 4c 89 6d d0 c6 45 d8 00 48 89 7d e0 48 89 \
+        7d e8 4c 8d 25 ad 37 8e 05 4c 89 65 d0 48 8b 5d 40 48 8b 03 48 89 45 f0 8b 43 0c 89 45 f8 89 7d fc";
+
+    /// The `gimmickinfo` fill on 26636972, `+0x3e0d35..+0x3e0d7e`.
     const FILL_26636972: [u8; 73] = [
         0x4B, 0x8D, 0x0C, 0x76, 0x48, 0x8B, 0x46, 0x20, 0x48, 0x8D, 0x14, 0xC8, 0x4C, 0x8D, 0x25, 0x80, 0xB1, 0x75,
         0x05, 0x4C, 0x89, 0x65, 0xD0, 0xC6, 0x45, 0xD8, 0x00, 0x4C, 0x89, 0x6D, 0xE0, 0x4C, 0x89, 0x6D, 0xE8, 0x4C,
@@ -1362,12 +1475,19 @@ mod tests {
     #[test]
     fn the_stream_fill_parses_like_the_plugin_side() {
         let new = StreamLayout { buf: 0x20, size: 0x28, cursor: 0x2C };
-        assert_eq!(parse_stream_fill(&FILL_26636972, -0x30), Some(new));
+        let one = StreamFill { layout: new, cursor: CursorFill::Register };
+        assert_eq!(parse_stream_fill(&hexv(FILL_26949954), -0x30), Some(one));
         assert_eq!(new.label(), "buffer +0x20 size +0x28 cursor +0x2c");
+        assert_eq!(
+            parse_stream_fill(&FILL_26636972, -0x30),
+            Some(StreamFill { layout: new, cursor: CursorFill::FileOffset })
+        );
         // Relative to the object's start, which is the lea r9 displacement.
-        assert_eq!(parse_stream_fill(&FILL_26636972, -0x20), Some(StreamLayout { buf: 0x10, size: 0x18, cursor: 0x1C }));
+        assert_eq!(
+            parse_stream_fill(&FILL_26636972, -0x20).map(|f| f.layout),
+            Some(StreamLayout { buf: 0x10, size: 0x18, cursor: 0x1C })
+        );
         assert_eq!(parse_stream_fill(&FILL_26636972, -0x0F), None, "a field before the object is no field");
-        // A second size store is ambiguous; no fill at all is nothing.
         let mut two = FILL_26636972.to_vec();
         two.extend_from_slice(&[0x8B, 0x43, 0x0C, 0x89, 0x45, 0xE0]);
         assert_eq!(parse_stream_fill(&two, -0x30), None);

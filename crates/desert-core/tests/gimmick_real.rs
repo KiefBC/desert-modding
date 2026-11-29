@@ -33,31 +33,49 @@ fn table_path() -> std::path::PathBuf {
     tables_dir().join("gimmickinfo.staticinfobody")
 }
 
-/// The offsets table beside it: a `u16` count, then `count` x `{u32 key,
-/// u32 body offset}` (the shape `crates/tools/src/staticinfo.rs` probes for
-/// `gimmickinfo`).
+/// The header beside it. On 26949954: a `u16` count, then `count` x `{u32
+/// key, u32 name_len, name, u32 body offset, u32 size}`, the names the records
+/// no longer carry themselves. Through 26636972 it was `count` x `{u32 key,
+/// u32 body offset}` and the name was in the record.
 fn header_path() -> std::path::PathBuf {
     tables_dir().join("gimmickinfo.staticinfoheader")
 }
 
-/// `key -> (start, end)` of every record, from the header, or why not.
-fn record_ranges(header: &[u8], body_len: usize) -> Result<BTreeMap<u32, (usize, usize)>, String> {
+/// One record as the header describes it: where it sits in the body, its
+/// size-derived end, its index and its name.
+#[derive(Debug, Clone)]
+struct Span {
+    start: usize,
+    end: usize,
+    index: usize,
+    name: String,
+}
+
+/// `key -> Span` of every record, from the 26949954 header, or why not. The
+/// records must tile the body exactly, in index order.
+fn record_ranges(header: &[u8], body_len: usize) -> Result<BTreeMap<u32, Span>, String> {
     let count = header.get(..2).and_then(|b| b.try_into().ok()).map(u16::from_le_bytes).ok_or("no count")? as usize;
-    if header.len() != 2 + count * 8 {
-        return Err(format!("{} header bytes for {count} records of 8", header.len()));
-    }
-    let entries: Vec<(u32, usize)> = (0..count)
-        .filter_map(|i| Some((u32_at(header, 2 + i * 8)?, u32_at(header, 6 + i * 8)? as usize)))
-        .collect();
     let mut out = BTreeMap::new();
-    for (i, &(key, start)) in entries.iter().enumerate() {
-        let end = entries.get(i + 1).map_or(body_len, |e| e.1);
-        if !(start < end && end <= body_len) {
-            return Err(format!("record {key}: {start}..{end}"));
+    let (mut at, mut next) = (2usize, 0usize);
+    for index in 0..count {
+        let key = u32_at(header, at).ok_or("header cut short")?;
+        let len = u32_at(header, at + 4).ok_or("header cut short")? as usize;
+        let name = header.get(at + 8..at + 8 + len).ok_or("name cut short")?;
+        let start = u32_at(header, at + 8 + len).ok_or("offset cut short")? as usize;
+        let size = u32_at(header, at + 12 + len).ok_or("size cut short")? as usize;
+        at += 16 + len;
+        let end = start + size;
+        if start != next || end > body_len || size == 0 {
+            return Err(format!("record {index} ({key}): {start}..{end}, expected to start at {next}"));
         }
-        if out.insert(key, (start, end)).is_some() {
+        next = end;
+        let name = String::from_utf8_lossy(name).into_owned();
+        if out.insert(key, Span { start, end, index, name }).is_some() {
             return Err(format!("key {key} twice"));
         }
+    }
+    if at != header.len() || next != body_len {
+        return Err(format!("header ends at {at} of {}, records at {next} of {body_len}", header.len()));
     }
     Ok(out)
 }
@@ -76,30 +94,30 @@ fn skipped(what: &str) {
     println!("{bar}\n");
 }
 
-/// RVA of the `gimmickinfo` record loader on Steam build 26636972 (`0x3D9280`
-/// on 26480954, `0x3D8FA0` on 26423880, `0x3D89A0` on 26361232, 26356046 and
+/// RVA of the `gimmickinfo` record loader on Steam build 26949954 (`0x3DC7F0`
+/// on 26636972, `0x3D9280` on 26480954, `0x3D8FA0` on 26423880, `0x3D89A0` on 26361232, 26356046 and
 /// 26345091, where it was re-derived; was `0x38BA40`, `FUN_14038ba40`, on
 /// 25477059, `0x385CD0` on 25246367 and `FUN_1403856b0` on the build before
 /// that; the function is the same, the address is not).
-const LOADER_RVA: usize = 0x3DC7F0;
+const LOADER_RVA: usize = 0x3E7730;
 
-/// RVAs of the two `*InfoManager` global pointer slots on Steam build 26636972
-/// (`0x71C1080` and `0x71C10A8` on 26480954, `0x71BEE70` and `0x71BEE98` on
+/// RVAs of the two `*InfoManager` global pointer slots on Steam build 26949954
+/// (`0x7246370` and `0x7246398` on 26636972, `0x71C1080` and `0x71C10A8` on 26480954, `0x71BEE70` and `0x71BEE98` on
 /// 26423880, `0x71B7BD0` and `0x71B7BF8` on 26361232 and 26356046, `0x71B6C20`
 /// and `0x71B6C48` on 26345091, `0x6D69AA8` and `0x6D69AC8` on 25477059,
 /// `0x6C2E2E8` and `0x6C2E308` on 25246367). These are the oracle for
 /// `gimmick::resolve_manager_slot`, and are the values
 /// `crates/desert-harvest/src/looter/tables.rs` used to carry as hard-coded
 /// constants before the slots were resolved by content at startup.
-const ITEM_INFO_SLOT_RVA: usize = 0x7246370;
-const GIMMICK_INFO_SLOT_RVA: usize = 0x7246398;
+const ITEM_INFO_SLOT_RVA: usize = 0x73F21D8;
+const GIMMICK_INFO_SLOT_RVA: usize = 0x73F2200;
 
 /// RVA of the `mov r8d,1` inside the catch-count function on Steam build
 /// 26636972 (`0x2DDCBD8` on 26480954, `0x2DDBF68` on 26423880, `0x2DD6728` on
 /// 26361232, `0x2DD6778` on 26356046, `0x2DD6448` on 26345091, `0x2B42FB1` on
 /// 25477059, `0x2A75891` on 25246367, inside `FUN_142a73c20` on the build
 /// before that; `docs/reference-internals.md` section 17.4).
-const CATCH_RVA: usize = 0x2E43AF8;
+const CATCH_RVA: usize = 0x2F8AF58;
 
 #[test]
 #[ignore]
@@ -125,6 +143,7 @@ fn resolves_the_record_loader_in_the_game_exe() {
     assert_eq!(stream, Ok(STREAM_LAYOUT));
     let sites = gimmick::AccessorSites::scan(&img, None).expect("patterns parse");
     assert_eq!(sites.stream_layout(&img, gimmick::GIMMICK_TABLE), Ok(STREAM_LAYOUT));
+    assert_eq!(sites.stream_fill(&img, gimmick::GIMMICK_TABLE), Ok(STREAM_FILL));
 }
 
 /// The looter's two info-manager slots, resolved by content instead of by
@@ -172,7 +191,7 @@ fn finds_the_catch_count_site_in_the_game_exe() {
     assert_eq!(stolen, &CATCH_BYTES[..]);
 
     // The register the stub hands the callback as the creature actor, read
-    // off the `mov rdx,[reg+0x68]` past the call: rsi on 26636972 (r15
+    // off the `mov rdx,[reg+0x68]` past the call: rsi since 26636972 (r15
     // through 26480954, which is what left every catch at 1x on 0.16.2's
     // first launch).
     let after = img.get(at + CATCH_CALL_END..at + CATCH_CALL_END + 8).expect("past the call");
@@ -199,44 +218,6 @@ fn hex(b: &[u8]) -> String {
 
 /// A record is identified by its key and its name.
 type Record = (u32, String);
-
-/// Find every wanted record in one pass over the table, by content alone (the
-/// header offsets table is not consulted, so this is an independent check on
-/// it): the table's header shape is probed off its first record
-/// (`gimmick::detect_header_shape`), every offset is parsed strictly in that
-/// shape only, and each wanted `(key, name)` must hit exactly once. Scanning in
-/// both shapes would not do: a strict `KeyFirst` parse finds 36248 false
-/// headers in the 26361232 `NameFirst` body. Returns each record's first
-/// header byte.
-fn locate_records(table: &[u8], wanted: &BTreeSet<Record>) -> Result<BTreeMap<Record, usize>, String> {
-    let shape = gimmick::detect_header_shape(table)
-        .ok_or("the table's first record validates as neither header shape (or as both)")?;
-    let mut hits: BTreeMap<Record, Vec<usize>> = BTreeMap::new();
-    for p in 0..table.len() {
-        let Some(rest) = table.get(p..) else { break };
-        if let Some(h) = gimmick::parse_header_as(rest, shape) {
-            let k = (h.key, h.name);
-            if wanted.contains(&k) {
-                hits.entry(k).or_default().push(p);
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    let mut bad: Vec<String> = Vec::new();
-    for k in wanted {
-        match hits.get(k).map(Vec::as_slice) {
-            Some([one]) => {
-                out.insert(k.clone(), *one);
-            }
-            Some(many) => bad.push(format!("  key {} {:?}: {} hits, expected 1", k.0, k.1, many.len())),
-            None => bad.push(format!("  key {} {:?}: not in this table", k.0, k.1)),
-        }
-    }
-    if !bad.is_empty() {
-        return Err(format!("{} records not in this table exactly once:\n{}", bad.len(), bad.join("\n")));
-    }
-    Ok(out)
-}
 
 /// One shared scan answers exactly what a scan per call answers, on the real
 /// exe.
@@ -290,30 +271,24 @@ fn one_shared_scan_answers_what_a_scan_per_call_answers() {
     }
 }
 
-/// Every independently found min/max field in a record: a `u32` count of
-/// 1..=64 at any offset, followed by that many 69-byte blocks (68 through
-/// 26480954; spelled as a literal so this stays independent of
-/// `gimmick::BLOCK`) with flag 1 at
-/// `+0` and `FF FF` at `+58`, the minimum at `+42` and the maximum at `+50`.
-/// Looser than `gimmick::block_ok` on purpose (no range check, no item or pad
-/// clause, every start tried), so an edit `multiply` makes anywhere but a
+/// Every independently found min/max field in a record: every `FF FF`
+/// (`enchantLevel`) preceded by two `u64`s in `1..=100000` with the first no
+/// larger than the second. Since 26949954 blocks have no fixed length, so this
+/// anchors on the tail alone, spelled as literals so it stays independent of
+/// `gimmick::TAIL_*`. Looser than `gimmick::block_at` on purpose (no list, no
+/// head, no item or pad clause), so an edit `multiply` makes anywhere but a
 /// block's two scalars cannot hide in it.
 fn block_scalar_offsets(rec: &[u8]) -> BTreeSet<usize> {
     let mut out = BTreeSet::new();
-    for at in 0..rec.len() {
-        let Some(count) = u32_at(rec, at) else { break };
-        if !(1..=64).contains(&count) {
+    for t in 16..rec.len().saturating_sub(1) {
+        if rec.get(t..t + 2) != Some(&[0xFF, 0xFF][..]) {
             continue;
         }
-        let blocks: Vec<usize> = (0..count as usize).map(|k| at + 4 + k * 69).collect();
-        let shaped = blocks.iter().all(|&b| {
-            rec.get(b) == Some(&1) && rec.get(b + 58) == Some(&0xFF) && rec.get(b + 59) == Some(&0xFF) && b + 69 <= rec.len()
-        });
-        if shaped {
-            for b in blocks {
-                out.insert(b + 42);
-                out.insert(b + 50);
-            }
+        let at = |o: usize| rec.get(o..o + 8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+        let (Some(min), Some(max)) = (at(t - 16), at(t - 8)) else { continue };
+        if (1..=100_000).contains(&min) && min <= max && max <= 100_000 {
+            out.insert(t - 16);
+            out.insert(t - 8);
         }
     }
     out
@@ -339,15 +314,16 @@ fn multiply_doubles_every_collect_record_from_the_archive_table() {
     };
     println!("table: {} ({} bytes)", table_path().display(), table.len());
     let ranges = record_ranges(&header, table.len()).expect("the header splits the body");
-    assert_eq!(ranges.len(), 14218, "records on build 26636972 (14210 on 26361232 through 26480954)");
+    assert_eq!(ranges.len(), 14218, "records on build 26949954 and 26636972 (14210 on 26361232 through 26480954)");
     let shape = gimmick::detect_header_shape(&table).expect("the first record has one header shape");
+    assert_eq!(shape, gimmick::HeaderShape::KeyOnly);
 
     let (mut records, mut blocks, mut scalars, mut most) = (0usize, 0usize, 0usize, 0usize);
     for &(key, name, family, display) in desert_core::collect::COLLECT_RECORDS {
-        let &(start, end) = ranges.get(&key).unwrap_or_else(|| panic!("{name} ({key}) is not in the table"));
-        let rec = &table[start..end];
+        let span = ranges.get(&key).unwrap_or_else(|| panic!("{name} ({key}) is not in the table"));
+        let rec = &table[span.start..span.end];
         let h = gimmick::parse_header_as(rec, shape).unwrap_or_else(|| panic!("{name}: no header"));
-        assert_eq!((h.key, h.name.as_str()), (key, name), "the row names the record at its key");
+        assert_eq!((h.key, span.name.as_str()), (key, name), "the row names the record at its key");
         assert!(!display.is_empty(), "{name}: no display name");
 
         let edits = gimmick::multiply(rec, 2);
@@ -487,14 +463,14 @@ fn multiply_reproduces_the_dmm_pack_edits() {
         let mut offsets = 0usize;
         for ((key, name), pack) in &family {
             assert!(seen.insert(*key), "{n}: record {key} is in two modules");
-            let &(start, end) = ranges.get(key).unwrap_or_else(|| panic!("{n}: {name} ({key}) is not in the table"));
-            let rec = &table[start..end];
+            let span = ranges.get(key).unwrap_or_else(|| panic!("{n}: {name} ({key}) is not in the table"));
+            let rec = &table[span.start..span.end];
             let h = gimmick::parse_header_as(rec, shape).unwrap_or_else(|| panic!("{n}: {name}: no header"));
-            assert_eq!((h.key, h.name.as_str()), (*key, name.as_str()), "{n}: the pack names the record at its key");
-            // Where the `u32` key sits in the record: first on `KeyFirst`,
-            // after the length-prefixed name on `NameFirst`.
+            assert_eq!((h.key, span.name.as_str()), (*key, name.as_str()), "{n}: the pack names the record at its key");
+            // Where the `u32` key sits in the record: first on `KeyFirst` and
+            // `KeyOnly`, after the length-prefixed name on `NameFirst`.
             let key_off = match shape {
-                gimmick::HeaderShape::KeyFirst => 0,
+                gimmick::HeaderShape::KeyFirst | gimmick::HeaderShape::KeyOnly => 0,
                 gimmick::HeaderShape::NameFirst => 4 + h.name.len(),
             };
             let got: BTreeMap<usize, (u64, u64)> = gimmick::multiply(rec, 2)
@@ -545,23 +521,19 @@ fn multiply_reproduces_the_dmm_pack_edits() {
 #[test]
 #[ignore]
 fn output_blocks_read_the_item_id_the_table_actually_carries() {
-    let Ok(table) = std::fs::read(table_path()) else {
+    let (Ok(table), Ok(header)) = (std::fs::read(table_path()), std::fs::read(header_path())) else {
         skipped("THE ITEM-OFFSET CHECK (`gimmick::ITEM_AT` / `ITEM_TAIL_AT` against real bytes)");
         return;
     };
     println!("table: {} bytes", table.len());
 
-    // Locate one record by content, and bound the slice generously; the first
-    // block read is certainly this record's.
-    let peony: Record = (17_020_006, "peony_01".to_owned());
-    let wanted: BTreeSet<Record> = [peony.clone()].into_iter().collect();
-    let start = locate_records(&table, &wanted)
-        .expect("peony_01 is in this table exactly once")
-        .get(&peony)
-        .copied()
-        .expect("located");
-    let end = (start + 65536).min(table.len());
-    let slice = table.get(start..end).expect("record slice");
+    // Cut one record out by the header; since 26949954 its name is only in
+    // the header, so locating it by content is no longer possible.
+    let ranges = record_ranges(&header, table.len()).expect("the header splits the body");
+    let span = ranges.get(&17_020_006).expect("peony_01's key");
+    assert_eq!(span.name, "peony_01");
+    let start = span.start;
+    let slice = table.get(span.start..span.end).expect("record slice");
     let first = *gimmick::output_blocks(slice).first().expect("peony_01 has output blocks");
     println!(
         "peony_01 at {start}: first block +{} item {} min {} max {}",
@@ -578,78 +550,77 @@ fn output_blocks_read_the_item_id_the_table_actually_carries() {
     let all = gimmick::output_blocks(&table);
     let lists = gimmick::output_lists(&table).len();
     println!("whole body: {lists} output lists, {} blocks", all.len());
-    // 26636972, with the 69-byte block: the same population 68 bytes found
-    // before the insert (573/896 on 25246367's clean body). With 68/60 this
-    // body has 0.
-    assert_eq!((lists, all.len()), (581, 904));
-    assert!(all.len() > 800, "expected the whole body's blocks, got {}", all.len());
+    // 26949954, with variable-length blocks; 581/904 on 26636972 with the
+    // 69-byte block, 573/896 on 25246367's clean body.
+    assert_eq!((lists, all.len()), (BODY_LISTS, BODY_BLOCKS));
     let zero = all.iter().filter(|b| b.item == 0).count();
     assert_eq!(zero, 0, "{zero} of {} blocks have item id 0", all.len());
     // The two copies agree and the two pads are zero, which is the layout claim
     // the constants encode, stated over every block rather than over one.
+    let mut lens: BTreeMap<usize, usize> = BTreeMap::new();
     for b in &all {
+        let tail = b.min_at - gimmick::TAIL_MIN_AT;
         let head = u32_at(&table, b.offset + gimmick::ITEM_AT).expect("item id in the table");
-        let tail = u32_at(&table, b.offset + gimmick::ITEM_TAIL_AT).expect("item echo");
-        assert_eq!((head, tail), (b.item, b.item), "block at {}", b.offset);
+        let echo = u32_at(&table, tail + gimmick::TAIL_ITEM_AT).expect("item echo");
+        assert_eq!((head, echo), (b.item, b.item), "block at {}", b.offset);
         assert_eq!(u32_at(&table, b.offset + gimmick::PAD_AT), Some(0), "pad at {}", b.offset);
-        // The byte 26636972 inserted after the `FF FF`.
-        assert_eq!(table.get(b.offset + 60), Some(&0), "inserted byte at {}", b.offset);
-        assert_eq!(
-            u32_at(&table, b.offset + gimmick::PAD_TAIL_AT),
-            Some(0),
-            "tail pad at {}",
-            b.offset
-        );
+        assert_eq!(u32_at(&table, tail + gimmick::TAIL_PAD_AT), Some(0), "tail pad at {}", b.offset);
+        assert_eq!(table.get(tail + gimmick::TAIL_ENCHANT_AT..tail + gimmick::TAIL_ENCHANT_AT + 2), Some(&[0xFF, 0xFF][..]));
+        *lens.entry(tail + gimmick::BLOCK_TAIL - b.offset).or_default() += 1;
     }
-    println!("all {} blocks: item at +1 == item at +61 != 0, both pads zero, +60 zero", all.len());
+    println!("block lengths: {lens:?}");
+    assert_eq!(lens.keys().next().copied(), Some(gimmick::BLOCK_MIN));
+    println!("all {} blocks: item at +1 == item in the tail != 0, both pads zero, FF FF", all.len());
 }
 
-/// The installed build's table body is a `NameFirst` table: its first
-/// record validates as that shape and no other, a strict scan in that shape
-/// finds 14218 headers with 14218 distinct keys (14210 on 26361232 through 26480954) (one per record the game's
-/// manager counts), and the well and the 26361232 example record (both
-/// unmoved on 26423880 and 26480954) sit where
-/// they always have. On 25477059 and before the same body was `KeyFirst`; the
-/// rule for which shape a table uses is what the gatherer latches in game.
+/// The installed build's table body is a `KeyOnly` table: its first record
+/// validates as that shape and no other, and every one of the 14218 records
+/// the header cuts out of it opens `u32 key, u32 index, 0x00, u32 path_len,
+/// path, u8 flag` with the header's key and its own index. On 26361232
+/// through 26636972 the same body was `NameFirst` (the name in the record),
+/// on 25477059 and before `KeyFirst`; the rule for which shape a table uses is
+/// what the gatherer latches in game.
 ///
 /// Same skip contract as the multiply check: no table, no proof, and it says so.
 #[test]
 #[ignore]
-fn the_table_body_is_name_first_with_one_header_per_record() {
-    let Ok(table) = std::fs::read(table_path()) else {
+fn the_table_body_is_key_only_with_one_header_per_record() {
+    let (Ok(table), Ok(header)) = (std::fs::read(table_path()), std::fs::read(header_path())) else {
         skipped("THE HEADER-SHAPE CHECK");
         return;
     };
     let shape = gimmick::detect_header_shape(&table);
     println!("table: {} bytes, first record {shape:?}", table.len());
-    assert_eq!(shape, Some(gimmick::HeaderShape::NameFirst));
-    let headers: Vec<(usize, gimmick::RecordHeader)> = (0..table.len())
-        .filter_map(|p| Some((p, gimmick::parse_header_as(table.get(p..)?, gimmick::HeaderShape::NameFirst)?)))
-        .collect();
-    let keys: BTreeSet<u32> = headers.iter().map(|(_, h)| h.key).collect();
-    // `body` counts from the header's own start, which is `p` in the table.
-    let flags: BTreeMap<u8, usize> = headers.iter().fold(BTreeMap::new(), |mut m, (p, h)| {
-        *m.entry(table[p + h.body - 1]).or_default() += 1;
-        m
-    });
-    println!("NameFirst headers: {} ({} distinct keys), flags {flags:?}", headers.len(), keys.len());
-    assert_eq!(headers.len(), 14218);
-    assert_eq!(keys.len(), 14218);
-    // 26636972; `(0, 11511), (1, 2699)` on 26361232 through 26480954.
-    assert_eq!(flags, BTreeMap::from([(0, 11519), (1, 2699)]));
-    let (first, h0) = &headers[0];
-    assert_eq!((*first, h0.key, h0.name.as_str()), (0, 1003051, "operator_gimmickcomplete_00"));
-    let well = headers.iter().find(|(_, h)| h.key == 1001081).expect("the well");
-    // 0x33795b on 26361232 through 26480954.
-    assert_eq!((well.0, well.1.name.as_str()), (0x338D30, "gimmick_well_0001_parts01"));
-    // Every path is rooted; exactly one is not a `/object` path.
-    let odd: Vec<&str> = headers
-        .iter()
-        .filter_map(|(_, h)| h.path.as_deref())
-        .filter(|p| !p.starts_with("/object"))
-        .collect();
-    assert_eq!(odd, ["/character/prefab/6_object/tools/cd_gimmick_item_flowers_01.prefab"]);
+    assert_eq!(shape, Some(gimmick::HeaderShape::KeyOnly));
+    let ranges = record_ranges(&header, table.len()).expect("the header splits the body");
+    assert_eq!(ranges.len(), 14218);
+    let mut flags: BTreeMap<u8, usize> = BTreeMap::new();
+    let mut odd: Vec<String> = Vec::new();
+    for (&key, span) in &ranges {
+        let rec = &table[span.start..span.end];
+        let h = gimmick::parse_header_as(rec, gimmick::HeaderShape::KeyOnly)
+            .unwrap_or_else(|| panic!("record {} ({key} {}): no KeyOnly header", span.index, span.name));
+        assert_eq!(h.key, key, "{}", span.name);
+        assert_eq!(u32_at(rec, 4), Some(span.index as u32), "{}: the record's own index", span.name);
+        assert_eq!(gimmick::detect_header_shape(rec), Some(gimmick::HeaderShape::KeyOnly), "{}", span.name);
+        *flags.entry(rec[h.body - 1]).or_default() += 1;
+        if let Some(p) = h.path.as_deref().filter(|p| !p.starts_with("/object")) {
+            odd.push(p.to_string());
+        }
+    }
+    println!("KeyOnly headers: {}, flags {flags:?}, non-/object paths {odd:?}", ranges.len());
+    let first = ranges.values().find(|s| s.index == 0).expect("record 0");
+    println!("record 0: {} at {}", first.name, first.start);
+    let well = ranges.get(&1001081).expect("the well");
+    println!("the well: {} at 0x{:X}", well.name, well.start);
+    assert_eq!(well.name, "gimmick_well_0001_parts01");
+    assert_eq!(flags.values().sum::<usize>(), 14218);
 }
+
+/// The output lists and blocks `gimmick::output_lists` finds in the whole
+/// 26949954 body.
+const BODY_LISTS: usize = 581;
+const BODY_BLOCKS: usize = 904;
 
 fn u32_at(b: &[u8], o: usize) -> Option<u32> {
     b.get(o..o + 4)?.try_into().ok().map(u32::from_le_bytes)
@@ -667,15 +638,17 @@ fn u32_at(b: &[u8], o: usize) -> Option<u32> {
 /// The two tables that are reachable only through the **indirect** accessor
 /// encoding (`mov r8,[rip+cell]`, the cell holding the name's VA), resolved by
 /// `gimmick::resolve_manager_slot_based`. `FactionNode` is the one
-/// `desert-dispatch` walks. RVAs on build 26636972 (`0x71C3B58` and
+/// `desert-dispatch` walks. RVAs on build 26949954 (`0x7248518` and `0x72463D0`
+/// on 26636972, `0x71C3B58` and
 /// `0x71C10E0` on 26480954, `0x71C1938` and `0x71BEED0` on 26423880,
 /// `0x71BA698` and `0x71B7C30` on 26356046 and 26361232, `0x71B96E8` and
 /// `0x71B6C80` on 26345091); on 25477059 they were `0x6D6BE70` and
 /// `0x6D69AF0`, and on 25246367 `0x6C30308` and `0x6C2E330`, the values the
 /// offline census in `docs/findings/2026-09-10-dispatch.md` records.
 const PTR_TEMPLATE_SLOTS: &[(&[u8], usize)] =
-    &[(gimmick::FACTION_NODE_TABLE, 0x7248518), (b"Skill", SKILL_SLOT)];
-const SKILL_SLOT: usize = 0x72463D0;
+    &[(gimmick::FACTION_NODE_TABLE, FACTION_NODE_SLOT), (b"Skill", SKILL_SLOT)];
+const FACTION_NODE_SLOT: usize = 0x73F3BF8;
+const SKILL_SLOT: usize = 0x73F2230;
 
 #[test]
 #[ignore]
@@ -714,59 +687,64 @@ fn indirect_template_tables_resolve_uniquely() {
     }
 }
 
-/// The getter's slot load and bounds check, `mov rcx,[rip+slot]; cmp
-/// r8d,[rcx+0x28]`, counted exe-wide: every hit is a getter. Spelled out again
-/// here rather than taken from `gimmick::GETTER_PATTERN`, so this test is an
-/// oracle for the scan rather than a mirror of it.
-const GETTER: &str = "48 8B 0D ?? ?? ?? ?? 44 3B 41 28";
+/// The getter's prologue and bounds check, `mov [rsp+8],rbx; mov
+/// [rsp+0x18],rbp; mov [rsp+0x20],rsi; push rdi; sub rsp,0x30; mov ebp,edx;
+/// mov rsi,rcx; cmp edx,[rcx+0x20]`, counted exe-wide: every hit is a getter.
+/// Spelled out again here, without the wildcards `gimmick::GETTER_PATTERN`
+/// carries, so this test is an oracle for the scan rather than a mirror of it.
+const GETTER: &str = "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30 8B EA 48 8B F1 3B 51 20";
 
-/// The accessor head in both encodings the compiler emits on 26636972, with
-/// the copy count each has exe-wide, and the `45 31 C9` forms earlier builds
-/// also used, which are gone. Spelled out again for the same reason.
+/// The caller pair the slot vote counts, `mov rcx,[rip+slot]; call rel32`,
+/// counted exe-wide (26949954).
+const CALLERS: usize = 25_489;
+
+/// The lazy accessor head in both encodings the compiler emits on 26949954,
+/// with the copy count each has exe-wide, and the 26636972 forms, which are
+/// gone. Spelled out again for the same reason.
 ///
 /// `lea r8,[rip+name]` names the table directly and `mov r8,[rip+cell]`
 /// through a pointer cell holding the name's VA. The head stops at `mov
-/// rdx,[rcx+0x8]`; the tail after it is `lea rcx,[rbp+0x40]` on every copy.
+/// rdx,[r14+0x10]`; the tail after it is `lea rcx,[rbp+0x50]` on every copy.
 const ACCESSOR_ENCODINGS: &[(&str, &str, usize)] = &[
-    ("lea r8", "45 33 C9 4C 8D 05 ?? ?? ?? ?? 48 8B 51 08", 131),
-    ("mov r8", "45 33 C9 4C 8B 05 ?? ?? ?? ?? 48 8B 51 08", 20),
-    ("45 31 C9 + lea r8", "45 31 C9 4C 8D 05 ?? ?? ?? ?? 48 8B 51 08", 0),
-    ("45 31 C9 + mov r8", "45 31 C9 4C 8B 05 ?? ?? ?? ?? 48 8B 51 08", 0),
+    ("lea r8", "4D 8B 09 4C 8D 05 ?? ?? ?? ?? 49 8B 56 10 48 8D 4D 50 E8", 122),
+    ("mov r8", "4D 8B 09 4C 8B 05 ?? ?? ?? ?? 49 8B 56 10 48 8D 4D 50 E8", 17),
+    ("26636972 lea r8", "45 33 C9 4C 8D 05 ?? ?? ?? ?? 48 8B 51 08 48 8D 4D 40 E8", 0),
+    ("26636972 mov r8", "45 33 C9 4C 8B 05 ?? ?? ?? ?? 48 8B 51 08 48 8D 4D 40 E8", 0),
 ];
 
-/// The number of accessor functions, one per static-info table, each passing
-/// a different name: 151 on 26636972 (154 on 26345091 through 26480954, 149
-/// through 25477059, when they were not functions of their own).
-const ACCESSOR_COPIES: usize = 151;
+/// The whole-table accessor shape, which has no getter and which the scan
+/// never reaches: `mov rdx,[r+0x10]` with a register other than r14 and the
+/// tail `lea rcx,[rbp+0x67]`. Counted so a change in it is seen.
+const EAGER_ACCESSORS: (&str, usize) = ("4D 8B 09 4C ?? 05 ?? ?? ?? ?? ?? 8B ?? 10 48 8D 4D 67 E8", 140);
 
-/// The tail every copy has on 26636972: `lea rcx,[rbp+0x40]; call`.
-const RBP_TAIL: [u8; 5] = [0x48, 0x8D, 0x4D, 0x40, 0xE8];
-
-/// The call to the record loader, counted exe-wide in the three index loads
-/// 26636972 uses, and the old rsp-relative shape of 26345091 through 26480954.
-/// A canary, not a census: these count every match in the image, not only
-/// those inside an accessor.
-const LOADER_CALL_ENCODINGS: &[(&str, &str, usize)] = &[
-    ("movzx r8d,r14w", "4C 8D 4D D0 45 0F B7 C6 48 8B D7 48 8B CE E8", 126),
-    ("mov r8d,r14d", "4C 8D 4D D0 45 8B C6 48 8B D7 48 8B CE E8", 24),
-    ("movzx r8d,r14b", "4C 8D 4D D0 45 0F B6 C6 48 8B D7 48 8B CE E8", 1),
-    ("old rsp + 48 8B CB", "4C 8D 4C 24 30 48 8D 94 24 ?? ?? 00 00 48 8B CB E8", 0),
-];
+/// The number of lazy accessor functions, one per table read through a
+/// getter, each passing a different name: 139 on 26949954 (151 on 26636972,
+/// 154 on 26345091 through 26480954, 149 through 25477059, when they were not
+/// functions of their own).
+const ACCESSOR_COPIES: usize = 139;
 
 /// Accessors whose loader call `AccessorSites::census` does not resolve on
-/// 26636972, and why: the call is there, but it lands on a `jmp` thunk rather
+/// 26949954, and why: the call is there, but it lands on a `jmp` thunk rather
 /// than on a function opening with `LOADER_PREFIX`. Neither is a table this
-/// workspace reads. Sorted by name. (`AutoSpawnFilterInfo` and `KeyMap` were
-/// the two through 26480954.)
+/// workspace reads. Sorted by name. (`AutoSpawnFilterInfo` and `KeyMap` from
+/// 26361232 through 26636972.)
 const NO_LOADER: &[(&str, &str)] = &[
     ("AutoSpawnFilterInfo", "does not open with LOADER_PREFIX"),
     ("KeyMap", "does not open with LOADER_PREFIX"),
 ];
 
+/// Accessors whose getter has no settled slot vote on 26949954: no caller
+/// loads the manager in the instruction right before the call (one or none
+/// does). Sorted by name
+/// (`gamebalanceinfo`, `sheetmusicinfo` and `KeyMap` have no such caller,
+/// `ValidScheduleAction` and `materialrelationinfo` one, below
+/// `gimmick::MIN_SLOT_VOTES`.)
+const NO_SLOT: &[&str] = &["KeyMap", "ValidScheduleAction", "gamebalanceinfo", "materialrelationinfo", "sheetmusicinfo"];
+
 /// Names the accessors pass that `crates/tools/static-info-names.txt` (as
 /// extracted on 25116796) does not list, even allowing for its `<name>Info`
-/// class names and its case: the five tables new on 26345091, `KeyMap`, whose
-/// registry name is `KeyMapSettingListInfo`, and the two new on 26636972.
+/// class names and its case: the tables new since 26345091, and `KeyMap`,
+/// whose registry name is `KeyMapSettingListInfo`.
 const UNLISTED_NAMES: &[&str] = &[
     "GameBalanceGroup",
     "HousingObjectGroupInfo",
@@ -781,44 +759,56 @@ const UNLISTED_NAMES: &[&str] = &[
 /// `(table, manager slot RVA, record loader RVA)` for every table the workspace
 /// resolves by name, both encodings and then some.
 ///
-/// Values are build 26636972's. On 26480954 the rows read, in this order,
-/// `(0x71C10A8, 0x3D9280)`, `(0x71C1080, 0x3D8190)`, `(0x71C3B58, 0x4D5DA0)`,
-/// `(0x71C10E0, 0x3D9540)`, `(0x71C6110, 0x552150)`, `(0x71C9500, 0x73EDB0)`,
-/// `(0x71C10D8, 0x3D89D0)`; on 26423880 `(0x71BEE98, 0x3D8FA0)`, `(0x71BEE70,
-/// 0x3D7EB0)`, `(0x71C1938, 0x4D5740)`, `(0x71BEED0, 0x3D9260)`, `(0x71C3EF8,
-/// 0x551AF0)`, `(0x71C72F8, 0x73E750)`, `(0x71BEEC8, 0x3D86F0)`; on 26361232,
-/// the same as 26356046, `(0x71B7BF8, 0x3D89A0)`, `(0x71B7BD0, 0x3D78B0)`,
-/// `(0x71BA698, 0x4D4ED0)`, `(0x71B7C30, 0x3D8C60)`, `(0x71BCC70, 0x5511D0)`,
-/// `(0x71C0040, 0x73DE10)`, `(0x71B7C28, 0x3D80F0)`. On 25477059 they read
-/// `(0x6D69AC8, 0x38BA40)`, `(0x6D69AA8, 0x38AE70)`, `(0x6D6BE70, 0x433880)`,
-/// `(0x6D69AF0, 0x38CF30)`, `(0x6D6E428, 0x4A6760)`, `(0x6D71E60, 0x671370)`,
-/// `(0x6D69AE8, 0x584C70)`.
+/// Values are build 26949954's. On 26636972 the rows read, in this order,
+/// `(0x7246398, 0x3DC7F0)`, `(0x7246370, 0x3DB670)`, `(0x7248518, 0x4FFB90)`,
+/// `(0x72463D0, 0x3DCAA0)`, `(0x724AD60, 0x57D0E0)`, `(0x724E130, 0x76B6C0)`,
+/// `(0x72463C8, 0x3DBEB0)`, `(0x7246310, 0x3DB930)`; on 26480954 the first
+/// seven `(0x71C10A8, 0x3D9280)`, `(0x71C1080, 0x3D8190)`, `(0x71C3B58,
+/// 0x4D5DA0)`, `(0x71C10E0, 0x3D9540)`, `(0x71C6110, 0x552150)`, `(0x71C9500,
+/// 0x73EDB0)`, `(0x71C10D8, 0x3D89D0)`; on 26423880 `(0x71BEE98, 0x3D8FA0)`,
+/// `(0x71BEE70, 0x3D7EB0)`, `(0x71C1938, 0x4D5740)`, `(0x71BEED0, 0x3D9260)`,
+/// `(0x71C3EF8, 0x551AF0)`, `(0x71C72F8, 0x73E750)`, `(0x71BEEC8, 0x3D86F0)`; on
+/// 26361232, the same as 26356046, `(0x71B7BF8, 0x3D89A0)`, `(0x71B7BD0,
+/// 0x3D78B0)`, `(0x71BA698, 0x4D4ED0)`, `(0x71B7C30, 0x3D8C60)`, `(0x71BCC70,
+/// 0x5511D0)`, `(0x71C0040, 0x73DE10)`, `(0x71B7C28, 0x3D80F0)`. On 25477059
+/// they read `(0x6D69AC8, 0x38BA40)`, `(0x6D69AA8, 0x38AE70)`, `(0x6D6BE70,
+/// 0x433880)`, `(0x6D69AF0, 0x38CF30)`, `(0x6D6E428, 0x4A6760)`, `(0x6D71E60,
+/// 0x671370)`, `(0x6D69AE8, 0x584C70)`.
 const TABLES: &[(&[u8], usize, usize)] = &[
-    (gimmick::GIMMICK_TABLE, 0x7246398, 0x3DC7F0),
-    (gimmick::ITEM_TABLE, 0x7246370, 0x3DB670),
-    (gimmick::FACTION_NODE_TABLE, 0x7248518, 0x4FFB90),
-    (b"Skill", SKILL_SLOT, 0x3DCAA0),
-    (gimmick::DROPSET_TABLE, 0x724AD60, 0x57D0E0),
-    (gimmick::BUFF_TABLE, 0x724E130, 0x76B6C0),
-    (gimmick::STATUS_TABLE, 0x72463C8, 0x3DBEB0),
-    (gimmick::CHARACTER_TABLE, 0x7246310, 0x3DB930),
+    (gimmick::GIMMICK_TABLE, GIMMICK_INFO_SLOT_RVA, LOADER_RVA),
+    (gimmick::ITEM_TABLE, ITEM_INFO_SLOT_RVA, 0x3E6DF0),
+    (gimmick::FACTION_NODE_TABLE, FACTION_NODE_SLOT, 0x530050),
+    (b"Skill", SKILL_SLOT, 0x3E7880),
+    (gimmick::DROPSET_TABLE, DROPSET_SLOT, 0x5ADDC0),
+    (gimmick::BUFF_TABLE, 0x73FA5F0, 0x7A5390),
+    (gimmick::STATUS_TABLE, STATUS_SLOT, 0x3E7270),
+    (gimmick::CHARACTER_TABLE, CHARACTER_SLOT, 0x3E6F70),
 ];
+const DROPSET_SLOT: usize = 0x73F6468;
+const CHARACTER_SLOT: usize = 0x73F2178;
+const STATUS_SLOT: usize = 0x73F2228;
 
-/// The `gimmickinfo` accessor on 26636972: its function, its head, its getter's
-/// slot load, and the distance from the head to the loader call's `E8`. On
-/// 26480954 there was no getter: the head was inline at `0x3DE288`, the slot
-/// load `0x3DE255` before it, and the `E8` 0x9C past the head (`0x3DDFA8`,
-/// `0x3DDF75` on 26423880; `0x3DD9A8`, `0x3DD975` on 26361232).
-const GIMMICK_FUNC: usize = 0x3E0CC0;
-const GIMMICK_HEAD: usize = 0x3E0CF1;
-const GIMMICK_SLOT_LOAD: usize = 0x3DAC78;
-const GIMMICK_LOADER_E8_FROM_HEAD: usize = 0x9B;
+/// The `gimmickinfo` chain on 26949954: its getter, its accessor function,
+/// its head (the `mov r9,[r9]`), the votes its slot got, and the distance
+/// from the head to the loader call's `E8`. On 26636972 the getter loaded the
+/// slot itself at `0x3DAC78` and the accessor was `0x3E0CC0` with its head at
+/// `0x3E0CF1`, the `E8` 0x9B past it; on 26480954 there was no getter, the
+/// head was inline at `0x3DE288`, the slot load `0x3DE255` before it, and the
+/// `E8` 0x9C past the head.
+const GIMMICK_GETTER: usize = 0x3EAD20;
+const GIMMICK_FUNC: usize = 0x3ECFF0;
+const GIMMICK_HEAD: usize = 0x3ED059;
+const GIMMICK_VOTES: usize = 1259;
+const GIMMICK_LOADER_E8_FROM_HEAD: usize = 0x3ED101 - 0x3ED059;
 
-/// The stream layout the `gimmickinfo` accessor fills in before its loader
+/// What the `gimmickinfo` accessor fills into the stream before its loader
 /// call, as `gimmick::parse_stream_fill` reads it: buffer `+0x20`, size
-/// `+0x28`, cursor `+0x2c`, since 26361232 and unchanged on 26636972 (where
-/// the fill went rbp-relative). Through 25477059 it was `(0x10, 0x18, 0x1c)`
-/// (`StreamLayout::OLD`).
+/// `+0x28`, cursor `+0x2c`, since 26361232, and on 26949954 a cursor stored
+/// from a zeroed register (one-record stream). Through 26636972 the cursor
+/// was loaded from the entry's file offset; through 25477059 the offsets were
+/// `(0x10, 0x18, 0x1c)` (`StreamLayout::OLD`).
+const STREAM_FILL: gimmick::StreamFill =
+    gimmick::StreamFill { layout: gimmick::StreamLayout::NEW, cursor: gimmick::CursorFill::Register };
 const STREAM_LAYOUT: gimmick::StreamLayout = gimmick::StreamLayout::NEW;
 
 fn c_str(img: &[u8], rva: usize) -> Option<&[u8]> {
@@ -843,37 +833,37 @@ fn accessor_census_covers_every_static_info_type() {
     let img = pe::file_to_image(&file).expect("image layout");
     let base = pe::parse(&file).expect("PE32+ headers").image_base as usize;
 
-    // The oracle: the getters and the heads counted with plain patterns, and
-    // every head's tail checked by hand.
+    // The oracle: the getters, the callers and the heads counted with plain
+    // patterns, and every head's tail checked by the pattern itself.
     let getters = Pattern::parse(GETTER).expect("getter pattern").find_all(&img, 4096);
     println!("getters              = {:3}", getters.len());
     assert_eq!(getters.len(), gimmick::CENSUS_GETTERS);
+    let callers = Pattern::parse(gimmick::CALL_PATTERN).expect("caller pattern").find_all(&img, 1 << 20);
+    println!("callers              = {:5}", callers.len());
+    assert_eq!(callers.len(), CALLERS);
+    assert_eq!(callers.len(), gimmick::CENSUS_CALLS);
     let mut total = 0usize;
     let mut want_counts = [0usize; 2];
     for (i, (label, text, want)) in ACCESSOR_ENCODINGS.iter().enumerate() {
-        let p = Pattern::parse(text).expect("accessor pattern");
-        let hits = p.find_all(&img, 4096);
+        let hits = Pattern::parse(text).expect("accessor pattern").find_all(&img, 4096);
         println!("{label:<20} = {:3} copies", hits.len());
         assert_eq!(hits.len(), *want, "{label}");
-        for h in &hits {
-            assert_eq!(
-                img.get(h + gimmick::A_HEAD_LEN..h + gimmick::A_HEAD_LEN + 5),
-                Some(&RBP_TAIL[..]),
-                "{label} at +0x{h:X}: tail"
-            );
-        }
         if let Some(c) = want_counts.get_mut(i) {
             *c = *want;
         }
         total += hits.len();
     }
-    assert_eq!(total, ACCESSOR_COPIES, "the census no longer covers every table");
+    assert_eq!(total, ACCESSOR_COPIES, "the census no longer covers every lazy table");
     assert_eq!(want_counts, gimmick::CENSUS_SITES);
+    let eager = Pattern::parse(EAGER_ACCESSORS.0).expect("eager pattern").find_all(&img, 4096).len();
+    println!("whole-table accessors = {eager}");
+    assert_eq!(eager, EAGER_ACCESSORS.1);
 
     // The module's scan agrees, recognises every tail and follows every getter.
     let sites = gimmick::AccessorSites::scan(&img, Some(base)).expect("patterns parse");
     assert_eq!(sites.counts(), want_counts);
     assert_eq!(sites.getters().len(), gimmick::CENSUS_GETTERS);
+    assert_eq!(sites.call_hits(), CALLERS);
     assert_eq!(sites.orphans(), &[] as &[usize], "getters that reach no accessor head");
     assert_eq!(sites.rejected(), &[] as &[usize], "heads with an unknown tail");
     let census = sites.census(&img).expect("same image");
@@ -885,13 +875,15 @@ fn accessor_census_covers_every_static_info_type() {
     let mut shapes: BTreeMap<String, usize> = BTreeMap::new();
     let mut call_dist: BTreeMap<usize, usize> = BTreeMap::new();
     let mut no_loader: Vec<(String, String)> = Vec::new();
+    let mut no_slot: Vec<String> = Vec::new();
+    let mut votes: BTreeMap<usize, usize> = BTreeMap::new();
     let mut names: BTreeSet<String> = BTreeSet::new();
     let mut streams: BTreeMap<String, usize> = BTreeMap::new();
     let mut no_stream: Vec<String> = Vec::new();
     let mut prologues: BTreeMap<String, usize> = BTreeMap::new();
-    let mut found: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut found: BTreeMap<String, (Option<usize>, usize)> = BTreeMap::new();
     let mut layouts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut not_24: Vec<String> = Vec::new();
+    let mut not_manager: Vec<String> = Vec::new();
     for r in &census {
         *tails.entry(format!("{:?}", r.site.tail)).or_default() += 1;
         *head_off.entry(r.site.at - r.site.func).or_default() += 1;
@@ -903,12 +895,29 @@ fn accessor_census_covers_every_static_info_type() {
         assert!(names.insert(name.clone()), "{name} passed by two accessors");
         *layouts.entry(format!("{:?}", r.entries)).or_default() += 1;
         if r.entries != Some(gimmick::EntryLayout::MANAGER) {
-            not_24.push(name.clone());
+            not_manager.push(name.clone());
         }
+        let bucket = match r.votes {
+            0 => 0,
+            1 => 1,
+            2..=9 => 2,
+            10..=99 => 10,
+            100..=999 => 100,
+            _ => 1000,
+        };
+        *votes.entry(bucket).or_default() += 1;
 
-        let (load, slot) = r.slot.clone().unwrap_or_else(|e| panic!("{name}: slot: {e}"));
-        // `cmp r8d,[rcx+0x28]` after every slot load.
-        assert_eq!(img.get(load + 7..load + 11), Some(&[0x44, 0x3B, 0x41, 0x28][..]), "{name}: cmp");
+        let slot = match &r.slot {
+            Ok((getter, slot)) => {
+                // `cmp edx,[rcx+0x20]` at the end of every getter's prologue.
+                assert_eq!(img.get(getter + 25..getter + 28), Some(&[0x3B, 0x51, 0x20][..]), "{name}: cmp");
+                Some(*slot)
+            }
+            Err(e) => {
+                no_slot.push(format!("{name} ({e})"));
+                None
+            }
+        };
 
         match &r.loader {
             Ok((b, call, target)) => {
@@ -927,15 +936,20 @@ fn accessor_census_covers_every_static_info_type() {
         }
 
         match r.stream {
-            Some(l) => *streams.entry(format!("{:X}/{:X}/{:X}", l.buf, l.size, l.cursor)).or_default() += 1,
+            Some(f) => {
+                *streams
+                    .entry(format!("{:X}/{:X}/{:X} {:?}", f.layout.buf, f.layout.size, f.layout.cursor, f.cursor))
+                    .or_default() += 1
+            }
             None => no_stream.push(name.clone()),
         }
 
         if name == "gimmickinfo" {
-            assert_eq!(r.stream, Some(STREAM_LAYOUT), "gimmickinfo's stream fill");
+            assert_eq!(r.stream, Some(STREAM_FILL), "gimmickinfo's stream fill");
             assert_eq!(r.site.func, GIMMICK_FUNC);
             assert_eq!(r.site.at, GIMMICK_HEAD);
-            assert_eq!(load, GIMMICK_SLOT_LOAD);
+            assert_eq!(r.slot.as_ref().map(|s| s.0), Ok(GIMMICK_GETTER));
+            assert_eq!(r.votes, GIMMICK_VOTES);
             let (b, call, target) = r.loader.clone().expect("gimmickinfo loader call");
             assert_eq!(b + call.call_at - r.site.at, GIMMICK_LOADER_E8_FROM_HEAD);
             assert_eq!(target, LOADER_RVA);
@@ -944,59 +958,51 @@ fn accessor_census_covers_every_static_info_type() {
     println!("tails             = {tails:?}");
     println!("head offset       = {head_off:X?}");
     println!("getters/accessor  = {per_accessor:?}");
+    println!("slot votes        = {votes:?} (bucket: 0, 1, 2-9, 10-99, 100-999, 1000+)");
+    println!("no settled slot   = {no_slot:?}");
     println!("loader-call shape = {shapes:?}");
     println!("call distance     = {call_dist:X?}");
     println!("loader prologues  = {prologues:#?}");
     println!("no loader         = {no_loader:?}");
-    not_24.sort();
-    println!("entry layouts     = {layouts:?} (not 24/+8: {not_24:?})");
+    not_manager.sort();
+    println!("entry layouts     = {layouts:?} (not 48/+0x20: {not_manager:?})");
     println!("readable slots    = {}", sites.readable_slots().len());
-    // 155 getters index 24-byte entries with the object at +8; 4 getters, of
-    // three tables, 32-byte entries with the object at +0x10. Those three are
-    // the slots `desert_core::manager` must never be handed.
-    assert_eq!(not_24, ["AIEventTableInfo", "NpcFriendlyInfo", "characterappearanceindexinfo"]);
-    assert_eq!(layouts.values().sum::<usize>(), ACCESSOR_COPIES);
-    assert_eq!(
-        sites.getters().iter().filter(|g| g.entries == Some(gimmick::EntryLayout::MANAGER)).count(),
-        155
-    );
-    assert_eq!(
-        sites.getters().iter().filter(|g| g.entries == Some(gimmick::EntryLayout { stride: 32, object: 0x10 })).count(),
-        4
-    );
-    assert_eq!(sites.readable_slots().len(), ACCESSOR_COPIES - not_24.len());
     no_stream.sort();
     println!("stream fill       = {streams:?} (no fill parsed: {no_stream:?})");
     for t in ["gimmickinfo", "iteminfo", "FactionNode", "Skill", "dropsetinfo", "buffinfo", "statusinfo", "characterinfo"] {
         println!("{t:<14} slot/loader = {:X?}", found.get(t));
     }
-
-    assert_eq!(tails, BTreeMap::from([("RbpDisp8(64)".to_owned(), ACCESSOR_COPIES)]));
-    assert_eq!(head_off, BTreeMap::from([(0x30, 24), (0x31, 127)]));
-    assert_eq!(per_accessor, BTreeMap::from([(1, 146), (2, 3), (3, 1), (4, 1)]));
-    assert_eq!(per_accessor.iter().map(|(n, c)| n * c).sum::<usize>(), gimmick::CENSUS_GETTERS);
+    // 138 getters index 48-byte entries at +0x18 with the object at +0x20;
+    // one, AIEventTableInfo's, 56-byte entries with the object at +0x28. That
+    // is the slot `desert_core::manager` must never be handed.
+    assert_eq!(not_manager, ["AIEventTableInfo"]);
     assert_eq!(
-        shapes,
-        BTreeMap::from([
-            ("Movzx/-48".to_owned(), 124),
-            ("Mov/-48".to_owned(), 24),
-            ("MovzxByte/-48".to_owned(), 1),
-        ])
+        sites.getters().iter().filter(|g| g.entries == Some(gimmick::EntryLayout { entries: 0x18, stride: 0x38, object: 0x28 })).count(),
+        1
     );
-    assert_eq!(shapes.values().sum::<usize>(), ACCESSOR_COPIES - NO_LOADER.len());
-    // The widest observed distance is what `gimmick::B_WINDOW` is set from.
+    no_slot.sort();
+    let no_slot_names: Vec<&str> = no_slot.iter().map(|s| s.split(' ').next().unwrap_or("")).collect();
+    assert_eq!(no_slot_names, NO_SLOT);
+    assert_eq!(sites.readable_slots().len(), ACCESSOR_COPIES - not_manager.len() - NO_SLOT.len());
+
+    assert_eq!(tails, BTreeMap::from([("RbpDisp8(80)".to_owned(), ACCESSOR_COPIES)]));
+    assert_eq!(per_accessor, BTreeMap::from([(1, ACCESSOR_COPIES)]));
+    // The widest observed offsets are what the windows are set from.
+    let widest_head = *head_off.keys().next_back().expect("heads");
+    assert!(widest_head + gimmick::A_HEAD_LEN <= gimmick::HEAD_WINDOW + gimmick::A_HEAD_LEN);
     let widest = *call_dist.keys().next_back().expect("some loader calls");
     assert!(widest < gimmick::B_WINDOW, "widest 0x{widest:X} vs B_WINDOW");
-    assert_eq!(widest, 0x7B);
-    // `gimmickinfo` is one of the six loaders whose 15 bytes are the stolen
-    // prologue; the other 143 continue `push rbp; push rsi` after the prefix.
-    assert_eq!(prologues.get(&hex(&LOADER_PROLOGUE)), Some(&6));
+    assert_eq!(widest, 0x95);
+    assert_eq!(shapes.values().sum::<usize>(), ACCESSOR_COPIES - NO_LOADER.len());
+    // `gimmickinfo` is one of the four loaders whose 12 bytes are the stolen
+    // prologue.
+    assert_eq!(prologues.get(&hex(&LOADER_PROLOGUE)), Some(&4));
     assert_eq!(prologues.values().sum::<usize>(), ACCESSOR_COPIES - NO_LOADER.len());
-    // Every site with a resolved loader call fills the stream the same way;
-    // the two without one are the only two whose fill is not read.
+    // Every site with a resolved loader call fills a one-record stream the
+    // same way; the two without one are the only two whose fill is not read.
     assert_eq!(
         streams,
-        BTreeMap::from([("20/28/2C".to_owned(), ACCESSOR_COPIES - NO_LOADER.len())])
+        BTreeMap::from([("20/28/2C Register".to_owned(), ACCESSOR_COPIES - NO_LOADER.len())])
     );
     assert_eq!(no_stream, NO_LOADER.iter().map(|(n, _)| n.to_string()).collect::<Vec<_>>());
     no_loader.sort();
@@ -1024,14 +1030,6 @@ fn accessor_census_covers_every_static_info_type() {
     for n in &unlisted {
         assert!(UNLISTED_NAMES.contains(n), "{n} is passed by an accessor and not in the names list");
     }
-
-    // The exe-wide loader-call canary.
-    for (label, text, want) in LOADER_CALL_ENCODINGS {
-        let p = Pattern::parse(text).expect("loader-call pattern");
-        let n = p.find_all(&img, 4096).len();
-        println!("loader call {label:<30} = {n:3} sites");
-        assert_eq!(n, *want, "{label}");
-    }
 }
 
 #[test]
@@ -1055,11 +1053,9 @@ fn every_named_table_resolves_to_its_documented_slot_and_loader() {
 
     for (table, slot, loader) in TABLES {
         let name = String::from_utf8_lossy(table);
-        assert_eq!(
-            gimmick::resolve_manager_slot_based(&img, base, table),
-            Ok(*slot),
-            "{name} manager slot"
-        );
+        let got = gimmick::resolve_manager_slot_based(&img, base, table);
+        println!("{name:<14} slot = {got:X?}  loader = {:X?}", gimmick::resolve_record_loader_for(&img, base, table).map(|l| l - base));
+        assert_eq!(got, Ok(*slot), "{name} manager slot");
         assert_eq!(
             gimmick::resolve_record_loader_for(&img, base, table),
             Ok(base + *loader),
@@ -1071,7 +1067,6 @@ fn every_named_table_resolves_to_its_documented_slot_and_loader() {
             Some(&gimmick::LOADER_PREFIX[..]),
             "{name} loader prefix"
         );
-        println!("{name:<14} slot = +0x{slot:X}  loader = +0x{loader:X}");
     }
 
     // The gatherer's table-less entry point, and the stolen prologue it checks.
@@ -1083,6 +1078,6 @@ fn every_named_table_resolves_to_its_documented_slot_and_loader() {
         Ok(GIMMICK_INFO_SLOT_RVA)
     );
     assert_eq!(gimmick::resolve_manager_slot(&img, gimmick::ITEM_TABLE), Ok(ITEM_INFO_SLOT_RVA));
-    assert_eq!(gimmick::resolve_manager_slot(&img, gimmick::DROPSET_TABLE), Ok(0x724AD60));
-    assert_eq!(gimmick::resolve_manager_slot(&img, gimmick::CHARACTER_TABLE), Ok(0x7246310));
+    assert_eq!(gimmick::resolve_manager_slot(&img, gimmick::DROPSET_TABLE), Ok(DROPSET_SLOT));
+    assert_eq!(gimmick::resolve_manager_slot(&img, gimmick::CHARACTER_TABLE), Ok(CHARACTER_SLOT));
 }

@@ -24,7 +24,7 @@ The Harvest tab opens with four presets, `Everything`, `Plants only`, `Wood only
 
 The Dispatch tab holds `Enabled` and the four mission levers, `Speed`, `NoSkillRequirement`, `AnyOperatorCount` and `Rewards`.
 
-The Debug tab holds, for Harvest, `Debug` and `LogReceived` on one row, `SurveyLines`, `BagTab`, then `DryRun` and `DumpTable` on one row. Harvest's `DryRun` also covers `Pouches` and `Breakables`; `[Dispatch] DryRun` covers only the mission levers. Dispatch's own switches (`LogRecords`, `DumpRewards`, `MaxLines`, `DryRun`, `Debug`, `DumpRaw`, `DumpBuffs`) follow.
+The Debug tab holds, for Harvest, `Debug` and `LogReceived` on one row, `SurveyLines`, `BagTab`, then `DryRun` and `DumpTable` on one row. Harvest's `DryRun` also covers `Pouches` and `Breakables`; `[Dispatch] DryRun` covers only the mission levers. `DumpTable` has not been tried on build 26949954 (see [Settings](settings.md)). Dispatch's own switches (`LogRecords`, `DumpRewards`, `MaxLines`, `DryRun`, `Debug`, `DumpRaw`, `DumpBuffs`) follow; `DumpRaw` does nothing since 26949954.
 
 While the menu is open, keyboard and mouse input is held back from the game. Alt-tab still works.
 

@@ -14,9 +14,11 @@
 //! non-overlapping, with each list attributed to the header that precedes it.
 //! It is kept for [`CALIBRATION`] alone: its counts and three anchors are what
 //! prove the body is the one the rule was measured on, and nothing is written
-//! unless they reproduce. On 26361232, 26423880, 26480954 and 26636972 both walks find the same 581 lists: a
-//! list never crosses a record boundary, because every header in between would
-//! have to read as blocks.
+//! unless they reproduce. On 26361232, 26423880, 26480954, 26636972 and
+//! 26949954 both walks find the same 581 lists: a list never crosses a record
+//! boundary, because every header in between would have to read as blocks.
+//! On 26949954 each list is attributed to the record the header file says it
+//! falls in ([`table_headers`]).
 //!
 //! On a `KeyFirst` body (25477059 and earlier) the global walk attributes lists
 //! with the echo discriminator from `docs/findings/2026-09-12-water-wells.md`
@@ -74,15 +76,25 @@ pub struct Calibration {
 /// 26636972 (69-byte blocks, one u8 more per drop entry; 17,664,283 bytes,
 /// 14218 records) keeps 581 lists / 904 blocks and every relative offset;
 /// the three lists moved to 10164968, 3379211 and 808668.
+///
+/// 26949954 (17,018,417 bytes, the same 14218 records; `KeyOnly` records
+/// whose names are in the header file, and drop entries whose conditions are
+/// inline, so a block is 59 bytes plus its condition trees) keeps 581 lists /
+/// 904 blocks, 394 of them in the 117 lists that carry a condition. The
+/// records lost their names and gained an index, and every interaction
+/// override lost a `u32`, so the lists sit nearer their record's start:
+/// 1723, 702 and 1310 bytes in (1796, 731 and 1393 on 26636972), at body
+/// offsets 9776432, 3264834 and 777340. The record headers come out of the
+/// header file, not a body scan.
 pub const CALIBRATION: Calibration = Calibration {
     build: desert_tools::paths::CALIBRATED_BUILD,
     lists: 581,
     blocks: 904,
     records: 14218,
     anchors: &[
-        (10164968, 1002971, "firewood_0001", 1796),
-        (3379211, 1001081, "gimmick_well_0001_parts01", 731),
-        (808668, 21030076, "Background_Breakable_66", 1393),
+        (9776432, 1002971, "firewood_0001", 1723),
+        (3264834, 1001081, "gimmick_well_0001_parts01", 702),
+        (777340, 21030076, "Background_Breakable_66", 1310),
     ],
 };
 
@@ -203,14 +215,28 @@ impl Walk {
     }
 }
 
+/// Every record of the table: off the header file when it carries the names
+/// (`staticinfo::Format::Named`, 26949954), else off the body
+/// ([`record_headers`]).
+pub fn table_headers(t: &desert_tools::staticinfo::Table) -> Vec<Header> {
+    use desert_tools::staticinfo::Format;
+    match t.split_shape() {
+        Ok((shape, recs)) if shape.format == Format::Named => {
+            recs.into_iter().map(|r| Header { off: r.offset, key: r.key as u32, name: r.name }).collect()
+        }
+        _ => record_headers(&t.body),
+    }
+}
+
 /// `(lists, headers, owner)` for the table body - calibrated, or an error.
 ///
 /// Refuses to answer unless [`CALIBRATION`] reproduces exactly, because an
 /// uncalibrated record walk mis-spans boundaries silently and that is the
 /// failure mode this whole method exists to avoid.
-pub fn walk(buf: &[u8]) -> Result<Walk> {
+pub fn walk(t: &desert_tools::staticinfo::Table) -> Result<Walk> {
+    let buf = &t.body;
     let lists = output_lists(buf, Detector::Shipped);
-    let hdrs = record_headers(buf);
+    let hdrs = table_headers(t);
     let blocks: usize = lists.iter().map(|&(_, c)| c).sum();
     for (what, got, want) in [
         ("lists", lists.len(), CALIBRATION.lists),

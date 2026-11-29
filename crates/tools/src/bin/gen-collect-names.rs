@@ -51,7 +51,7 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 use desert_tools::paths;
 use desert_tools::paz::Archive;
-use desert_tools::records::{header_at, HeaderShape};
+use desert_tools::records::{header_at, probe};
 use desert_tools::staticinfo::{self, Table};
 
 use classify::{Facts, Lookups};
@@ -170,14 +170,22 @@ impl Source {
     }
 }
 
-/// Every record of a table as `(key, bytes)`, keys as `u32`.
-fn records_of<'a>(name: &str, t: &'a Table) -> Result<Vec<(u32, &'a [u8])>> {
-    let recs = t.split().with_context(|| format!("{name}: the header does not split the body"))?;
-    recs.iter()
+/// One record: its `u32` key, its index, its name (the header's on
+/// 26949954, the record's own before) and its bytes.
+struct Rec {
+    key: u32,
+    index: usize,
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// Every record of a table, keys as `u32`.
+fn records_of(name: &str, t: &Table) -> Result<Vec<Rec>> {
+    let rows = t.rows().with_context(|| format!("{name}: the header does not split the body"))?;
+    rows.into_iter()
         .map(|r| {
             let key = u32::try_from(r.key).with_context(|| format!("{name}: key {} is wider than u32", r.key))?;
-            let bytes = t.body.get(r.offset..r.end).with_context(|| format!("{name}: record {} out of range", r.index))?;
-            Ok((key, bytes))
+            Ok(Rec { key, index: r.index, name: r.name, bytes: r.bytes })
         })
         .collect()
 }
@@ -186,11 +194,11 @@ fn records_of<'a>(name: &str, t: &'a Table) -> Result<Vec<(u32, &'a [u8])>> {
 fn lookups(src: &Source) -> Result<Lookups> {
     let mut lk = Lookups::default();
     let t = src.read(INTERACTION)?;
-    for (key, rec) in records_of(INTERACTION, &t)? {
-        let Some(name) = classify::record_name(rec, key) else {
-            bail!("{INTERACTION}: record {key} has no readable name");
-        };
-        lk.interactions.insert(key, name);
+    for r in records_of(INTERACTION, &t)? {
+        if r.name.is_empty() || !r.name.bytes().all(|c| (0x20..=0x7E).contains(&c)) {
+            bail!("{INTERACTION}: record {} has no readable name", r.key);
+        }
+        lk.interactions.insert(r.key, r.name);
     }
     for name in [classify::COLLECT, classify::SCOOP, classify::PICK_UP] {
         let n = lk.interactions.values().filter(|v| *v == name).count();
@@ -199,13 +207,13 @@ fn lookups(src: &Source) -> Result<Lookups> {
         }
     }
     let t = src.read(ITEM)?;
-    for (key, rec) in records_of(ITEM, &t)? {
-        if let Some(m) = classify::item_material(rec, key) {
-            lk.materials.insert(key, m);
+    for r in records_of(ITEM, &t)? {
+        if let Some(m) = classify::item_material(&r.bytes, r.key, r.index) {
+            lk.materials.insert(r.key, m);
         }
     }
     let t = src.read(KNOWLEDGE)?;
-    lk.knowledge = records_of(KNOWLEDGE, &t)?.into_iter().map(|(k, _)| k).collect();
+    lk.knowledge = records_of(KNOWLEDGE, &t)?.into_iter().map(|r| r.key).collect();
     Ok(lk)
 }
 
@@ -253,26 +261,26 @@ fn run(cli: &Cli) -> Result<()> {
     // uncalibrated body is a different table from the one the rule was
     // measured on, and nothing read out of it is to be trusted.
     let gimmick = src.read(GIMMICK)?;
-    let walk = table::walk(&gimmick.body)?;
+    let walk = table::walk(&gimmick)?;
     let lk = lookups(&src)?;
 
     let mut all: Vec<Gimmick> = Vec::new();
-    for (key, rec) in records_of(GIMMICK, &gimmick)? {
-        let Some(h) = header_at(rec, 0, HeaderShape::NameFirst) else {
-            bail!("{GIMMICK}: record {key} does not start with a NameFirst header");
+    for Rec { key, name, bytes: rec, .. } in records_of(GIMMICK, &gimmick)? {
+        let Some(h) = probe(&rec).and_then(|shape| header_at(&rec, 0, shape)) else {
+            bail!("{GIMMICK}: record {key} does not start with a KeyOnly or NameFirst header");
         };
         if h.key != key {
-            bail!("{GIMMICK}: record {} has key {} in its header and {key} in the table header", q(&h.name), h.key);
+            bail!("{GIMMICK}: record {} has key {} in its header and {key} in the table header", q(&name), h.key);
         }
-        let (items, lists) = table::record_pays(rec, Detector::Shipped);
-        let loose = table::record_pays(rec, Detector::Loose).1;
-        let facts = Facts::of(rec, &items, &lk);
+        let (items, lists) = table::record_pays(&rec, Detector::Shipped);
+        let loose = table::record_pays(&rec, Detector::Loose).1;
+        let facts = Facts::of(&rec, &items, &lk);
         if let Some(k) = facts.knowledge.filter(|&k| k != 0 && !items.is_empty()) {
             if !lk.knowledge.contains(&k) {
-                bail!("{GIMMICK}: {} names knowledgeInfo {k}, which {KNOWLEDGE} does not have", q(&h.name));
+                bail!("{GIMMICK}: {} names knowledgeInfo {k}, which {KNOWLEDGE} does not have", q(&name));
             }
         }
-        all.push(Gimmick { key, name: h.name, items, lists, loose_only: loose.saturating_sub(lists), facts });
+        all.push(Gimmick { key, name, items, lists, loose_only: loose.saturating_sub(lists), facts });
     }
     let record_lists: usize = all.iter().map(|g| g.lists).sum();
     let loose_lists: usize = record_lists + all.iter().map(|g| g.loose_only).sum::<usize>();

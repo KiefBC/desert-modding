@@ -7,7 +7,9 @@
 //! (they sit beside the other loot multipliers in the menu), and the write
 //! path stays in `desert-dispatch`, which already holds the one accessor scan
 //! that can reach `dropsetinfo`. Harvest publishes here at startup and on every
-//! reload that moves one of the values; dispatch reads it on its own poll.
+//! reload that moves one of the values; dispatch reads it in its
+//! `dropsetinfo` loader hook (on a game thread: the read is one atomic load)
+//! and on its own poll.
 //!
 //! Plumbing, not policy: nothing here knows what a pouch is, what `1` means,
 //! or what to do before the first publish. The reader decides all of that.

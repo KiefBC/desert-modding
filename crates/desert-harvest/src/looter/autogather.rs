@@ -401,7 +401,19 @@ impl Gatherer {
         if send_due && self.ready_to_send().is_err() && !review_due {
             return;
         }
-        let Ok(sc) = game::scene(m, w) else { return };
+        let sc = match game::scene(m, w) {
+            Ok(sc) => sc,
+            Err(e) => {
+                // Not silent: an actor-manager field that moved in a game
+                // update fails here on every tick, and without a line the
+                // whole looter just looks idle (26949954, first launch).
+                if self.last_idle_log.is_none_or(|t| t.elapsed() > IDLE_LOG_EVERY) {
+                    self.last_idle_log = Some(Instant::now());
+                    crate::log!("[gather] auto: no scene: {e}");
+                }
+                return;
+            }
+        };
         self.last_review = Some(Instant::now());
         self.review(m, &sc);
         if !send_due || self.ready_to_send().is_err() {
@@ -425,13 +437,18 @@ impl Gatherer {
                 // cooldown too.
                 self.last_send = Some(Instant::now());
                 if self.last_idle_log.is_none_or(|t| t.elapsed() > IDLE_LOG_EVERY)
-                    && (!self.done.is_empty() || e.unreadable > 0)
+                    && (!self.done.is_empty() || e.unreadable > 0 || self.cfg.debug)
                 {
                     self.last_idle_log = Some(Instant::now());
                     if e.unreadable > 0 {
                         crate::log!("[gather] auto: {e} ({} on cooldown)", self.done.len());
                     } else {
-                        crate::log!("[gather] auto: nothing eligible in {:.1} m ({} on cooldown)", self.cfg.gather_range, self.done.len());
+                        crate::log!(
+                            "[gather] auto: nothing eligible in {:.1} m ({} on cooldown): {e}; {} actors in the scene",
+                            self.cfg.gather_range,
+                            self.done.len(),
+                            sc.entries.len()
+                        );
                     }
                 }
             }

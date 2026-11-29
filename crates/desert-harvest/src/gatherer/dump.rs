@@ -3,10 +3,18 @@
 //!
 //! A diagnostic: the bytes the game actually loaded, to compare against what
 //! the offline tools in `crates/tools/` read out of the game's archives (they
-//! no longer read this file). The game parks the table body in the record
-//! loader's stream buffer while it loads the table (`hook.rs`'s module docs,
-//! `Stream +0x10`), so the plugin can take its own copy there, once per
-//! session, and write it beside the log.
+//! no longer read this file). Through 26636972 the game parked the whole
+//! table body in the record loader's stream buffer while it loaded the table,
+//! so the plugin took its own copy there, once per session, and wrote it
+//! beside the log. The 0.17.0 re-target took a 26949954 stream to hold one
+//! record at a time, always, so a one-record stream is refused
+//! ([`ONE_RECORD`]) and the game's own archive (`just extract-tables`) is
+//! the copy to read then. Both launches of 2026-11-29 showed the boot pass
+//! still hands the loader the whole table body, so the hook's first call
+//! there is a whole-table stream and, with `DryRun=1`, [`dump_decision`]
+//! says `Take` as it did through 26636972: the dump should work again at
+//! boot. **Not tried in game on this build**, which is what the startup
+//! `[ini]` line and the setting's help text say.
 //!
 //! The copy happens in `hook.rs`, on a game thread, because the buffer is
 //! freed a couple of seconds after the last load; the write happens in
@@ -44,6 +52,10 @@ pub enum DumpDecision {
     Take,
 }
 
+/// What the refusal says when the stream holds one record, not the table.
+pub const ONE_RECORD: &str = "table NOT dumped: the loader's first stream held one record, not the table body (a \
+     reload, not the boot pass); read the game's own archive instead (`just extract-tables`)";
+
 /// Decide whether the hook's first call copies the table body.
 ///
 /// The `DryRun` requirement is what makes the copy vanilla. Several game
@@ -56,9 +68,16 @@ pub enum DumpDecision {
 /// `DryRun` is checked before the size so that a player who set only
 /// `DumpTable=1` is told the thing they can fix, not a layout complaint that
 /// might never have come up.
-pub fn dump_decision(dump_table: bool, dry_run: bool, size: usize) -> DumpDecision {
+/// `whole_table` is whether the stream holds the table body at all, which the
+/// hook decides from the size: a stream whose size is the record's own entry
+/// size is one record (a lazy load); the boot pass's streams are the table
+/// body.
+pub fn dump_decision(dump_table: bool, dry_run: bool, size: usize, whole_table: bool) -> DumpDecision {
     if !dump_table {
         return DumpDecision::Skip;
+    }
+    if !whole_table {
+        return DumpDecision::Refuse(ONE_RECORD);
     }
     if !dry_run {
         return DumpDecision::Refuse("DumpTable=1 ignored: needs DryRun=1 so the copy is vanilla");
@@ -88,7 +107,7 @@ mod tests {
     fn dump_table_off_is_skip_whatever_else_holds() {
         for dry in [false, true] {
             for size in [0, 1, 0x1562667, MAX_DUMP + 1, usize::MAX] {
-                assert_eq!(dump_decision(false, dry, size), DumpDecision::Skip, "{dry} {size:#x}");
+                assert_eq!(dump_decision(false, dry, size, true), DumpDecision::Skip, "{dry} {size:#x}");
             }
         }
     }
@@ -99,7 +118,7 @@ mod tests {
     #[test]
     fn without_dry_run_it_is_refused_before_the_size_is_looked_at() {
         for size in [0, 0x1562667, usize::MAX] {
-            match dump_decision(true, false, size) {
+            match dump_decision(true, false, size, true) {
                 DumpDecision::Refuse(why) => {
                     assert!(why.contains("needs DryRun=1"), "{why}");
                     assert!(why.starts_with("DumpTable=1 ignored"), "{why}");
@@ -111,7 +130,7 @@ mod tests {
 
     #[test]
     fn a_zero_size_is_refused() {
-        match dump_decision(true, true, 0) {
+        match dump_decision(true, true, 0, true) {
             DumpDecision::Refuse(why) => assert!(why.contains("size of 0"), "{why}"),
             other => panic!("{other:?}"),
         }
@@ -120,9 +139,9 @@ mod tests {
     /// The cap is inclusive: exactly `MAX_DUMP` is taken, one byte more is not.
     #[test]
     fn a_size_past_the_cap_is_refused_and_the_cap_itself_is_taken() {
-        assert_eq!(dump_decision(true, true, MAX_DUMP), DumpDecision::Take);
+        assert_eq!(dump_decision(true, true, MAX_DUMP, true), DumpDecision::Take);
         for size in [MAX_DUMP + 1, u32::MAX as usize, usize::MAX] {
-            match dump_decision(true, true, size) {
+            match dump_decision(true, true, size, true) {
                 DumpDecision::Refuse(why) => assert!(why.contains("256 MiB"), "{size:#x}: {why}"),
                 other => panic!("{size:#x}: {other:?}"),
             }
@@ -133,8 +152,8 @@ mod tests {
     /// body there could be.
     #[test]
     fn a_plausible_size_under_dry_run_is_taken() {
-        assert_eq!(dump_decision(true, true, 0x1562667), DumpDecision::Take);
-        assert_eq!(dump_decision(true, true, 1), DumpDecision::Take);
+        assert_eq!(dump_decision(true, true, 0x1562667, true), DumpDecision::Take);
+        assert_eq!(dump_decision(true, true, 1, true), DumpDecision::Take);
     }
 
     /// Every refusal is a line of its own in the log, so none may be empty or
@@ -142,12 +161,25 @@ mod tests {
     #[test]
     fn refusal_texts_are_log_ready() {
         for (dry, size) in [(false, 1), (true, 0), (true, MAX_DUMP + 1)] {
-            let DumpDecision::Refuse(why) = dump_decision(true, dry, size) else {
+            let DumpDecision::Refuse(why) = dump_decision(true, dry, size, true) else {
                 panic!("{dry} {size:#x} should be refused");
             };
             assert!(!why.is_empty());
             assert!(!why.starts_with("[dump]"), "{why}");
         }
+    }
+
+    /// A one-record stream (26949954) is refused whatever else holds, before
+    /// the `DryRun` complaint, and `DumpTable=0` still says nothing.
+    #[test]
+    fn a_one_record_stream_is_refused_and_says_why() {
+        for dry in [false, true] {
+            for size in [0, 0x2F5, MAX_DUMP + 1] {
+                assert_eq!(dump_decision(true, dry, size, false), DumpDecision::Refuse(ONE_RECORD));
+                assert_eq!(dump_decision(false, dry, size, false), DumpDecision::Skip);
+            }
+        }
+        assert!(ONE_RECORD.contains("one record") && ONE_RECORD.contains("extract-tables"));
     }
 
     #[test]

@@ -607,8 +607,7 @@ fn flush_skin_yield_inner(force: bool) {
             .items
             .iter()
             .map(|&(key, n)| match crate::looter::tables::item_index_by_key(m, key)
-                .and_then(|i| crate::looter::tables::item_record(m, i))
-                .and_then(crate::looter::tables::item_record_name)
+                .and_then(|i| crate::looter::tables::item_name(m, i))
             {
                 Some(name) => format!("{name} key={key} x{n}"),
                 None => format!("key={key} x{n}"),

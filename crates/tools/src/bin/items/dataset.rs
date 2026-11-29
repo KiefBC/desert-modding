@@ -150,16 +150,18 @@ pub fn build(
             "loose-only"
         };
         let mut rows: Vec<(u64, u32, u32, u64, u64)> = Vec::new();
-        for k in 0..c as usize {
-            let bo = lo + 4 + k * BLOCK;
-            let item = t.u32(bo + ITEM_AT) as u64;
-            let entry_key = t.u32(bo + ENTRY_KEY_AT);
-            let pad = t.u32(bo + PAD_AT);
+        let bs = t.list_blocks(lo, detector);
+        debug_assert_eq!(bs.len(), c as usize);
+        for blk in &bs {
+            let bo = blk.at;
+            let item = t.u32(blk.item_at()) as u64;
+            let entry_key = t.u32(entry_key_at(blk));
+            let pad = t.u32(blk.pad_at());
             let src = Src {
                 record_key: key,
                 record_name: name.to_string(),
-                min: t.u64(bo + MIN_AT),
-                max: t.u64(bo + MAX_AT),
+                min: t.u64(blk.min_at()),
+                max: t.u64(blk.max_at()),
                 family: fam.clone(),
                 record_offset: hdr,
                 block_rel: bo - hdr,
@@ -459,8 +461,9 @@ pub fn build(
     data.insert(
         "method".into(),
         "Blocks found by the desert_core::gimmick::output_lists detector; \
-         item id read at block+1 (echoed at +61). Blocks attributed to \
-         records by the key-echo discriminator. Item NAMES are INFERRED \
+         item id read at block+1 (echoed after the inline conditions, at \
+         +51 on a block with none). Blocks attributed to records by the \
+         table's header file. Item NAMES are INFERRED \
          from the names of the records that yield them - the game's own \
          item names live in the .paz archives and are not read here."
             .into(),

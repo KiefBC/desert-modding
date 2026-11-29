@@ -19,8 +19,10 @@
 #                    lea r9,[rip+ctx] 0xE before (ctx 0x5970AE8 on 26636972, 0x58F4960 on 26480954, 0x58F2958 on 26423880). Hit RVA
 #                    0x2DA26DA on 26636972 (0x2D3BD15 on 26480954, 0x2D3B0A5 on 26423880, 0x2D35865 on 26361232,
 #                    0x2D358B5 on 26356046, 0x2D35585 on 26345091). 26345091 through 26480954 ended
-#                    "84 C0 74 05 40 B7 02" (mov dil,2); 26636972 is back to the pre-26345091 "84 C0 74 04 B3 02" (mov bl,2)
-48 8B 89 20 01 00 00 E8 ?? ?? ?? ?? 84 C0 74 04 B3 02
+#                    "84 C0 74 05 40 B7 02" (mov dil,2); 26636972 was back to the pre-26345091 "84 C0 74 04 B3 02" (mov bl,2).
+#                    26949954: hit RVA 0x2EE4D39, owner check 0x298A880 (nine callers, this is the seventh), ctx 0x5B02EF8,
+#                    and the result goes to a stack byte, "84 C0 74 06 C6 45 68 02" (mov byte [rbp+0x68],2), disp8 wildcarded.
+48 8B 89 20 01 00 00 E8 ?? ?? ?? ?? 84 C0 74 06 C6 45 ?? 02
 # get_pos          - function start; [rcx+0x68]->[+0x1A0]->vtbl+0x140. RVA 0x199F370 on 26636972, 0x19399B0 on 26480954, 0x1938D70 on 26423880, 0x19375C0 on 26361232,
 #                    0x1937610 on 26345091 and 26356046
 40 53 48 83 EC 50 48 8B 41 68 48 8B 88 ?? 01 00 00 48 8B 01
@@ -55,10 +57,14 @@ E8 ?? ?? ?? ?? 44 8B 05 ?? ?? ?? ?? 0F B7 54 24 ?? E8 ?? ?? ?? ?? 4C 8B 25
 #                the signature runs on into the frame setup with both
 #                displacements wildcarded. 26345091 added the "48 89 54 24 10"
 #                spill and moved the arguments into r12/r13/r15; 26636972
-#                dropped it again and is back to the pre-26345091 line. The
+#                dropped it again and was back to the pre-26345091 line. The
 #                26345091..26480954 line was
 #                48 89 5C 24 08 4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B E1 4C 8B EA 4C 8B F9
-48 89 5C 24 08 4C 89 4C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B F9 4C 8B E2 4C 8B E9
+#                and the 26636972 line
+#                48 89 5C 24 08 4C 89 4C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B F9 4C 8B E2 4C 8B E9
+#                26949954 (RVA 0x2FD5670, 15 bytes stolen): the rdx spill is back, third, and
+#                the arguments go to r13/r12/r15. Same five callers in three functions.
+48 89 5C 24 08 4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B E9 4C 8B E2 4C 8B F9
 # --- desert-harvest, item-log filter --------------------------------------
 # item_log     - function start of the HUD side item log's line builder (RVA 0x11A43C0 on
 #                26636972, 0x116BFB0 on 26480954, 0x116B800 on 26423880, 0x116A5B0 on 26361232), (this, const Grant*, u16 source, ...), the item's iteminfo
@@ -70,7 +76,11 @@ E8 ?? ?? ?? ?? 44 8B 05 ?? ?? ?? ?? 0F B7 54 24 ?? E8 ?? ?? ?? ?? 4C 8B 25
 #                rbx, rsi, rdi (was rbx, rbp, rsi), frames on rbp, reads the flag [rbp+d8] and
 #                loads the Grant+8 index before the switch. The 26361232..26480954 line was
 #                48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 48 89 4C 24 08 57 41 54 41 55 41 56 41 57 48 83 EC ?? 41 0F B7 F9 45 0F B7 F8 4C 8B EA 4C 8B E1 80 BC 24 ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 45 8B CF 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84
-48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 48 89 4C 24 08 55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC ?? 41 0F B7 F9 45 0F B7 F8 4C 8B EA 4C 8B E1 80 7D ?? 00 0F 85 ?? ?? ?? ?? 0F B7 42 08 66 89 45 ?? 45 8B CF 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84
+#                and the 26636972 line
+#                48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 48 89 4C 24 08 55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC ?? 41 0F B7 F9 45 0F B7 F8 4C 8B EA 4C 8B E1 80 7D ?? 00 0F 85 ?? ?? ?? ?? 0F B7 42 08 66 89 45 ?? 45 8B CF 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84
+#                26949954 (RVA 0x121E290): the 26361232 spills again (rbx, rbp, rsi), no frame
+#                pointer, the source in r14w, the flag read [rsp+d32], the Grant+8 load back inside the switch.
+48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 48 89 4C 24 08 57 41 54 41 55 41 56 41 57 48 83 EC ?? 41 0F B7 F9 45 0F B7 F0 4C 8B EA 4C 8B E1 80 BC 24 ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 45 8B CE 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84
 # --- desert-dispatch, [banking] -------------------------------------------
 # banking_deferred_gate - inside the dispatch reward function (RVA 0x2AF41F0 on
 #                26636972, 0x2A90090 on 26480954, 0x2A8F440 on 26423880, 0x2A89CD0 on 26361232, 0x2A89D20 on 26356046, 0x2A899F0 on 26345091): je on the
