@@ -61,6 +61,8 @@ fn records(table: &str) -> Option<Vec<Rec>> {
 }
 
 fn skipped(what: &str) {
+    assert!(std::env::var_os("CD_REQUIRE_TABLES").is_none(),
+        "{what}: missing or invalid fixture in {}", tables_dir().display());
     let bar = "=".repeat(76);
     println!("\n{bar}\n!! SKIPPED: {what} DID NOT RUN. THIS TEST PROVED NOTHING. !!\n{bar}");
     println!("missing fixture: {}/<table>.staticinfo{{header,body}}", tables_dir().display());

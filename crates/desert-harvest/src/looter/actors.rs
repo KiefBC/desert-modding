@@ -45,38 +45,42 @@ impl Vec3 {
     }
 }
 
-/// Scan writable data sections for a pointer to an object whose first qword is
-/// one of `vtables`. Returns (slot address, object address).
-pub fn find_manager(m: &MainModule, vtables: &[u64]) -> Option<(usize, usize)> {
-    let img = m.bytes();
+// Scan current globals in bounded chunks. The startup snapshot is stale by
+// the time a world loads. Skip an unreadable page without using partial data.
+fn visit_globals(m: &MainModule, mut visit: impl FnMut(usize, usize) -> bool) {
+    let mut page = [0u8; 4096];
     for s in m.headers.sections.iter().filter(|s| s.is_data()) {
         let start = s.virtual_address as usize;
-        let end = (start + s.virtual_size.max(s.raw_size) as usize).min(img.len());
-        let mut off = start & !7;
-        while off + 8 <= end {
-            // `end` is clamped to `img.len()`, so the loop condition already
-            // proves this is in range; bail out rather than index blindly.
-            let Some(word) = img.get(off..off + 8).and_then(|b| <[u8; 8]>::try_from(b).ok()) else {
-                break;
-            };
-            let p = usize::from_le_bytes(word);
-            // Heap objects live outside the module; skip nulls and self-references.
-            if (0x10000..0x7FFF_FFFF_FFFF).contains(&p) && !m.contains(p) {
-                if let Some(vt) = safe::read::<u64>(p) {
-                    if vtables.contains(&vt) {
-                        return Some((m.base + off, p));
-                    }
+        let end = (start + s.virtual_size.max(s.raw_size) as usize).min(m.size);
+        for off in (start..end).step_by(page.len()) {
+            let len = (end - off).min(page.len());
+            let Some(buf) = page.get_mut(..len) else { continue };
+            if !safe::read_into(m.base + off, buf) { continue; }
+            for (i, word) in buf.as_chunks::<8>().0.iter().enumerate() {
+                let p = usize::from_le_bytes(*word);
+                if (0x10000..0x7FFF_FFFF_FFFF).contains(&p) && !m.contains(p) && visit(off + 8 * i, p) {
+                    return;
                 }
             }
-            off += 8;
         }
     }
-    None
+}
+
+/// Return (slot address, object address) for the first matching manager.
+pub fn find_manager(m: &MainModule, vtables: &[u64]) -> Option<(usize, usize)> {
+    let mut found = None;
+    visit_globals(m, |off, p| {
+        if safe::read::<u64>(p).is_some_and(|vt| vtables.contains(&vt)) {
+            found = Some((m.base + off, p));
+        }
+        found.is_some()
+    });
+    found
 }
 
 /// Re-read the global slot; the manager can be re-created on loading screens.
 pub fn find_manager_current(w: &crate::looter::game::World) -> Option<usize> {
-    safe::read_ptr(w.manager_slot).filter(|&p| safe::readable(p, MANAGER_SIZE))
+    safe::read_ptr(w.manager_slot).filter(|&p| p == w.manager && safe::readable(p, MANAGER_SIZE))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -305,30 +309,16 @@ pub fn short_name(mangled: &str) -> String {
 /// Every writable-section global that points at a heap object with an RTTI
 /// class name: (slot RVA, object, class). Deduplicated by class, first slot kept.
 pub fn global_object_census(m: &MainModule) -> Vec<(usize, usize, String)> {
-    let img = m.bytes();
-    let mut out: Vec<(usize, usize, String)> = Vec::new();
-    for s in m.headers.sections.iter().filter(|s| s.is_data()) {
-        let start = s.virtual_address as usize;
-        let end = (start + s.virtual_size.max(s.raw_size) as usize).min(img.len());
-        let mut off = start & !7;
-        while off + 8 <= end {
-            // `end` is clamped to `img.len()`, so the loop condition already
-            // proves this is in range; bail out rather than index blindly.
-            let Some(word) = img.get(off..off + 8).and_then(|b| <[u8; 8]>::try_from(b).ok()) else {
-                break;
-            };
-            let p = usize::from_le_bytes(word);
-            if (0x10000..0x7FFF_FFFF_FFFF).contains(&p) && !m.contains(p) {
-                if let Some(name) = rtti_name(m, p) {
-                    let short = short_name(&name);
-                    if !out.iter().any(|(_, _, n)| *n == short) {
-                        out.push((off, p, short));
-                    }
-                }
+    let mut out = Vec::new();
+    visit_globals(m, |off, p| {
+        if let Some(name) = rtti_name(m, p) {
+            let short = short_name(&name);
+            if !out.iter().any(|(_, _, n)| *n == short) {
+                out.push((off, p, short));
             }
-            off += 8;
         }
-    }
+        false
+    });
     out
 }
 
@@ -423,14 +413,23 @@ impl EidMap {
     /// (eid from the slot, actor pointer from the slot), readable only.
     /// The key array is a hash chain and is not index-aligned with the values.
     pub fn entries(&self) -> Vec<(u32, usize)> {
-        (0..self.count as usize)
-            .filter_map(|i| {
-                let slot = safe::read_ptr(self.values + i * 8)?;
-                let eid: u32 = safe::read(slot + SLOT_EID_OFF)?;
-                let actor = safe::read_ptr(slot + SLOT_ACTOR_OFF)?;
-                safe::readable(actor, 0x100).then_some((eid, actor))
-            })
-            .collect()
+        self.indexed().map(|(_, eid, actor)| (eid, actor)).collect()
+    }
+
+    pub fn indexed(&self) -> impl Iterator<Item = (usize, u32, usize)> + '_ {
+        (0..self.count as usize).filter_map(|i| {
+            let (eid, actor) = self.at(i)?;
+            Some((i, eid, actor))
+        })
+    }
+
+    /// Resolve just the selected slot again on the game thread.
+    pub fn at(&self, index: usize) -> Option<(u32, usize)> {
+        if index >= self.count as usize { return None; }
+        let slot = safe::read_ptr(self.values.checked_add(index * 8)?)?;
+        let eid = safe::read(slot.checked_add(SLOT_EID_OFF)?)?;
+        let actor = safe::read_ptr(slot.checked_add(SLOT_ACTOR_OFF)?)?;
+        safe::readable(actor, 0x100).then_some((eid, actor))
     }
 }
 
@@ -1574,7 +1573,8 @@ fn scale_row(mask_at: usize, count_at: usize, mult: u32) -> Row {
     // the worst outcome of the three - `FUN_141e93920` *adds* a row's count
     // into an existing one, so a wrapped value would shrink a stack.
     let new = old.saturating_mul(i64::from(mult)).clamp(1, MAX_DROP_COUNT);
-    if !safe::write(count_at, new) {
+    // SAFETY: this is the checked count field of the matching inventory stack.
+    if !unsafe { safe::write(count_at, new) } {
         return Row::Refused;
     }
     Row::Scaled

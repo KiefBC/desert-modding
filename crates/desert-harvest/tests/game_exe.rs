@@ -8,7 +8,12 @@
 use desert_harvest::pattern::{self, Found, Pattern};
 use desert_harvest::{pe, rtti};
 
-const EXE: &str = "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64/CrimsonDesert.exe";
+fn game_exe() -> std::path::PathBuf {
+    if let Some(path) = std::env::var_os("EXE") { return path.into(); }
+    let dir = std::env::var_os("CD_BIN64").unwrap_or_else(||
+        "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64".into());
+    std::path::PathBuf::from(dir).join("CrimsonDesert.exe")
+}
 
 /// `desert_harvest::looter::game::SIGNATURES`, spelled out again because that
 /// module is Windows-only and these tests run natively, with the RVA each one
@@ -74,7 +79,7 @@ fn rel32_target(img: &[u8], e8: usize) -> Option<usize> {
 #[test]
 #[ignore]
 fn all_signatures_unique_and_call_targets_verified() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let img = pe::file_to_image(&file).unwrap();
     assert_eq!(SIGNATURES.len(), 10);
     for (name, text, want) in SIGNATURES {
@@ -130,7 +135,7 @@ fn all_signatures_unique_and_call_targets_verified() {
 #[test]
 #[ignore]
 fn the_one_pass_scan_agrees_with_one_pattern_at_a_time() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let img = pe::file_to_image(&file).unwrap();
     let pats: Vec<Pattern> =
         SIGNATURES.iter().filter_map(|(_, t, _)| Pattern::parse(t)).collect();
@@ -151,7 +156,7 @@ fn the_one_pass_scan_agrees_with_one_pattern_at_a_time() {
 #[test]
 #[ignore]
 fn actor_manager_vtable_is_unique() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let h = pe::parse(&file).unwrap();
     let img = pe::file_to_image(&file).unwrap();
     let vt = rtti::vtables_for_class(&img, h.image_base, ".?AVClientActorManager@pa@@");

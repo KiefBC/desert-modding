@@ -29,6 +29,7 @@ pub mod dropset_table;
 pub mod gimmick;
 pub mod ini;
 pub mod log;
+pub mod live;
 pub mod manager;
 pub mod pattern;
 pub mod pe;

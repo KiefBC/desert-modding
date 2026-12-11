@@ -72,7 +72,7 @@ use desert_core::safe;
 use desert_core::trampoline;
 
 use crate::gatherer::config::{LIVE, MULT_MAX, MULT_MIN};
-use crate::module::MainModule;
+use crate::module::ScanImage;
 
 // Re-exported for the same reason `crate::gatherer::hook` re-exports them.
 pub use desert_core::hook::{hex, install_raw, CountCallback, Hook};
@@ -238,7 +238,7 @@ fn species_row(actor: usize) -> Option<u16> {
 /// or class byte (`class=?`) shows here too, with the actor pointer the stub
 /// handed over.
 fn debug_line(actor: usize, ty: Option<u8>) {
-    if !LIVE.debug() || !may_log() {
+    if !LIVE.try_load().is_some_and(|c| c.debug) || !may_log() {
         return;
     }
     let ty = ty.map_or_else(|| "?".to_string(), |t| format!("{t:02X}"));
@@ -335,19 +335,20 @@ fn count_for(actor: usize) -> u32 {
         return 1;
     };
 
-    if !LIVE.enabled() {
+    let Some(cfg) = LIVE.try_load() else { return 1 };
+    if !cfg.enabled {
         bump(&LEFT_AT_1X);
         return 1;
     }
     // The ini parser already refuses anything outside the range, but this
     // number goes straight into a register the game builds an inventory stack
     // from, so it is clamped here too rather than trusted.
-    let mult = LIVE.catch_multiplier(kind).clamp(MULT_MIN, MULT_MAX);
+    let mult = cfg.catch_multiplier(kind).clamp(MULT_MIN, MULT_MAX);
     if mult <= 1 {
         bump(&LEFT_AT_1X);
         return 1;
     }
-    if LIVE.dry_run() {
+    if cfg.dry_run {
         bump(&LEFT_AT_1X);
         if may_log() {
             crate::log!(
@@ -383,7 +384,7 @@ pub unsafe extern "system" fn on_catch_count(actor: usize) -> u32 {
 ///
 /// Installed at start, like the record-loader hook. A catch cannot happen
 /// before the world exists, so no thread is executing these bytes yet.
-pub fn install_catch_hook(module: &MainModule) -> bool {
+pub fn install_catch_hook(module: &ScanImage) -> bool {
     let Some(pat) = Pattern::parse(CATCH_SITE) else {
         crate::log!("[catch] the catch-site pattern is malformed; catch multipliers off");
         return false;

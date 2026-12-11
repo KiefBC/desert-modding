@@ -16,7 +16,12 @@ use desert_core::gimmick::{self, LOADER_PROLOGUE, LOADER_STOLEN};
 use desert_core::pattern::{Found, Pattern};
 use desert_core::pe;
 
-const EXE: &str = "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64/CrimsonDesert.exe";
+fn game_exe() -> std::path::PathBuf {
+    if let Some(path) = std::env::var_os("EXE") { return path.into(); }
+    let dir = std::env::var_os("CD_BIN64").unwrap_or_else(||
+        "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64".into());
+    std::path::PathBuf::from(dir).join("CrimsonDesert.exe")
+}
 /// The directory of extracted static-info tables: `CD_TABLES`, else
 /// `<repo>/analysis/tables`, where `just extract-tables` writes them out of
 /// the game's archives. A `desert-core` test cannot depend on `desert_tools`
@@ -82,6 +87,8 @@ fn record_ranges(header: &[u8], body_len: usize) -> Result<BTreeMap<u32, Span>, 
 
 /// The loud notice a table test prints instead of passing quietly.
 fn skipped(what: &str) {
+    assert!(std::env::var_os("CD_REQUIRE_TABLES").is_none(),
+        "{what}: missing or invalid fixture in {}", tables_dir().display());
     let bar = "=".repeat(76);
     println!("\n{bar}");
     println!("!! SKIPPED: {what} DID NOT RUN. THIS TEST PROVED NOTHING. !!");
@@ -122,7 +129,7 @@ const CATCH_RVA: usize = 0x2FA7BD8;
 #[test]
 #[ignore]
 fn resolves_the_record_loader_in_the_game_exe() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let h = pe::parse(&file).expect("PE32+ headers");
     let img = pe::file_to_image(&file).expect("image layout");
     let base = h.image_base as usize;
@@ -152,7 +159,7 @@ fn resolves_the_record_loader_in_the_game_exe() {
 #[test]
 #[ignore]
 fn resolves_the_info_manager_slots_in_the_game_exe() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let img = pe::file_to_image(&file).expect("image layout");
 
     let item = gimmick::resolve_manager_slot(&img, gimmick::ITEM_TABLE);
@@ -175,7 +182,7 @@ fn resolves_the_info_manager_slots_in_the_game_exe() {
 #[test]
 #[ignore]
 fn finds_the_catch_count_site_in_the_game_exe() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let img = pe::file_to_image(&file).expect("image layout");
 
     let pat = Pattern::parse(CATCH_SITE).expect("the catch-site pattern parses");
@@ -231,7 +238,7 @@ type Record = (u32, String);
 #[test]
 #[ignore]
 fn one_shared_scan_answers_what_a_scan_per_call_answers() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let img = pe::file_to_image(&file).expect("image layout");
     let base = pe::parse(&file).expect("PE32+ headers").image_base as usize;
     let sites =
@@ -654,7 +661,7 @@ const SKILL_SLOT: usize = 0x70A7108;
 #[test]
 #[ignore]
 fn indirect_template_tables_resolve_uniquely() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let h = pe::parse(&file).expect("PE32+ headers");
     let img = pe::file_to_image(&file).expect("image layout");
     let base = h.image_base as usize;
@@ -826,7 +833,7 @@ fn listed_names(text: &str) -> BTreeSet<String> {
 #[test]
 #[ignore]
 fn accessor_census_covers_every_static_info_type() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let img = pe::file_to_image(&file).expect("image layout");
     let base = pe::parse(&file).expect("PE32+ headers").image_base as usize;
 
@@ -1032,7 +1039,7 @@ fn accessor_census_covers_every_static_info_type() {
 #[test]
 #[ignore]
 fn every_named_table_resolves_to_its_documented_slot_and_loader() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let h = pe::parse(&file).expect("PE32+ headers");
     let img = pe::file_to_image(&file).expect("image layout");
     let base = h.image_base as usize;

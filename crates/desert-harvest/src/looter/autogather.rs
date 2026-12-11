@@ -36,14 +36,14 @@ pub struct Gatherer {
     last_send: Option<Instant>,
     last_review: Option<Instant>,
     last_idle_log: Option<Instant>,
-    pub sent: u32,
-    pub gathered: u32,
+    queued: u32,
+    disappeared: u32,
     /// Sends whose target was still standing when the cooldown ran out.
     consecutive_failures: u32,
 }
 
 /// A parked request older than this means the sweep hook is not firing.
-const STALE_REQUEST: Duration = Duration::from_secs(2);
+pub(super) const STALE_REQUEST: Duration = Duration::from_secs(2);
 /// How often auto mode says "nothing in range" while idle.
 const IDLE_LOG_EVERY: Duration = Duration::from_secs(30);
 /// While nodes are outstanding, check on them this often so the "gone after"
@@ -66,8 +66,8 @@ impl Gatherer {
             last_send: None,
             last_review: None,
             last_idle_log: None,
-            sent: 0,
-            gathered: 0,
+            queued: 0,
+            disappeared: 0,
             consecutive_failures: 0,
         }
     }
@@ -100,6 +100,7 @@ impl Gatherer {
 
     pub fn toggle(&mut self) -> bool {
         self.auto = !self.auto;
+        if !self.auto { events::cancel_pending(); }
         self.auto
     }
 
@@ -114,20 +115,13 @@ impl Gatherer {
 
     /// What a node can pay out, as `(item key, count)` per distinct item.
     ///
-    /// Preferred source is the constructed gimmick record, which declares every
-    /// output block up front; a gather pays out **one** block, so per item the
-    /// largest `max` is the margin the bag has to have. Falls back to what was
-    /// learned by watching a pickup (`events::yield_of`) when the record is
-    /// unreadable, and takes the larger of the two when both are known.
+    /// Require the current record when the bag is full. Learned observations
+    /// can increase the margin but cannot establish the complete output set.
     fn node_yields(&mut self, m: &MainModule, target: &game::GatherTarget) -> Result<Vec<(u32, u32)>, String> {
         let drops = crate::looter::tables::gimmick_record(m, target.record)
-            .and_then(crate::looter::tables::gimmick_record_drops);
-        let Some(drops) = drops else {
-            return match events::yield_of(target.record) {
-                Some(pair) => Ok(vec![pair]),
-                None => Err("yield unknown: record outputs unreadable and not learned yet".into()),
-            };
-        };
+            .and_then(crate::looter::tables::gimmick_record_drops)
+            .filter(|drops| !drops.is_empty())
+            .ok_or("yield unknown: record outputs unreadable")?;
         if !self.yield_logged.contains(&target.record) {
             self.yield_logged.push(target.record);
             let list: Vec<String> = drops
@@ -149,7 +143,7 @@ impl Gatherer {
         }
         // A learned pair refines the margin; one the record does not list is
         // kept as well, so a disagreement makes the rule stricter, not looser.
-        if let Some((item, count)) = events::yield_of(target.record) {
+        if let Some((item, count)) = super::tables::gimmick_key(m, target.record).and_then(events::yield_of) {
             match out.iter_mut().find(|(i, _)| *i == item) {
                 Some(e) => e.1 = e.1.max(count),
                 None => out.push((item, count)),
@@ -194,15 +188,17 @@ impl Gatherer {
     fn bag_has_room(&mut self, m: &MainModule, sc: &Scene, target: &game::GatherTarget, why: &str) -> bool {
         let Some(tabs) = sc.tabs.as_ref() else {
             if !self.bag_full_reported {
-                crate::log!("[gather] {why}: inventory unreadable; sending without a bag check");
+                crate::log!("[gather] {why}: inventory unreadable; pickup skipped");
             }
-            return true;
+            self.bag_full_reported = true;
+            return false;
         };
         let Some(bag) = actors::bag_tab(tabs, self.cfg.bag_tab) else {
             if !self.bag_full_reported {
-                crate::log!("[gather] {why}: no bag tab among [{}]; sending without a bag check", game::tabs_summary(tabs));
+                crate::log!("[gather] {why}: no bag tab among [{}]; pickup skipped", game::tabs_summary(tabs));
             }
-            return true;
+            self.bag_full_reported = true;
+            return false;
         };
         if bag.free() > 0 {
             if self.bag_full_reported {
@@ -229,7 +225,7 @@ impl Gatherer {
                 if stack.count < 2 {
                     return Err(format!("item {item} is in the bag as a single, not proven stackable"));
                 }
-                let after = stack.count + count as i64;
+                let after = stack.count.checked_add(i64::from(count)).ok_or("stack count overflow")?;
                 if after > self.cfg.stack_limit as i64 {
                     return Err(format!("stack of item {item} is {} and +{count} would pass StackLimit {}", stack.count, self.cfg.stack_limit));
                 }
@@ -280,8 +276,7 @@ impl Gatherer {
         }
     }
 
-    /// Look at every node we sent for: gone or no longer `Gather` counts as
-    /// gathered; still there after the cooldown becomes eligible again.
+    /// Disappearance is a cooldown signal, never proof of a received item.
     fn review(&mut self, m: &MainModule, sc: &Scene) {
         let mut i = 0;
         while i < self.done.len() {
@@ -303,11 +298,11 @@ impl Gatherer {
                 actors::classify(m, a, sc.player).is_gather_candidate(game::corpse_switches(&self.cfg))
             });
             if !still_gather {
-                self.gathered += 1;
+                self.disappeared += 1;
                 self.consecutive_failures = 0;
                 crate::log!(
-                    "[gather] {} eid={:08X} gone after {:.1} s (gathered {} of {} sent)",
-                    d.name, d.eid, age.as_secs_f64(), self.gathered, self.sent
+                    "[gather] {} eid={:08X} gone after {:.1} s ({} disappeared, {} queued, {} enqueued)",
+                    d.name, d.eid, age.as_secs_f64(), self.disappeared, self.queued, events::sent_count()
                 );
                 self.done.swap_remove(i);
             } else if events::is_owned(d.eid) {
@@ -321,6 +316,7 @@ impl Gatherer {
                 self.done.swap_remove(i);
                 if self.auto && self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
                     self.auto = false;
+                    events::cancel_pending();
                     self.consecutive_failures = 0;
                     crate::log!(
                         "[gather] {MAX_CONSECUTIVE_FAILURES} pickups in a row were refused: bag full? auto-gather OFF; press KeyToggle to resume"
@@ -332,10 +328,15 @@ impl Gatherer {
         }
     }
 
-    fn send(&mut self, target: &game::GatherTarget, why: &str) {
+    fn send(&mut self, m: &MainModule, sc: &Scene, target: &game::GatherTarget, why: &str) {
+        let Some(&(index, _, _)) = sc.entries.iter().find(|&&(_, eid, actor)| {
+            eid == target.eid && actor == target.actor
+        }) else { return };
         let req = events::PickupRequest {
+            world: sc.world,
+            index,
             target_eid: target.eid,
-            record: target.record,
+            record_key: super::tables::gimmick_key(m, target.record),
             mode: target.mode,
             target_actor: target.actor,
             player_actor: target.player_actor,
@@ -346,12 +347,12 @@ impl Gatherer {
             body: target.body,
         };
         if events::request(req) {
-            self.sent += 1;
+            self.queued += 1;
             self.last_send = Some(Instant::now());
             self.done.push(Done { eid: target.eid, name: target.name.clone(), sent: Instant::now() });
             crate::log!(
                 "[gather] {why}: {} ({}{}) eid={:08X} at {:.1} m -> request #{} parked",
-                target.name, target.family, if target.armed { "" } else { ", UNARMED" }, target.eid, target.dist, self.sent
+                target.name, target.family, if target.armed { "" } else { ", UNARMED" }, target.eid, target.dist, self.queued
             );
         } else {
             crate::log!("[gather] {why}: a request is still pending; ignored");
@@ -378,7 +379,7 @@ impl Gatherer {
         match game::nearest_gather(m, &sc, &self.cfg, &skip) {
             Ok(t) => {
                 if self.bag_has_room(m, &sc, &t, "manual") {
-                    self.send(&t, "manual");
+                    self.send(m, &sc, &t, "manual");
                 }
             }
             Err(e) => crate::log!("[gather] manual: {e} (excluding {} on cooldown)", self.done.len()),
@@ -416,14 +417,14 @@ impl Gatherer {
         };
         self.last_review = Some(Instant::now());
         self.review(m, &sc);
-        if !send_due || self.ready_to_send().is_err() {
+        if !self.auto || !send_due || self.ready_to_send().is_err() {
             return;
         }
         let skip = |eid: u32| self.done.iter().any(|d| d.eid == eid) || events::is_owned(eid);
         match game::nearest_gather(m, &sc, &self.cfg, &skip) {
             Ok(t) => {
                 if self.bag_has_room(m, &sc, &t, "auto") {
-                    self.send(&t, "auto");
+                    self.send(m, &sc, &t, "auto");
                 } else {
                     // Keep the cadence; the "room again" line shows when it clears.
                     self.last_send = Some(Instant::now());

@@ -12,7 +12,12 @@
 use desert_core::pe;
 use desert_dispatch::node::globals;
 
-const EXE: &str = "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64/CrimsonDesert.exe";
+fn game_exe() -> std::path::PathBuf {
+    if let Some(path) = std::env::var_os("EXE") { return path.into(); }
+    let dir = std::env::var_os("CD_BIN64").unwrap_or_else(||
+        "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64".into());
+    std::path::PathBuf::from(dir).join("CrimsonDesert.exe")
+}
 
 /// The deferred-reward and surplus-worker gates on 27311695 (`0x738A288` and
 /// `0x73615C8` on 26949954, `0x71DED98` and
@@ -34,7 +39,7 @@ const RATE_BELOW_SURPLUS: usize = 0xA0;
 #[test]
 #[ignore]
 fn the_banking_gates_resolve_once_each_to_zero_initialised_data() {
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let img = pe::file_to_image(&file).expect("image layout");
     let (deferred, surplus) = globals::resolve_gates(&img);
     println!("deferred-reward gate = {deferred:X?}");
@@ -70,7 +75,7 @@ fn the_banking_gates_resolve_once_each_to_zero_initialised_data() {
 fn the_dispatch_loaders_resolve_with_the_prologue_the_hooks_check() {
     use desert_core::gimmick::{self, AccessorSites, CursorFill};
     use desert_dispatch::patch::{LOADER_PROLOGUE, LOADER_STOLEN};
-    let file = std::fs::read(EXE).expect("game exe present");
+    let file = std::fs::read(game_exe()).expect("game exe present");
     let h = pe::parse(&file).expect("PE32+ headers");
     let img = pe::file_to_image(&file).expect("image layout");
     let base = h.image_base as usize;

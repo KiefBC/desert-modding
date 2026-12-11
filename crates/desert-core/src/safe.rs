@@ -71,29 +71,37 @@ pub fn readable(addr: usize, len: usize) -> bool {
     }
 }
 
-pub fn read<T: Copy>(addr: usize) -> Option<T> {
-    let mut v = core::mem::MaybeUninit::<T>::uninit();
-    // SAFETY: `v` is a live local, so `v.as_mut_ptr()` is non-null and aligned
-    // for T and therefore for u8, and it owns exactly `size_of::<T>()` bytes.
-    // The slice borrows `v` for less than its scope and is only ever written
-    // through (`read_into` writes it whole or not at all), never read, so no
-    // uninitialised byte is observed through it.
-    let buf = unsafe {
-        core::slice::from_raw_parts_mut(v.as_mut_ptr().cast::<u8>(), core::mem::size_of::<T>())
-    };
-    if !read_into(addr, buf) {
-        return None;
-    }
-    // SAFETY: `read_into` returned true, which it only does after copying
-    // exactly `size_of::<T>()` bytes over every byte of `v`, so `v` is fully
-    // initialised. This crate instantiates T only with integers and
-    // pointer-sized words read out of the game, for which every bit pattern is
-    // a valid value.
-    Some(unsafe { v.assume_init() })
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Exactly the padding-free numeric values used in the game wire format.
+/// In particular, Copy alone would also admit references, bools and enums.
+pub trait Scalar: sealed::Sealed + Copy {
+    type Bytes: Default + AsMut<[u8]> + AsRef<[u8]>;
+    fn decode(bytes: Self::Bytes) -> Self;
+    fn encode(self) -> Self::Bytes;
+}
+
+macro_rules! scalars {
+    ($($t:ty),*) => {$(
+        impl sealed::Sealed for $t {}
+        impl Scalar for $t {
+            type Bytes = [u8; size_of::<$t>()];
+            fn decode(bytes: Self::Bytes) -> Self { Self::from_le_bytes(bytes) }
+            fn encode(self) -> Self::Bytes { self.to_le_bytes() }
+        }
+    )*};
+}
+scalars!(u8, u16, u32, u64, i8, i16, i32, i64, usize, f32, f64);
+
+pub fn read<T: Scalar>(addr: usize) -> Option<T> {
+    let mut bytes = T::Bytes::default();
+    read_into(addr, bytes.as_mut()).then(|| T::decode(bytes))
 }
 
 pub fn read_ptr(addr: usize) -> Option<usize> {
-    read::<usize>(addr).filter(|&p| p != 0)
+    read::<usize>(addr).filter(|&p| crate::manager::plausible(p))
 }
 
 /// Read a NUL-terminated ASCII string of at most `max` bytes.
@@ -133,9 +141,12 @@ pub fn read_cstr(addr: usize, max: usize) -> Option<String> {
 }
 
 /// Copy `buf` to `addr` in our own process through `WriteProcessMemory`, which
-/// fails instead of faulting if the page is gone. Used only for objects the
-/// game just handed us (a freshly allocated event); never for patching code.
-pub fn write_into(addr: usize, buf: &[u8]) -> bool {
+/// fails instead of faulting if the page is gone.
+///
+/// # Safety
+/// The caller must own or have permission to modify the destination bytes
+/// for this operation. Page accessibility alone does not establish this.
+pub unsafe fn write_into(addr: usize, buf: &[u8]) -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
     if buf.is_empty() {
         return true;
@@ -161,13 +172,24 @@ pub fn write_into(addr: usize, buf: &[u8]) -> bool {
     ok != 0 && done == buf.len()
 }
 
-pub fn write<T: Copy>(addr: usize, v: T) -> bool {
-    // SAFETY: `v` is an initialised local of type T, so the pointer is non-null,
-    // aligned and owns exactly `size_of::<T>()` bytes; the slice borrows it for
-    // the `write_into` call only, well inside `v`'s scope. T: Copy has no drop
-    // glue, and the plain-data types this is called with have no padding.
-    let buf = unsafe {
-        core::slice::from_raw_parts((&raw const v).cast::<u8>(), core::mem::size_of::<T>())
-    };
-    write_into(addr, buf)
+/// # Safety
+/// The destination must satisfy the contract of [write_into] for this scalar.
+pub unsafe fn write<T: Scalar>(addr: usize, v: T) -> bool {
+    // SAFETY: the caller guarantees the destination for exactly T's width.
+    unsafe { write_into(addr, v.encode().as_ref()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guarded_scalar_round_trip() {
+        let mut word = 0u64;
+        let addr = (&raw mut word) as usize;
+        // SAFETY: the destination is our own live u64.
+        assert!(unsafe { write(addr, u64::MAX) });
+        assert_eq!(read::<u64>(addr), Some(u64::MAX));
+        assert_eq!(read::<u16>(usize::MAX), None);
+    }
 }

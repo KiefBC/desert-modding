@@ -517,8 +517,7 @@ unsafe fn create_shader_program(
             Some(err_blob),
         )
     })
-    .map_err(util::print_error_blob("Serializing root signature"))
-    .expect("D3D12SerializeRootSignature");
+    .map_err(util::print_error_blob("Serializing root signature"))?;
 
     let root_signature: ID3D12RootSignature = device.CreateRootSignature(
         node_mask,
@@ -636,8 +635,7 @@ unsafe fn create_shader_program(
             Some(err_blob),
         )
     })
-    .map_err(util::print_error_blob("Compiling vertex shader"))
-    .expect("D3DCompile");
+    .map_err(util::print_error_blob("Compiling vertex shader"))?;
 
     let pix_shader = util::try_out_err_blob(|v, err_blob| unsafe {
         D3DCompile(
@@ -654,8 +652,7 @@ unsafe fn create_shader_program(
             Some(err_blob),
         )
     })
-    .map_err(util::print_error_blob("Compiling pixel shader"))
-    .expect("D3DCompile");
+    .map_err(util::print_error_blob("Compiling pixel shader"))?;
 
     let input_elements = [
         D3D12_INPUT_ELEMENT_DESC {

@@ -171,8 +171,10 @@ pub fn plan_row(row: &DropRow, factor: u32, kinds: Kinds) -> Plan {
             plan.out_of_band += 1;
             continue;
         }
-        plan.edits.push(Edit::i64(e.min.at, lo, lo.saturating_mul(f)));
+        // Scaling up only. Widen first so a refused second write still
+        // leaves an ordered interval.
         plan.edits.push(Edit::i64(e.max.at, hi, hi.saturating_mul(f)));
+        plan.edits.push(Edit::i64(e.min.at, lo, lo.saturating_mul(f)));
         plan.touched += 1;
     }
     plan

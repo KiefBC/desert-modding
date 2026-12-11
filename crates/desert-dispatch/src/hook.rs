@@ -100,9 +100,8 @@
 //!
 //! ## Thread safety
 //!
-//! Several game threads may be inside a callback at once. Nothing here is
-//! shared but atomics (the counters, the `OnceLock`ed stream layouts, the
-//! remember tables, `config::LIVE`); nothing takes a lock except the log, and
+//! Concurrent callbacks take a single nonblocking settings snapshot. The
+//! counters and remember tables use atomics. Only the logger may block, and
 //! only the "say it once" lines log from a game thread. No game function is
 //! called. The allocations are the gatherer's: one copy of the record, the
 //! walk's lists, the edit list.
@@ -312,9 +311,18 @@ fn put(dry: bool, buf: usize, e: &Edit) -> bool {
         return true;
     }
     let Some(at) = buf.checked_add(e.at) else { return false };
-    match e.new {
-        Value::U32(v) => safe::write(at, v),
-        Value::I64(v) => safe::write(at, v),
+    let current = match e.old {
+        Value::U32(_) => safe::read(at).map(Value::U32),
+        Value::I64(_) => safe::read(at).map(Value::I64),
+    };
+    if current != Some(e.old) { return false; }
+    // SAFETY: the loader owns this stream during the callback and the
+    // planner decoded the same scalar at this offset in the bounded record.
+    unsafe {
+        match e.new {
+            Value::U32(v) => safe::write(at, v),
+            Value::I64(v) => safe::write(at, v),
+        }
     }
 }
 
@@ -490,17 +498,20 @@ fn carry_out(s: &Stats, dry: bool, buf: usize, plan: &patch::Plan) -> bool {
     if plan.edits.is_empty() {
         return false;
     }
-    s.touched.fetch_add(plan.touched as u64, Ordering::Relaxed);
     if dry {
         bump(&s.would_edit);
         return true;
     }
     let mut n = 0u64;
     for e in &plan.edits {
-        if put(dry, buf, e) {
-            n += 1;
+        if !put(dry, buf, e) {
+            s.written.fetch_add(n, Ordering::Relaxed);
+            bump(&s.refused);
+            return false;
         }
+        n += 1;
     }
+    s.touched.fetch_add(plan.touched as u64, Ordering::Relaxed);
     bump(&s.edited);
     s.written.fetch_add(n, Ordering::Relaxed);
     true
@@ -515,9 +526,7 @@ fn carry_out(s: &Stats, dry: bool, buf: usize, plan: &patch::Plan) -> bool {
 /// stream buffer of the record it was handed.
 pub unsafe extern "system" fn on_faction_node_load(mgr: usize, status: usize, idx: usize, stream: usize) {
     let _ = status;
-    if !LIVE.enabled() {
-        return;
-    }
+    let Some(cfg) = LIVE.try_load().filter(|c| c.enabled) else { return };
     let t = Table::FactionNode;
     let s = t.stats();
     bump(&s.seen);
@@ -531,10 +540,13 @@ pub unsafe extern "system" fn on_faction_node_load(mgr: usize, status: usize, id
     bump(&s.walked);
     let n = node.missions.len() as u32;
     for m in &node.missions {
-        remember::missions().remember(e.key, idx as u32, n, m);
+        if !remember::missions().remember(e.key, idx as u32, n, m) {
+            bump(&s.refused);
+            return;
+        }
     }
-    let lev = LIVE.levers();
-    carry_out(s, LIVE.dry_run(), buf, &patch::plan_node(&node, &lev));
+    let lev = cfg.levers();
+    carry_out(s, cfg.dry_run, buf, &patch::plan_node(&node, &lev));
 }
 
 /// Installed on the `dropsetinfo` record loader. Runs before the
@@ -544,9 +556,7 @@ pub unsafe extern "system" fn on_faction_node_load(mgr: usize, status: usize, id
 /// As [`on_faction_node_load`].
 pub unsafe extern "system" fn on_dropset_load(mgr: usize, status: usize, idx: usize, stream: usize) {
     let _ = status;
-    if !LIVE.enabled() {
-        return;
-    }
+    let Some(cfg) = LIVE.try_load().filter(|c| c.enabled) else { return };
     let t = Table::Dropset;
     let s = t.stats();
     bump(&s.seen);
@@ -592,11 +602,14 @@ pub unsafe extern "system" fn on_dropset_load(mgr: usize, status: usize, idx: us
         }
         return;
     }
-    remember::rows().remember(e.key, idx as u32, kind, &row);
+    if !remember::rows().remember(e.key, idx as u32, kind, &row) {
+        bump(&s.refused);
+        return;
+    }
     let (factor, kinds, dry, rows) = match kind {
-        RowKind::Reward => (LIVE.levers().rewards, Kinds::AllButNotAnItem, LIVE.dry_run(), &ROWS_REWARD),
+        RowKind::Reward => (cfg.levers().rewards, Kinds::AllButNotAnItem, cfg.dry_run, &ROWS_REWARD),
         RowKind::Lever(g) => {
-            let (drops, dry) = LIVE.drop_levers();
+            let (drops, dry) = cfg.drop_levers(desert_core::drop_levers::load());
             let rows = match g {
                 RowGroup::Pouch => &ROWS_POUCH,
                 RowGroup::Breakable => &ROWS_BREAKABLE,
@@ -628,7 +641,7 @@ fn table_name_bytes(t: Table) -> &'static [u8] {
 /// its accessor fills, check the prologue is [`LOADER_PROLOGUE`] and patch
 /// it. Every doubt is a refusal, logged: a wrong patch is a crash, a refusal
 /// only a table this launch does not edit.
-pub fn install_loader(module: &crate::module::MainModule, sites: &gimmick::AccessorSites, t: Table) -> bool {
+pub fn install_loader(module: &crate::module::ScanImage, sites: &gimmick::AccessorSites, t: Table) -> bool {
     let img = module.bytes();
     let name = table_name_bytes(t);
     let target = match sites.record_loader(img, module.base, name) {

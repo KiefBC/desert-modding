@@ -177,15 +177,10 @@
 //! ## Thread safety
 //!
 //! The hook runs on whichever game thread loads records, and several threads
-//! may be inside it at once for different indices. There is no shared mutable
-//! state here beyond atomics - the counters below, the manager pointer, the
-//! lock-free table in `crate::gatherer::remember` this writes and the plugin thread
-//! reads, and, in `crate::gatherer::config`, the
-//! [`LiveConfig`](crate::gatherer::config::LiveConfig) the ini-reload loop on the
-//! plugin's main thread publishes to and this hook only ever reads - with one
-//! deliberate exception: [`PENDING_DUMP`], a `Mutex` the hook touches at most
-//! once per process and only with `try_lock`; its doc comment says why that is
-//! not the lock the rule is about. Every write from the callback lands in the
+//! may be inside it at once for different indices. The counters, manager
+//! pointer and remember table use atomics. Both settings and the one-time
+//! pending dump use nonblocking reads or writes on the game thread.
+//! Every write from the callback lands in the
 //! heap-buffer bytes of the record this call was handed, through
 //! `safe::write`. No game function is ever called, from the callback or from
 //! [`reapply`].
@@ -343,7 +338,8 @@ pub fn take_pending_dump() -> Option<Vec<u8>> {
 /// copy there keeps `DumpTable` off the per-record path entirely: after the
 /// first call nothing here is so much as loaded.
 fn take_dump(buf: usize, size: usize, whole_table: bool) {
-    match dump::dump_decision(LIVE.dump_table(), LIVE.dry_run(), size, whole_table) {
+    let Some(cfg) = LIVE.try_load() else { return };
+    match dump::dump_decision(cfg.dump_table, cfg.dry_run, size, whole_table) {
         DumpDecision::Skip => {}
         DumpDecision::Refuse(why) => crate::log!("[dump] {why}"),
         DumpDecision::Take => {
@@ -763,7 +759,7 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     let name = if header.name.is_empty() { table_name(header.key).unwrap_or("?") } else { header.name.as_str() };
 
     let Some(family) = collect::family_by_key(header.key) else {
-        if LIVE.debug() && DEBUG_LINES.fetch_add(1, Ordering::Relaxed) < DEBUG_CAP {
+        if LIVE.try_load().is_some_and(|c| c.debug) && DEBUG_LINES.fetch_add(1, Ordering::Relaxed) < DEBUG_CAP {
             crate::log!("[gimmick] idx {idx} key {}: not a gather record", header.key);
         }
         return;
@@ -787,7 +783,8 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     // turned up later, and this is the only chance to record what to turn up
     // from. Every reload of an evicted record lands here again with the same
     // vanilla bytes, and `remember` rewrites its one slot in place.
-    remember::remember(header.key, idx as u16, &gimmick::output_blocks(&bytes));
+    let blocks = gimmick::output_blocks(&bytes);
+    if !remember::remember(header.key, idx as u16, &blocks) { return; }
 
     // `Enabled=0` writes nothing. The reads above already happened; they cost
     // one guarded copy of a record and are what keeps a later `Enabled=1` (or
@@ -795,16 +792,17 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     // later is not an option either: the loader prologue can only be patched
     // before the table starts loading, so `LiveConfig::enabled` is the only
     // thing deciding whether this writes.
-    if !LIVE.enabled() {
+    let Some(cfg) = LIVE.try_load() else { return };
+    if !cfg.enabled {
         return;
     }
 
-    let mult = LIVE.multiplier(family);
+    let mult = cfg.multiplier(family);
     if mult <= 1 {
         return;
     }
 
-    let edits = gimmick::multiply(&bytes, mult);
+    let edits = gimmick::edits_for_blocks(&blocks, mult);
     if edits.is_empty() {
         if PATCH_LOGGED.first(header.key) {
             crate::log!("[gimmick] {name} (key {}, {family:?}) x{mult}: no output lists", header.key);
@@ -816,8 +814,8 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
 
     // Once per key, or every load under `Debug=1`: an evicted record is
     // reloaded through here every time the game wants it again.
-    let say = PATCH_LOGGED.first(header.key) || LIVE.debug();
-    if LIVE.dry_run() {
+    let say = PATCH_LOGGED.first(header.key) || cfg.debug;
+    if cfg.dry_run {
         RECORDS_PATCHED.fetch_add(1, Ordering::Relaxed);
         if say {
             crate::log!(
@@ -830,14 +828,20 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     }
 
     let mut applied = 0usize;
-    for e in &edits {
-        if safe::write(at + e.offset, e.new) {
-            applied += 1;
-        }
+    for [min, max] in edits.as_chunks::<2>().0 {
+        applied += gimmick::write_range(*min, *max, |e| {
+            let Some(dest) = at.checked_add(e.offset) else { return false };
+            if safe::read::<u64>(dest) != Some(e.old) { return false; }
+            // SAFETY: this loader owns the stream and the bounded parser
+            // identified this scalar in the record just copied from it.
+            unsafe { safe::write(dest, e.new) }
+        });
     }
-    RECORDS_PATCHED.fetch_add(1, Ordering::Relaxed);
+    if applied == edits.len() {
+        RECORDS_PATCHED.fetch_add(1, Ordering::Relaxed);
+    }
     EDITS_WRITTEN.fetch_add(applied as u64, Ordering::Relaxed);
-    if say {
+    if say || applied != edits.len() {
         crate::log!(
             "[gimmick] {name} key={} {family:?} x{mult} blocks={blocks} applied {applied}/{}: {detail}",
             header.key,
@@ -1253,10 +1257,10 @@ use desert_core::manager::plausible;
 /// The multiplier a remembered record should be at right now: its family's
 /// live value, or 1 when `Enabled=0` or the key is not a gather record after
 /// all. Never 0: that would zero the record's yields.
-fn wanted_multiplier(key: u32, enabled: bool) -> (Option<Family>, u64) {
+fn wanted_multiplier(key: u32, cfg: &super::config::Config) -> (Option<Family>, u64) {
     let family = collect::family_by_key(key);
     match family {
-        Some(f) if enabled => (family, u64::from(LIVE.multiplier(f).max(1))),
+        Some(f) if cfg.enabled => (family, u64::from(cfg.multiplier(f).max(1))),
         _ => (family, 1),
     }
 }
@@ -1288,9 +1292,9 @@ pub fn reapply() -> Outcome {
         out.manager_unreadable = true;
         return out;
     }
-    let enabled = LIVE.enabled();
-    let dry = LIVE.dry_run();
-    let debug = LIVE.debug();
+    let cfg = LIVE.load();
+    let dry = cfg.dry_run;
+    let debug = cfg.debug;
 
     // `manager::view_of` reads the `u32` count and the entries pointer and
     // requires the pointer to be `plausible`, so an entry address, with a
@@ -1316,14 +1320,15 @@ pub fn reapply() -> Outcome {
     } else {
         let candidates: Vec<(usize, usize)> = remembered
             .iter()
+            .filter(|r| (r.idx as usize) < count && manager::key(entries, r.idx as usize) == Some(r.key))
             .map(|r| r.idx as usize)
-            .filter(|&idx| idx < count)
             .filter_map(|idx| match manager::slot(entries, idx) {
                 manager::Slot::Loaded(obj) => Some((idx, obj)),
                 _ => None,
             })
             .collect();
-        manager::pin(entries, &candidates).into_iter().collect()
+        // SAFETY: candidates were bounded by this permanent table's count.
+        unsafe { manager::pin(entries, &candidates) }.into_iter().collect()
     };
 
     for rec in remembered {
@@ -1409,7 +1414,7 @@ pub fn reapply() -> Outcome {
             continue;
         }
 
-        let (family, mult) = wanted_multiplier(rec.key, enabled);
+        let (family, mult) = wanted_multiplier(rec.key, &cfg);
         let mut wrote = 0usize;
         let mut detail = String::new();
         let mut shown = 0usize;
@@ -1488,23 +1493,21 @@ pub fn reapply() -> Outcome {
                 break;
             }
             if !dry {
-                // Both writes are attempted: the pair was just read, so a
-                // refusal here means the page went away between the two, and
-                // half a block is still better reported than retried.
-                //
-                // `desert_dispatch::apply` counts its own min/max pair the same
-                // way (`usize::from(write(..)) + ..`, then `ok < 2`) and the
-                // idiom is deliberately not shared: that one is *ordered* by
-                // `node::amount_write_order` and stops on the first refusal,
-                // this one is unordered and attempts both, so a helper would
-                // take the difference as a parameter to save two lines.
-                let ok = usize::from(safe::write(block + layout.block_min, want_min))
-                    + usize::from(safe::write(block + layout.block_max, want_max));
+                let min = gimmick::Edit { offset: layout.block_min, old: cur_min, new: want_min };
+                let max = gimmick::Edit { offset: layout.block_max, old: cur_max, new: want_max };
+                let ok = gimmick::write_range(min, max, |e| {
+                    let Some(dest) = block.checked_add(e.offset) else { return false };
+                    if safe::read::<u64>(dest) != Some(e.old)
+                        || manager::key(entries, idx) != Some(rec.key)
+                        || !manager::still_pinned(entries, idx, obj) { return false; }
+                    // SAFETY: checked layout, item, value and pinned owner above.
+                    unsafe { safe::write(dest, e.new) }
+                });
                 if ok < 2 {
                     out.blocks_skipped += 1;
                     out.block_write += 1;
-                }
-                if ok == 0 {
+                    out.scalars += ok;
+                    EDITS_WRITTEN.fetch_add(ok as u64, Ordering::Relaxed);
                     continue;
                 }
                 wrote += ok;

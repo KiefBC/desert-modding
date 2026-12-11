@@ -103,7 +103,7 @@ pub(crate) fn install_sweep_hook(module: &MainModule, anchors: &game::Anchors) -
     }
 }
 
-pub(crate) fn resolve_event_api(module: &MainModule, anchors: &game::Anchors) -> bool {
+pub(crate) fn resolve_event_api(module: &crate::module::ScanImage, anchors: &game::Anchors) -> bool {
     match events::resolve(module, anchors) {
         Ok(api) => {
             crate::log!(
@@ -142,7 +142,7 @@ pub(crate) fn resolve_event_api(module: &MainModule, anchors: &game::Anchors) ->
 /// instead of freezing the last coordinates on screen.
 pub(crate) fn publish_position(world: Option<&game::World>) {
     let pos = world.and_then(|w| {
-        let manager = actors::find_manager_current(w).unwrap_or(w.manager);
+        let manager = actors::find_manager_current(w)?;
         actors::player_actor(manager).and_then(actors::actor_position)
     });
     crate::telemetry::publish(pos.map(|p| crate::telemetry::Position {
@@ -231,14 +231,8 @@ fn yields_path() -> std::path::PathBuf {
     log::exe_dir().join("DesertTooling.yields")
 }
 
-/// Files without this header come from a build that also learned from
-/// ground items (wrong: their record is generic) and are ignored.
-///
-/// It still says `desert-looter`, and must: it is the first line of the
-/// player's `DesertTooling.yields` cache, and a file whose first line does not
-/// match is thrown away. Renaming it with the crate would discard every learned
-/// pair on the first launch after the merge for no gain.
-const YIELDS_HEADER: &str = "# desert-looter yields v2";
+/// v2 stored table indices, which can identify different records after an update.
+const YIELDS_HEADER: &str = "# desert-tooling yields v3 key-based";
 
 pub(crate) fn load_yields() {
     let Ok(text) = std::fs::read_to_string(yields_path()) else { return };
@@ -246,13 +240,13 @@ pub(crate) fn load_yields() {
         crate::log!("[yield] ignoring an old-format DesertTooling.yields; it will be rewritten");
         return;
     }
-    let pairs: Vec<(u16, u32, u32)> = text
+    let pairs: Vec<(u32, u32, u32)> = text
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))
         .filter_map(|l| {
             let (r, rest) = l.trim().split_once('=')?;
-            let (i, c) = rest.split_once(',').unwrap_or((rest, "1"));
-            Some((r.trim().parse().ok()?, i.trim().parse().ok()?, c.trim().parse().unwrap_or(1)))
+            let (i, c) = rest.split_once(',')?;
+            Some((r.trim().parse().ok()?, i.trim().parse().ok()?, c.trim().parse().ok()?))
         })
         .collect();
     crate::log!("[yield] {} learned record->item pairs loaded", pairs.len());
@@ -263,7 +257,9 @@ pub(crate) fn save_yields() {
     let mut body = format!("{YIELDS_HEADER}\n");
     body.extend(events::yields_snapshot().iter().map(|(r, i, c)| format!("{r}={i},{c}\n")));
     // Best effort; the file is a cache and is rebuilt by playing.
-    let _ = std::fs::write(yields_path(), body);
+    if let Err(e) = desert_core::ini::write_atomically(&yields_path(), &body) {
+        crate::log!("[yield] cache write failed: {e}");
+    }
 }
 
 pub(crate) fn tid_now() -> u32 {

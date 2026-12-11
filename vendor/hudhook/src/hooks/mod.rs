@@ -54,6 +54,7 @@ pub fn find_process_hwnd() -> Option<HWND> {
 /// Destroys the window and unregisters the class on drop.
 pub struct DummyHwnd(HWND, WNDCLASSEXW);
 
+#[cfg(any(feature = "dx9", feature = "dx11"))]
 impl Default for DummyHwnd {
     fn default() -> Self {
         Self::new()
@@ -62,7 +63,13 @@ impl Default for DummyHwnd {
 
 impl DummyHwnd {
     /// Construct the dummy [`HWND`].
+    #[cfg(any(feature = "dx9", feature = "dx11"))]
     pub fn new() -> Self {
+        Self::try_new().expect("dummy window")
+    }
+
+    /// Create a temporary window, propagating registration and creation errors.
+    pub fn try_new() -> windows::core::Result<Self> {
         // The window procedure for the class just calls `DefWindowProcW`.
         unsafe extern "system" fn wnd_proc(
             hwnd: HWND,
@@ -80,12 +87,14 @@ impl DummyHwnd {
             lpfnWndProc: Some(wnd_proc),
             cbClsExtra: 0,
             cbWndExtra: 0,
-            hInstance: unsafe { GetModuleHandleW(None).unwrap().into() },
+            hInstance: unsafe { GetModuleHandleW(None)?.into() },
             lpszClassName: w!("HUDHOOK"),
             ..Default::default()
         };
         debug!("{:?}", wndclass);
-        unsafe { RegisterClassExW(&wndclass) };
+        if unsafe { RegisterClassExW(&wndclass) } == 0 {
+            return Err(windows::core::Error::from_thread());
+        }
 
         // Create the window.
         let hwnd = unsafe {
@@ -104,10 +113,13 @@ impl DummyHwnd {
                 None,
             )
         };
-        let hwnd = hwnd.expect("CreateWindowExW");
+        let hwnd = hwnd.inspect_err(|_| {
+            // SAFETY: this class was registered above and has no window.
+            let _ = unsafe { UnregisterClassW(wndclass.lpszClassName, Some(wndclass.hInstance)) };
+        })?;
         debug!("{:?}", hwnd);
 
-        Self(hwnd, wndclass)
+        Ok(Self(hwnd, wndclass))
     }
 
     /// Retrieve the window handle.
