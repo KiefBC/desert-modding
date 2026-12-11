@@ -380,13 +380,14 @@ fn key_leaf_width(t: u8) -> Option<usize> {
     })
 }
 
-/// A leaf's on-disk subtype in the numbering [`LEAVES`] is written in: from
-/// 0x91 up every on-disk subtype is one higher, and 0x90 is used by no table
-/// (the twin's `cond_subtype`).
+/// Translate 27311695 disk IDs to the stable reader IDs. Paired records
+/// show 0x66 -> 0x67 and 0x8F -> 0x90. The earlier gap moves to 0x91.
+/// Unknown IDs must never select a neighbouring reader.
 pub fn cond_subtype(st: u16) -> Option<u16> {
     match st {
-        0x90 => None,
-        0x91.. => Some(st - 1),
+        0x66 | 0x91 => None,
+        0x67..=0x90 => Some(st - 1),
+        0x92.. => Some(st - 2),
         _ => Some(st),
     }
 }
@@ -628,9 +629,13 @@ mod tests {
         let mut bad = vec![1u8, 1, 3];
         bad.extend_from_slice(&0x1FFFu16.to_le_bytes());
         assert!(opt_cond(&mut Cursor::new(&bad, 0), 0, &mut |_| {}).is_err());
-        // 0x91 on disk is 0x90 in the table's numbering, 0x90 is no subtype.
-        assert_eq!(cond_subtype(0x91), Some(0x90));
-        assert_eq!(cond_subtype(0x90), None);
+        assert_eq!(cond_subtype(0x66), None);
+        assert_eq!(cond_subtype(0x67), Some(0x66));
+        assert_eq!(cond_subtype(0x90), Some(0x8F));
+        assert_eq!(cond_subtype(0x13F), Some(0x13D));
+        // The second gap has shifted by one ID.
+        assert_eq!(cond_subtype(0x92), Some(0x90));
+        assert_eq!(cond_subtype(0x91), None);
         assert_eq!(cond_subtype(0x46), Some(0x46));
     }
 

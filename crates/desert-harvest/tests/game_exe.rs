@@ -12,7 +12,7 @@ const EXE: &str = "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64/Cri
 
 /// `desert_harvest::looter::game::SIGNATURES`, spelled out again because that
 /// module is Windows-only and these tests run natively, with the RVA each one
-/// hits on Steam build 26949954. All ten, `loot_grant` and `item_log` included
+/// hits on Steam build 27311695. All ten, `loot_grant` and `item_log` included
 /// (`item_log` was added on 26361232 and has no older RVA). The patterns
 /// were re-derived on 26345091, whose RVAs were, in this order: 0x161AFD0,
 /// 0x29A8370, 0x3B539AF, 0x2D35585, 0x1937610, 0x29A97C3, 0x22D6A50, 0x22D6D70,
@@ -30,34 +30,38 @@ const EXE: &str = "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64/Cri
 /// re-derived (`own_check_site`, `loot_grant`, `item_log`; the 26480954 forms
 /// hit nowhere): 0x165D9C0, 0x2A0F460, 0x3BD3FAF, 0x2DA26DA, 0x199F370,
 /// 0x2A108B3, 0x234ABA0, 0x234AEC0, 0x2E8CFC0 and 0x11A43C0. On 26949954 the
-/// same three were re-derived again and the rest moved.
+/// same three were re-derived again and the rest moved: 0x16E81B0, 0x2B38B00,
+/// 0x3D385DF, 0x2EE4D39, 0x1A36070, 0x2B39F53, 0x241F550, 0x241F870, 0x2FD5670
+/// and 0x121E290. On 27031466 all but `item_log` moved down by 0xF0..0x110.
 const SIGNATURES: &[(&str, &str, usize)] = &[
-    ("alloc_event", "48 89 5C 24 ?? 48 89 74 24 ?? 4C 89 44 24 ?? 48 89 4C 24 ?? 57 48 83 EC 30 8B F2 E8 ?? ?? ?? ?? BA ?? ?? 00 00 65 48 8B 04 25 58 00 00 00", 0x16E81B0),
-    ("enqueue", "48 89 5C 24 08 48 89 74 24 20 57 48 83 EC 20 48 8B ?? 38 65 48 8B 04 25 58 00 00 00", 0x2B38B00),
-    ("area_sweep+0xF", "55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 50 C5 F8 29 74 24 40 4C 8B ?? 48 8B ?? 48 8B ?? 44 8B", 0x3D385DF),
-    ("own_check_site", "48 8B 89 20 01 00 00 E8 ?? ?? ?? ?? 84 C0 74 06 C6 45 ?? 02", 0x2EE4D39),
-    ("get_pos", "40 53 48 83 EC 50 48 8B 41 68 48 8B 88 ?? 01 00 00 48 8B 01", 0x1A36070),
-    ("desc_mask+queue_site", "E8 ?? ?? ?? ?? 44 8B 05 ?? ?? ?? ?? 0F B7 54 24 ?? E8 ?? ?? ?? ?? 4C 8B 25", 0x2B39F53),
-    ("interaction_fn", "88 54 24 10 48 89 4C 24 08 53 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 58 49 8B ?? 44 0F B6 ?? 4C 8B ??", 0x241F550),
-    ("category_fn", "48 89 5C 24 18 88 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 81 EC ?? ?? ?? ?? 41 8B D9 4D 8B F0 44 0F B6 EA 4C 8B F9", 0x241F870),
-    ("loot_grant", "48 89 5C 24 08 4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B E9 4C 8B E2 4C 8B F9", 0x2FD5670),
-    ("item_log", "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 48 89 4C 24 08 57 41 54 41 55 41 56 41 57 48 83 EC ?? 41 0F B7 F9 45 0F B7 F0 4C 8B EA 4C 8B E1 80 BC 24 ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 45 8B CE 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84", 0x121E290),
+    ("alloc_event", "48 89 5C 24 ?? 48 89 74 24 ?? 4C 89 44 24 ?? 48 89 4C 24 ?? 57 48 83 EC 30 8B F2 E8 ?? ?? ?? ?? BA ?? ?? 00 00 65 48 8B 04 25 58 00 00 00", 0x17137B0),
+    ("enqueue", "48 89 5C 24 08 48 89 74 24 20 57 48 83 EC 20 48 8B ?? 38 65 48 8B 04 25 58 00 00 00", 0x2B53A70),
+    ("area_sweep+0xF", "55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 50 C5 F8 29 74 24 40 4C 8B ?? 48 8B ?? 48 8B ?? 44 8B", 0x3D6362F),
+    ("own_check_site", "48 8B 89 20 01 00 00 E8 ?? ?? ?? ?? 84 C0 74 06 C6 45 ?? 02", 0x2F03B16),
+    ("get_pos", "40 53 48 83 EC 50 48 8B 41 68 48 8B 88 ?? 01 00 00 48 8B 01", 0x1A62B40),
+    ("desc_mask+queue_site", "E8 ?? ?? ?? ?? 44 8B 05 ?? ?? ?? ?? 0F B7 54 24 ?? E8 ?? ?? ?? ?? 4C 8B 25", 0x2B54EC3),
+    ("interaction_fn", "88 54 24 10 48 89 4C 24 08 53 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 58 49 8B ?? 44 0F B6 ?? 4C 8B ??", 0x243BA10),
+    ("category_fn", "48 89 5C 24 18 88 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 81 EC ?? ?? ?? ?? 41 8B D9 4D 8B F0 44 0F B6 EA 4C 8B F9", 0x243BD30),
+    ("loot_grant", "48 89 5C 24 08 4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B E9 4C 8B E2 4C 8B F9", 0x2FF1FF0),
+    ("item_log", "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 48 89 4C 24 08 57 41 54 41 55 41 56 41 57 48 83 EC ?? 41 0F B7 F9 45 0F B7 F0 4C 8B EA 4C 8B E1 80 BC 24 ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 45 8B CE 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84", 0x123E340),
 ];
 
 /// The steal check `own_check_site`'s call lands on, and the context static
-/// its `lea r9` loads 0xE bytes before the site, on 26949954 (`0x2865990` and
+/// its `lea r9` loads 0xE bytes before the site, on 27311695 (`0x298A880`
+/// and the same context on 26949954; `0x2865990` and
 /// `0x5970AE8` on 26636972; `0x28061C0` and
 /// `0x58F4960` on 26480954, `0x2805550` and `0x58F2958` on 26423880; `0x28019C0` and
 /// `0x58EC918` on 26361232; `0x2801700` and `0x58EB918` on 26345091; on
 /// 26356046 the check was `0x2801A10` and the context `0x58EC918`).
-const STEAL_CHECK_RVA: usize = 0x298A880;
-const STEAL_CTX_RVA: usize = 0x5B02EF8;
+const STEAL_CHECK_RVA: usize = 0x29ABA10;
+const STEAL_CTX_RVA: usize = 0x5B543B8;
 
-/// RVA of the catch-count patch site on 26949954 (file offset `0x2F8A358`;
+/// RVA of the catch-count patch site on 27311695 (file offset `0x2FA6FD8`;
+/// `0x2F8AF58`, file `0x2F8A358`, on 26949954;
 /// `0x2E43AF8` on 26636972; `0x2DDCBD8`, file offset
 /// `0x2DDBFD8`, on 26480954; `0x2DDBF68`, file `0x2DDB368`, on 26423880; `0x2DD6728`, file `0x2DD5B28`, on 26361232; `0x2DD6778`, file `0x2DD5B78`,
 /// on 26356046; `0x2DD6448`, file `0x2DD5848`, on 26345091).
-const CATCH_RVA: usize = 0x2F8AF58;
+const CATCH_RVA: usize = 0x2FA7BD8;
 
 /// Where the `call rel32` at `e8` lands, `None` if there is no call there.
 fn rel32_target(img: &[u8], e8: usize) -> Option<usize> {
@@ -69,9 +73,8 @@ fn rel32_target(img: &[u8], e8: usize) -> Option<usize> {
 
 #[test]
 #[ignore]
-fn all_signatures_unique_and_actor_manager_vtable_found() {
+fn all_signatures_unique_and_call_targets_verified() {
     let file = std::fs::read(EXE).expect("game exe present");
-    let h = pe::parse(&file).unwrap();
     let img = pe::file_to_image(&file).unwrap();
     assert_eq!(SIGNATURES.len(), 10);
     for (name, text, want) in SIGNATURES {
@@ -84,10 +87,6 @@ fn all_signatures_unique_and_actor_manager_vtable_found() {
             other => panic!("{name}: {other:?}"),
         }
     }
-    let vt = rtti::vtables_for_class(&img, h.image_base, ".?AVClientActorManager@pa@@");
-    println!("ClientActorManager vtables: {vt:x?}");
-    assert_eq!(vt.len(), 1);
-
     // The relations identity was confirmed by: the queue site's builder calls
     // `alloc_event` at +0x22 and `enqueue` at +0x98, and the steal-check call
     // and its context sit where `events::resolve` reads them.
@@ -144,4 +143,18 @@ fn the_one_pass_scan_agrees_with_one_pattern_at_a_time() {
         assert_eq!(one_pass[i], one_at_a_time[i], "{name}");
         println!("{name:<22} {:?}", one_pass[i]);
     }
+}
+
+
+// Keep this independent so a missing world anchor cannot mask a broken
+// queue, ownership check, catch site or item log.
+#[test]
+#[ignore]
+fn actor_manager_vtable_is_unique() {
+    let file = std::fs::read(EXE).expect("game exe present");
+    let h = pe::parse(&file).unwrap();
+    let img = pe::file_to_image(&file).unwrap();
+    let vt = rtti::vtables_for_class(&img, h.image_base, ".?AVClientActorManager@pa@@");
+    println!("ClientActorManager vtables: {vt:x?}");
+    assert_eq!(vt.len(), 1, "auto-loot requires a verified actor manager");
 }

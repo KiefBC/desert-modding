@@ -204,7 +204,7 @@ fn the_shipped_walk_still_finds_581_904_220() {
     assert_eq!(d["totals"]["output_lists"], 581);
     assert_eq!(d["totals"]["blocks"], 904);
     assert_eq!(d["totals"]["distinct_items"], 220);
-    assert_eq!(d["totals"]["records_in_table"], 14218); // 14210 through 26480954
+    assert_eq!(d["totals"]["records_in_table"], 14222); // 14210 through 26480954
 }
 
 /// The loose walk is a *superset*, not a different answer: its own three counts

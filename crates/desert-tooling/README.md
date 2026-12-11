@@ -1,8 +1,15 @@
 # Desert Tooling
 
-**Version 0.17.0**, for Crimson Desert Enhanced, Steam build **26949954**.
+**Version 0.17.2**, for Crimson Desert Enhanced, Steam build **27311695**.
 [Changelog](CHANGELOG.md) · [versioning](../VERSIONING.md).
 
+> **Build 27311695 is a test build.** Auto-loot, auto-gather and the player
+> coordinate readout are unavailable. The game no longer exposes the type
+> information used to identify the actor manager. The gathering yield and
+> dispatch table readers have been updated. On 2026-12-11 the game reached
+> its menu, 197 gather records were patched under the installed settings
+> and all 939 missions passed the layout checks. Gameplay is unverified.
+>
 > **0.17.0 was seen working in game on 2026-11-29, in part.** It was
 > re-targeted to build 26949954 offline, against the new exe and the new
 > archives. Its first launch that day changed nothing (the game still reads its

@@ -94,30 +94,30 @@ fn skipped(what: &str) {
     println!("{bar}\n");
 }
 
-/// RVA of the `gimmickinfo` record loader on Steam build 26949954 (`0x3DC7F0`
+/// RVA of the `gimmickinfo` record loader on Steam build 27311695 (`0x3E7730` on 26949954, `0x3DC7F0`
 /// on 26636972, `0x3D9280` on 26480954, `0x3D8FA0` on 26423880, `0x3D89A0` on 26361232, 26356046 and
 /// 26345091, where it was re-derived; was `0x38BA40`, `FUN_14038ba40`, on
 /// 25477059, `0x385CD0` on 25246367 and `FUN_1403856b0` on the build before
 /// that; the function is the same, the address is not).
-const LOADER_RVA: usize = 0x3E7730;
+const LOADER_RVA: usize = 0x3EE190;
 
-/// RVAs of the two `*InfoManager` global pointer slots on Steam build 26949954
-/// (`0x7246370` and `0x7246398` on 26636972, `0x71C1080` and `0x71C10A8` on 26480954, `0x71BEE70` and `0x71BEE98` on
+/// RVAs of the two `*InfoManager` global pointer slots on Steam build 27311695
+/// (`0x73F21D8` and `0x73F2200` on 26949954, `0x7246370` and `0x7246398` on 26636972, `0x71C1080` and `0x71C10A8` on 26480954, `0x71BEE70` and `0x71BEE98` on
 /// 26423880, `0x71B7BD0` and `0x71B7BF8` on 26361232 and 26356046, `0x71B6C20`
 /// and `0x71B6C48` on 26345091, `0x6D69AA8` and `0x6D69AC8` on 25477059,
 /// `0x6C2E2E8` and `0x6C2E308` on 25246367). These are the oracle for
 /// `gimmick::resolve_manager_slot`, and are the values
 /// `crates/desert-harvest/src/looter/tables.rs` used to carry as hard-coded
 /// constants before the slots were resolved by content at startup.
-const ITEM_INFO_SLOT_RVA: usize = 0x73F21D8;
-const GIMMICK_INFO_SLOT_RVA: usize = 0x73F2200;
+const ITEM_INFO_SLOT_RVA: usize = 0x70A70B0;
+const GIMMICK_INFO_SLOT_RVA: usize = 0x70A70D8;
 
 /// RVA of the `mov r8d,1` inside the catch-count function on Steam build
-/// 26636972 (`0x2DDCBD8` on 26480954, `0x2DDBF68` on 26423880, `0x2DD6728` on
+/// 27311695 (`0x2F8AF58` on 26949954, `0x2E43AF8` on 26636972, `0x2DDCBD8` on 26480954, `0x2DDBF68` on 26423880, `0x2DD6728` on
 /// 26361232, `0x2DD6778` on 26356046, `0x2DD6448` on 26345091, `0x2B42FB1` on
 /// 25477059, `0x2A75891` on 25246367, inside `FUN_142a73c20` on the build
 /// before that; `docs/reference-internals.md` section 17.4).
-const CATCH_RVA: usize = 0x2F8AF58;
+const CATCH_RVA: usize = 0x2FA7BD8;
 
 #[test]
 #[ignore]
@@ -314,7 +314,7 @@ fn multiply_doubles_every_collect_record_from_the_archive_table() {
     };
     println!("table: {} ({} bytes)", table_path().display(), table.len());
     let ranges = record_ranges(&header, table.len()).expect("the header splits the body");
-    assert_eq!(ranges.len(), 14218, "records on build 26949954 and 26636972 (14210 on 26361232 through 26480954)");
+    assert_eq!(ranges.len(), 14222, "records on build 27311695");
     let shape = gimmick::detect_header_shape(&table).expect("the first record has one header shape");
     assert_eq!(shape, gimmick::HeaderShape::KeyOnly);
 
@@ -574,7 +574,7 @@ fn output_blocks_read_the_item_id_the_table_actually_carries() {
 }
 
 /// The installed build's table body is a `KeyOnly` table: its first record
-/// validates as that shape and no other, and every one of the 14218 records
+/// validates as that shape and no other, and every one of the 14222 records
 /// the header cuts out of it opens `u32 key, u32 index, 0x00, u32 path_len,
 /// path, u8 flag` with the header's key and its own index. On 26361232
 /// through 26636972 the same body was `NameFirst` (the name in the record),
@@ -593,7 +593,7 @@ fn the_table_body_is_key_only_with_one_header_per_record() {
     println!("table: {} bytes, first record {shape:?}", table.len());
     assert_eq!(shape, Some(gimmick::HeaderShape::KeyOnly));
     let ranges = record_ranges(&header, table.len()).expect("the header splits the body");
-    assert_eq!(ranges.len(), 14218);
+    assert_eq!(ranges.len(), 14222);
     let mut flags: BTreeMap<u8, usize> = BTreeMap::new();
     let mut odd: Vec<String> = Vec::new();
     for (&key, span) in &ranges {
@@ -614,7 +614,7 @@ fn the_table_body_is_key_only_with_one_header_per_record() {
     let well = ranges.get(&1001081).expect("the well");
     println!("the well: {} at 0x{:X}", well.name, well.start);
     assert_eq!(well.name, "gimmick_well_0001_parts01");
-    assert_eq!(flags.values().sum::<usize>(), 14218);
+    assert_eq!(flags.values().sum::<usize>(), 14222);
 }
 
 /// The output lists and blocks `gimmick::output_lists` finds in the whole
@@ -638,7 +638,8 @@ fn u32_at(b: &[u8], o: usize) -> Option<u32> {
 /// The two tables that are reachable only through the **indirect** accessor
 /// encoding (`mov r8,[rip+cell]`, the cell holding the name's VA), resolved by
 /// `gimmick::resolve_manager_slot_based`. `FactionNode` is the one
-/// `desert-dispatch` walks. RVAs on build 26949954 (`0x7248518` and `0x72463D0`
+/// `desert-dispatch` walks. RVAs on build 27311695 (`0x73F3BF8` and `0x73F2230`
+/// on 26949954, `0x7248518` and `0x72463D0`
 /// on 26636972, `0x71C3B58` and
 /// `0x71C10E0` on 26480954, `0x71C1938` and `0x71BEED0` on 26423880,
 /// `0x71BA698` and `0x71B7C30` on 26356046 and 26361232, `0x71B96E8` and
@@ -647,8 +648,8 @@ fn u32_at(b: &[u8], o: usize) -> Option<u32> {
 /// offline census in `docs/findings/2026-09-10-dispatch.md` records.
 const PTR_TEMPLATE_SLOTS: &[(&[u8], usize)] =
     &[(gimmick::FACTION_NODE_TABLE, FACTION_NODE_SLOT), (b"Skill", SKILL_SLOT)];
-const FACTION_NODE_SLOT: usize = 0x73F3BF8;
-const SKILL_SLOT: usize = 0x73F2230;
+const FACTION_NODE_SLOT: usize = 0x70A9388;
+const SKILL_SLOT: usize = 0x70A7108;
 
 #[test]
 #[ignore]
@@ -695,10 +696,10 @@ fn indirect_template_tables_resolve_uniquely() {
 const GETTER: &str = "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30 8B EA 48 8B F1 3B 51 20";
 
 /// The caller pair the slot vote counts, `mov rcx,[rip+slot]; call rel32`,
-/// counted exe-wide (26949954).
-const CALLERS: usize = 25_489;
+/// counted exe-wide (27311695).
+const CALLERS: usize = 25_507;
 
-/// The lazy accessor head in both encodings the compiler emits on 26949954,
+/// The lazy accessor head in both encodings the compiler emits on 27311695,
 /// with the copy count each has exe-wide, and the 26636972 forms, which are
 /// gone. Spelled out again for the same reason.
 ///
@@ -706,22 +707,22 @@ const CALLERS: usize = 25_489;
 /// through a pointer cell holding the name's VA. The head stops at `mov
 /// rdx,[r14+0x10]`; the tail after it is `lea rcx,[rbp+0x50]` on every copy.
 const ACCESSOR_ENCODINGS: &[(&str, &str, usize)] = &[
-    ("lea r8", "4D 8B 09 4C 8D 05 ?? ?? ?? ?? 49 8B 56 10 48 8D 4D 50 E8", 122),
-    ("mov r8", "4D 8B 09 4C 8B 05 ?? ?? ?? ?? 49 8B 56 10 48 8D 4D 50 E8", 17),
+    ("lea r8", "4D 8B 09 4C 8D 05 ?? ?? ?? ?? 49 8B 56 10 48 8D 4D 50 E8", 123),
+    ("mov r8", "4D 8B 09 4C 8B 05 ?? ?? ?? ?? 49 8B 56 10 48 8D 4D 50 E8", 18),
     ("26636972 lea r8", "45 33 C9 4C 8D 05 ?? ?? ?? ?? 48 8B 51 08 48 8D 4D 40 E8", 0),
     ("26636972 mov r8", "45 33 C9 4C 8B 05 ?? ?? ?? ?? 48 8B 51 08 48 8D 4D 40 E8", 0),
 ];
 
 /// The whole-table accessor shape, which has no getter and which the scan
-/// never reaches: `mov rdx,[r+0x10]` with a register other than r14 and the
+/// never reaches: `mov rdx,[r+0x10]` including r14 on 27311695 and the
 /// tail `lea rcx,[rbp+0x67]`. Counted so a change in it is seen.
-const EAGER_ACCESSORS: (&str, usize) = ("4D 8B 09 4C ?? 05 ?? ?? ?? ?? ?? 8B ?? 10 48 8D 4D 67 E8", 140);
+const EAGER_ACCESSORS: (&str, usize) = ("4D 8B 09 4C ?? 05 ?? ?? ?? ?? ?? 8B ?? 10 48 8D 4D 67 E8", 142);
 
 /// The number of lazy accessor functions, one per table read through a
-/// getter, each passing a different name: 139 on 26949954 (151 on 26636972,
+/// getter, each passing a different name: 141 on 27311695, 139 on 26949954 (151 on 26636972,
 /// 154 on 26345091 through 26480954, 149 through 25477059, when they were not
 /// functions of their own).
-const ACCESSOR_COPIES: usize = 139;
+const ACCESSOR_COPIES: usize = 141;
 
 /// Accessors whose loader call `AccessorSites::census` does not resolve on
 /// 26949954, and why: the call is there, but it lands on a `jmp` thunk rather
@@ -733,13 +734,9 @@ const NO_LOADER: &[(&str, &str)] = &[
     ("KeyMap", "does not open with LOADER_PREFIX"),
 ];
 
-/// Accessors whose getter has no settled slot vote on 26949954: no caller
-/// loads the manager in the instruction right before the call (one or none
-/// does). Sorted by name
-/// (`gamebalanceinfo`, `sheetmusicinfo` and `KeyMap` have no such caller,
-/// `ValidScheduleAction` and `materialrelationinfo` one, below
-/// `gimmick::MIN_SLOT_VOTES`.)
-const NO_SLOT: &[&str] = &["KeyMap", "ValidScheduleAction", "gamebalanceinfo", "materialrelationinfo", "sheetmusicinfo"];
+/// The six slots under the two-vote threshold on 27311695, sorted by name.
+/// KeyMap and sheetmusicinfo have no vote. The other four have one each.
+const NO_SLOT: &[&str] = &["DyeingColorPalleteInfo", "GameBalanceGroup", "KeyMap", "ValidScheduleAction", "materialrelationinfo", "sheetmusicinfo"];
 
 /// Names the accessors pass that `crates/tools/static-info-names.txt` (as
 /// extracted on 25116796) does not list, even allowing for its `<name>Info`
@@ -759,7 +756,7 @@ const UNLISTED_NAMES: &[&str] = &[
 /// `(table, manager slot RVA, record loader RVA)` for every table the workspace
 /// resolves by name, both encodings and then some.
 ///
-/// Values are build 26949954's. On 26636972 the rows read, in this order,
+/// Slots and loaders both moved on 27311695. On 26636972 the rows read, in this order,
 /// `(0x7246398, 0x3DC7F0)`, `(0x7246370, 0x3DB670)`, `(0x7248518, 0x4FFB90)`,
 /// `(0x72463D0, 0x3DCAA0)`, `(0x724AD60, 0x57D0E0)`, `(0x724E130, 0x76B6C0)`,
 /// `(0x72463C8, 0x3DBEB0)`, `(0x7246310, 0x3DB930)`; on 26480954 the first
@@ -776,30 +773,30 @@ const UNLISTED_NAMES: &[&str] = &[
 /// 0x671370)`, `(0x6D69AE8, 0x584C70)`.
 const TABLES: &[(&[u8], usize, usize)] = &[
     (gimmick::GIMMICK_TABLE, GIMMICK_INFO_SLOT_RVA, LOADER_RVA),
-    (gimmick::ITEM_TABLE, ITEM_INFO_SLOT_RVA, 0x3E6DF0),
-    (gimmick::FACTION_NODE_TABLE, FACTION_NODE_SLOT, 0x530050),
-    (b"Skill", SKILL_SLOT, 0x3E7880),
-    (gimmick::DROPSET_TABLE, DROPSET_SLOT, 0x5ADDC0),
-    (gimmick::BUFF_TABLE, 0x73FA5F0, 0x7A5390),
-    (gimmick::STATUS_TABLE, STATUS_SLOT, 0x3E7270),
-    (gimmick::CHARACTER_TABLE, CHARACTER_SLOT, 0x3E6F70),
+    (gimmick::ITEM_TABLE, ITEM_INFO_SLOT_RVA, 0x3ED850),
+    (gimmick::FACTION_NODE_TABLE, FACTION_NODE_SLOT, 0x545f90),
+    (b"Skill", SKILL_SLOT, 0x3EE2E0),
+    (gimmick::DROPSET_TABLE, DROPSET_SLOT, 0x5C5410),
+    (gimmick::BUFF_TABLE, 0x70AFD78, 0x7C01D0),
+    (gimmick::STATUS_TABLE, STATUS_SLOT, 0x3EDCD0),
+    (gimmick::CHARACTER_TABLE, CHARACTER_SLOT, 0x3ED9D0),
 ];
-const DROPSET_SLOT: usize = 0x73F6468;
-const CHARACTER_SLOT: usize = 0x73F2178;
-const STATUS_SLOT: usize = 0x73F2228;
+const DROPSET_SLOT: usize = 0x70ABBF8;
+const CHARACTER_SLOT: usize = 0x70A7050;
+const STATUS_SLOT: usize = 0x70A7100;
 
-/// The `gimmickinfo` chain on 26949954: its getter, its accessor function,
+/// The `gimmickinfo` chain on 27311695: its getter, its accessor function,
 /// its head (the `mov r9,[r9]`), the votes its slot got, and the distance
 /// from the head to the loader call's `E8`. On 26636972 the getter loaded the
 /// slot itself at `0x3DAC78` and the accessor was `0x3E0CC0` with its head at
 /// `0x3E0CF1`, the `E8` 0x9B past it; on 26480954 there was no getter, the
 /// head was inline at `0x3DE288`, the slot load `0x3DE255` before it, and the
 /// `E8` 0x9C past the head.
-const GIMMICK_GETTER: usize = 0x3EAD20;
-const GIMMICK_FUNC: usize = 0x3ECFF0;
-const GIMMICK_HEAD: usize = 0x3ED059;
-const GIMMICK_VOTES: usize = 1259;
-const GIMMICK_LOADER_E8_FROM_HEAD: usize = 0x3ED101 - 0x3ED059;
+const GIMMICK_GETTER: usize = 0x3F1730;
+const GIMMICK_FUNC: usize = 0x3F3B00;
+const GIMMICK_HEAD: usize = 0x3F3B9E;
+const GIMMICK_VOTES: usize = 1278;
+const GIMMICK_LOADER_E8_FROM_HEAD: usize = 0x3F3C46 - 0x3F3B9E;
 
 /// What the `gimmickinfo` accessor fills into the stream before its loader
 /// call, as `gimmick::parse_stream_fill` reads it: buffer `+0x20`, size
@@ -972,7 +969,7 @@ fn accessor_census_covers_every_static_info_type() {
     for t in ["gimmickinfo", "iteminfo", "FactionNode", "Skill", "dropsetinfo", "buffinfo", "statusinfo", "characterinfo"] {
         println!("{t:<14} slot/loader = {:X?}", found.get(t));
     }
-    // 138 getters index 48-byte entries at +0x18 with the object at +0x20;
+    // 140 getters index 48-byte entries at +0x18 with the object at +0x20;
     // one, AIEventTableInfo's, 56-byte entries with the object at +0x28. That
     // is the slot `desert_core::manager` must never be handed.
     assert_eq!(not_manager, ["AIEventTableInfo"]);
@@ -989,7 +986,7 @@ fn accessor_census_covers_every_static_info_type() {
     assert_eq!(per_accessor, BTreeMap::from([(1, ACCESSOR_COPIES)]));
     // The widest observed offsets are what the windows are set from.
     let widest_head = *head_off.keys().next_back().expect("heads");
-    assert!(widest_head + gimmick::A_HEAD_LEN <= gimmick::HEAD_WINDOW + gimmick::A_HEAD_LEN);
+    assert!(widest_head < gimmick::HEAD_WINDOW);
     let widest = *call_dist.keys().next_back().expect("some loader calls");
     assert!(widest < gimmick::B_WINDOW, "widest 0x{widest:X} vs B_WINDOW");
     assert_eq!(widest, 0x95);

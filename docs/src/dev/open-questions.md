@@ -4,7 +4,16 @@ This page replaces the root TODO file the repo carried until 2026-11-01, kept to
 
 The findings notes cited below live in `docs/findings/`, which is gitignored and local-only, so they are named as paths rather than linked. Offsets quoted from before build 26361232 use that era's record layout (see [Known drift](known-drift.md)).
 
+## Build 27311695
+
+The actor manager, components and pickup events lost their type names. Which game-owned
+identifiers can establish their identity independently? Keep the unique-manager test
+and fail closed when the mapping is missing or ambiguous. An old event number or
+a plausible payload length alone cannot establish the event's identity.
+
 ## Build 26949954 in game
+
+**Build 27031466 (2026-11-30) is a re-pin of 26949954, launched to the menu** (`docs/findings/2026-11-30-build-27031466-retarget.md` §8 is its checklist). Everything below is about 26949954 and carries over unchanged.
 
 **Seen in game 2026-11-29, in part; what is left is listed here.** 0.17.0 was re-targeted to 26949954 offline (`docs/findings/2026-11-29-build-26949954-retarget.md`) and launched twice that day (that note's §14 and §15). The first launch installed every hook and patched nothing: at boot the game parses `gimmickinfo`, `FactionNode` and `dropsetinfo` whole through the hooked loaders (one stream over the table body, cursor at the record's file offset), and both hooks, written for one-record streams, refused every one. Both guards were made to read either shape the same day, inside 0.17.0, and the second launch (`Debug=1`, the gathering multipliers at 10, `Critters=26`, every dispatch lever at 1) showed:
 

@@ -6,10 +6,17 @@ Every tool here is a Rust binary in `crates/tools/`, built by `just tools`, offl
 
 ## After a game update
 
+Check runtime type information separately from byte signatures. On build 27311695
+all 13 signatures matched and all 141 lazy accessors resolved. The exact
+`ClientActorManager` type name was absent, even though a diagnostic string still
+mentioned the class. The report now checks for the exact name and the installed-game
+test checks the vtable. Run the independent core and dispatch suites even if the
+harvest test stops `just test-game`.
+
 The plugin finds everything by content, so an update breaks it only where the compiler's output changed under a byte pattern. The game's data comes from the game's own archives (`<install>/<group>/0.pamt` and `<n>.paz`), read offline by `crates/tools/src/paz.rs`; nothing reads from the DMM tool and no step needs a `DumpTable` launch. The DMM pack is still shipped; it is generated, not rebased. The procedure is a checklist:
 
 1. `just extract-tables`, then `just tools-check-game`. The first writes every static-info table (`.staticinfobody` and `.staticinfoheader`, 270 files on 26949954; 272 on 26636972, where a stale `detectdetailinfo` pair from 26480954 had to be deleted by hand; 274 on 26480954, as on 26423880 and 26361232) out of the archive into `analysis/tables/`. a table that left the archive is not deleted by the extract: on 26949954 `frameeventattrgroupinfo` is gone from the archive and its 26636972 copy was still in `analysis/tables/` (`docs/findings/2026-11-29-catalog-diff.md`); the second proves the reader still parses the new index (`paz_real`: byte identity with `analysis/tables/`, the gimmickinfo flags and sizes, the record split) alongside the other real-data tool tests. If the index format moved, this is where it shows, before anything else is trusted.
-2. `just retarget report`, the pin check. One markdown page: the headers, every signature's hit count, the accessor census, and a table of the constants that have to move. `Verdict: clean` means nothing does; otherwise it says what.
+2. `just retarget report`, the pin check. One markdown page: the headers, every signature's hit count, the accessor census, and a table of the constants that have to move. `Verdict: clean` means nothing does; otherwise it says what. It checks that each signature hits **once**, not **where**: on 27031466 twelve signatures and every manager slot had moved and the verdict named only the build pin. The positions are pinned in `expect.rs` and the `dis`/`xrefs`/`pe_real_exe` tests (`just tools-check-game`) and in `game_exe`, `gimmick_real` and `banking_real` (`just test-game`); run both before deciding nothing moved.
 3. For each dead signature, `just retarget triage`. It prints the longest prefix and suffix of the old pattern that still hit, and the function start a suffix implies. Then, on what is left:
    - `retarget calls <rva> <len> [--callers]`: every `E8`/`E9` target in a range, with its `.pdata` status, its first bytes, an auto-wildcarded pattern and that pattern's exe-wide count. `--callers` adds each target's distinct calling functions.
    - `retarget callers <rva>`: every reference to an address grouped by the function it is in, with a pattern per function.

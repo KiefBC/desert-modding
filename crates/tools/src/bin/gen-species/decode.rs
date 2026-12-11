@@ -108,6 +108,7 @@ pub const CHAR_LAY: &[(&str, usize)] = &[
     ("uiIconPath", 4),
     ("playerIndex", 2),
     ("ownedMercenaryCharacterInfo", 4),
+    ("transformCharacterInfo", 4),
     ("uiPortraitPath", 4),
     ("symbolImage", 4),
     ("category", 4),

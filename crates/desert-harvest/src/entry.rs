@@ -180,7 +180,14 @@ pub fn start() {
         anchors.actor_manager_vtables.len(),
         t0.elapsed().as_secs_f64() * 1000.0
     );
-    let hooked = install_sweep_hook(&module, &anchors);
+    // Type metadata is fixed for the lifetime of this module. Without a
+    // unique manager vtable no amount of polling globals can find the world.
+    // Keep the independent table hooks, recorder and item log available.
+    let world_supported = anchors.actor_manager_vtables.len() == 1;
+    if !world_supported {
+        crate::log!("[world] No unique ClientActorManager type. Auto-loot, auto-gather and player coordinates unavailable.");
+    }
+    let hooked = world_supported && install_sweep_hook(&module, &anchors);
     let recorder = install_enqueue_hook(&module, &anchors);
     // The Hunting multiplier's hook, installed regardless of what the key is
     // set to: the callback reads the live value on every grant.
@@ -189,7 +196,7 @@ pub fn start() {
     // `LootLogMinTier`, which the callback reads live; 0 is the vanilla log.
     // Its quest map is built later, by `itemlog::tick` in the loop below.
     itemlog::install(&module, &anchors);
-    let api_ok = resolve_event_api(&module, &anchors);
+    let api_ok = world_supported && resolve_event_api(&module, &anchors);
     if let Some(m2) = MainModule::locate() {
         events::set_module(m2);
     }
@@ -324,7 +331,7 @@ pub fn start() {
         // because somebody switched auto-gathering off would be reporting on
         // this subsystem rather than on the player. Finding the world is the
         // same work either way and it is done once.
-        if world.is_none() && std::time::Instant::now() >= next_world_try {
+        if world_supported && world.is_none() && std::time::Instant::now() >= next_world_try {
             world = game::find_world(&module, &anchors);
             if world.is_none() {
                 next_world_try = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -400,6 +407,7 @@ pub fn start() {
                     game::survey(&module, w, l.scan_range, l.survey_lines as usize, l.debug);
                     crate::log!("[survey] done in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
                 }
+                None if !world_supported => crate::log!("[survey] unavailable without a unique actor manager type"),
                 None => crate::log!("[survey] actor manager not found yet (retrying every 3 s)"),
             }
         }

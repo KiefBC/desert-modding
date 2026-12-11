@@ -361,9 +361,9 @@ pub const A_HEAD_LEN: usize = 14;
 /// instruction).
 const A_DISP_AT: usize = 6;
 const A_RIP_AT: usize = 10;
-/// How far into an accessor function its head may start. 0x66 to 0x71 on
-/// 26949954 (0x69 in 69 of the 139, 0x6A in 44, 0x68 in 22).
-pub const HEAD_WINDOW: usize = 0x80;
+/// How far into an accessor function its head may start. 0x68 to 0xA6 on
+/// 27311695. Whole-table copies start at 0xD4 or later.
+pub const HEAD_WINDOW: usize = 0xB0;
 
 /// The getter's prologue and bounds check: `mov [rsp+8],rbx; mov
 /// [rsp+0x18],rbp; mov [rsp+0x20],rsi; push rdi; sub rsp,0x30; mov ebp,edx;
@@ -397,16 +397,16 @@ const CALL_LEN: usize = 12;
 /// unanimous, and the tables the plugin reads have over a hundred each.
 pub const MIN_SLOT_VOTES: usize = 2;
 
-/// Getters on 26949954: one per [`GETTER_PATTERN`] hit, one per lazy accessor.
-pub const CENSUS_GETTERS: usize = 139;
-/// Lazy accessor functions on 26949954, per [`ACCESSORS`] encoding: 122
-/// `lea`, 17 `mov`, 139 tables in all, each passing a different name.
-pub const CENSUS_SITES: [usize; 2] = [122, 17];
-/// [`CALL_PATTERN`] hits on 26949954 (`retarget census` prints the live
+/// Getters on 27311695: one per [`GETTER_PATTERN`] hit, one per lazy accessor.
+pub const CENSUS_GETTERS: usize = 141;
+/// Lazy accessor functions on 27311695, per [`ACCESSORS`] encoding: 123
+/// `lea`, 18 `mov`, 141 tables in all, each passing a different name.
+pub const CENSUS_SITES: [usize; 2] = [123, 18];
+/// [`CALL_PATTERN`] hits on 27311695 (`retarget census` prints the live
 /// count); the cost of the vote, kept in memory for one scan.
-pub const CENSUS_CALLS: usize = 25_489;
+pub const CENSUS_CALLS: usize = 25_507;
 
-/// Cap on the hits collected per pattern. The real counts are 139 and about
+/// Cap on the hits collected per pattern. The real counts are 141 and about
 /// 25,500; a scan that hits this cap has stopped being a census and the error
 /// messages say so by printing the counts.
 const MAX_SITES: usize = 1 << 20;
@@ -1446,7 +1446,7 @@ pub struct SiteReport {
 /// as `(index into ACCESSORS, head offset)`. `None` when there is none, or
 /// more than one (which is not an accessor function this module knows).
 fn head_in(img: &[u8], func: usize, pats: &[Pattern; 2]) -> Option<(usize, usize)> {
-    let end = func.checked_add(HEAD_WINDOW + A_HEAD_LEN)?.min(img.len());
+    let end = func.checked_add(HEAD_WINDOW + A_HEAD_LEN - 1)?.min(img.len());
     let window = img.get(func..end)?;
     let mut found = None;
     for (enc, p) in pats.iter().enumerate() {
@@ -4185,7 +4185,7 @@ mod tests {
         let h = FUNCS[1] + HEAD_AT;
         let head = img[h..h + A_HEAD_LEN].to_vec();
         img[h..h + A_HEAD_LEN].fill(0x90);
-        put(&mut img, FUNCS[1] + HEAD_WINDOW + 1, &head);
+        put(&mut img, FUNCS[1] + HEAD_WINDOW, &head);
         let sites = AccessorSites::scan(&img, None).unwrap();
         assert_eq!(sites.orphans(), &[GETTERS[1]]);
         assert!(sites.manager_slot(&img, DROPSET_TABLE).is_err());
