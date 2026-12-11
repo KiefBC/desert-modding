@@ -361,9 +361,9 @@ pub const A_HEAD_LEN: usize = 14;
 /// instruction).
 const A_DISP_AT: usize = 6;
 const A_RIP_AT: usize = 10;
-/// How far into an accessor function its head may start. 0x66 to 0x71 on
-/// 26949954 (0x69 in 69 of the 139, 0x6A in 44, 0x68 in 22).
-pub const HEAD_WINDOW: usize = 0x80;
+/// How far into an accessor function its head may start. 0x68 to 0xA6 on
+/// 27311695. Whole-table copies start at 0xD4 or later.
+pub const HEAD_WINDOW: usize = 0xB0;
 
 /// The getter's prologue and bounds check: `mov [rsp+8],rbx; mov
 /// [rsp+0x18],rbp; mov [rsp+0x20],rsi; push rdi; sub rsp,0x30; mov ebp,edx;
@@ -397,16 +397,16 @@ const CALL_LEN: usize = 12;
 /// unanimous, and the tables the plugin reads have over a hundred each.
 pub const MIN_SLOT_VOTES: usize = 2;
 
-/// Getters on 26949954: one per [`GETTER_PATTERN`] hit, one per lazy accessor.
-pub const CENSUS_GETTERS: usize = 139;
-/// Lazy accessor functions on 26949954, per [`ACCESSORS`] encoding: 122
-/// `lea`, 17 `mov`, 139 tables in all, each passing a different name.
-pub const CENSUS_SITES: [usize; 2] = [122, 17];
-/// [`CALL_PATTERN`] hits on 26949954 (`retarget census` prints the live
+/// Getters on 27311695: one per [`GETTER_PATTERN`] hit, one per lazy accessor.
+pub const CENSUS_GETTERS: usize = 141;
+/// Lazy accessor functions on 27311695, per [`ACCESSORS`] encoding: 123
+/// `lea`, 18 `mov`, 141 tables in all, each passing a different name.
+pub const CENSUS_SITES: [usize; 2] = [123, 18];
+/// [`CALL_PATTERN`] hits on 27311695 (`retarget census` prints the live
 /// count); the cost of the vote, kept in memory for one scan.
-pub const CENSUS_CALLS: usize = 25_489;
+pub const CENSUS_CALLS: usize = 25_507;
 
-/// Cap on the hits collected per pattern. The real counts are 139 and about
+/// Cap on the hits collected per pattern. The real counts are 141 and about
 /// 25,500; a scan that hits this cap has stopped being a census and the error
 /// messages say so by printing the counts.
 const MAX_SITES: usize = 1 << 20;
@@ -1260,22 +1260,28 @@ pub struct Edit {
 /// `mult` of 1 or 0 yields an empty `Vec`: 1 is a no-op and 0 would zero the
 /// yields, which is never what a gathering multiplier wants.
 pub fn multiply(rec: &[u8], mult: u32) -> Vec<Edit> {
+    if mult <= 1 { return Vec::new(); }
+    edits_for_blocks(&output_blocks(rec), mult)
+}
+
+pub fn edits_for_blocks(blocks: &[OutputBlock], mult: u32) -> Vec<Edit> {
     let mut edits = Vec::new();
-    if mult <= 1 {
-        return edits;
-    }
-    let m = mult as u64;
-    for (_, blocks) in lists(rec) {
-        for s in blocks {
-            for field in [TAIL_MIN_AT, TAIL_MAX_AT] {
-                let off = s.tail + field;
-                if let Some(old) = u64_at(rec, off) {
-                    edits.push(Edit { offset: off, old, new: old.saturating_mul(m) });
-                }
-            }
+    if mult <= 1 { return edits; }
+    for b in blocks {
+        let Some(max_at) = b.min_at.checked_add(TAIL_MAX_AT - TAIL_MIN_AT) else { continue };
+        for (offset, old) in [(b.min_at, b.min), (max_at, b.max)] {
+            edits.push(Edit { offset, old, new: old.saturating_mul(u64::from(mult)) });
         }
     }
     edits
+}
+
+/// Widen before narrowing. A refused write stops the pair immediately.
+/// Returns the actual number written, including a possible partial update.
+pub fn write_range(min: Edit, max: Edit, mut put: impl FnMut(Edit) -> bool) -> usize {
+    if min.old > max.old || min.new > max.new { return 0; }
+    let ordered = if min.new > max.old { [max, min] } else { [min, max] };
+    ordered.into_iter().take_while(|&e| put(e)).count()
 }
 
 /// Write `edits` into `rec`, bounds-checked. Edits whose `u64` does not fit are
@@ -1446,7 +1452,7 @@ pub struct SiteReport {
 /// as `(index into ACCESSORS, head offset)`. `None` when there is none, or
 /// more than one (which is not an accessor function this module knows).
 fn head_in(img: &[u8], func: usize, pats: &[Pattern; 2]) -> Option<(usize, usize)> {
-    let end = func.checked_add(HEAD_WINDOW + A_HEAD_LEN)?.min(img.len());
+    let end = func.checked_add(HEAD_WINDOW + A_HEAD_LEN - 1)?.min(img.len());
     let window = img.get(func..end)?;
     let mut found = None;
     for (enc, p) in pats.iter().enumerate() {
@@ -4185,7 +4191,7 @@ mod tests {
         let h = FUNCS[1] + HEAD_AT;
         let head = img[h..h + A_HEAD_LEN].to_vec();
         img[h..h + A_HEAD_LEN].fill(0x90);
-        put(&mut img, FUNCS[1] + HEAD_WINDOW + 1, &head);
+        put(&mut img, FUNCS[1] + HEAD_WINDOW, &head);
         let sites = AccessorSites::scan(&img, None).unwrap();
         assert_eq!(sites.orphans(), &[GETTERS[1]]);
         assert!(sites.manager_slot(&img, DROPSET_TABLE).is_err());
@@ -4997,5 +5003,30 @@ mod tests {
         assert!(ItemLayout { key: 0x10, name: n(8) }.consistent());
         assert!(is_identifier("Money_Copper") && is_identifier("abc"));
         assert!(!is_identifier("ab") && !is_identifier("UI/Icon/x") && !is_identifier("a b c"));
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn refusal_never_inverts_a_range() {
+        for (old, new) in [(2, 10), (10, 2)] {
+            for limit in 0..=2 {
+                let edit = |offset| Edit { offset, old, new };
+                let mut values = [old; 2];
+                let mut calls = 0;
+                let count = write_range(edit(0), edit(1), |e| {
+                    calls += 1;
+                    if calls > limit { return false; }
+                    values[e.offset] = e.new;
+                    assert!(values[0] <= values[1]);
+                    true
+                });
+                assert_eq!(count, limit);
+                assert_eq!(calls, (limit + 1).min(2));
+            }
+        }
     }
 }

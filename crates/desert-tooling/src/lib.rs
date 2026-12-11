@@ -313,22 +313,14 @@ mod entry {
         // the file while it is being rewritten.
         migrate_ini();
 
-        // One thread per subsystem.
-        //
-        // Harvest goes first and is never made to wait: it hooks the
-        // gimmickinfo record loader, which the game reads while the level is
-        // still loading, and the only safe moment to patch that prologue is
-        // before any thread is executing it. Its auto-loot half's 20-second
-        // boot grace is a deadline inside its loop, after every hook is in,
-        // which is what lets the two halves share one thread.
-        spawn("harvest", desert_harvest::start);
-        // Hookless: it patches no code and installs no trampoline, so where it
-        // sits in this list cannot matter to anything - it has no prologue to
-        // reach before a game thread does. It waits on the FactionNode table
-        // appearing rather than on the clock, and then watches it for the rest
-        // of the session, editing the parsed mission and reward records to
-        // whatever [Dispatch] asks for as they turn up.
-        spawn("dispatch", desert_dispatch::start);
+        // Capture once before either installer modifies the image.
+        if let Some(image) = desert_core::module::ScanImage::capture() {
+            let harvest = image.clone();
+            spawn("harvest", move || desert_harvest::start(harvest));
+            spawn("dispatch", move || desert_dispatch::start(image));
+        } else {
+            crate::log!("Could not snapshot the game image. Harvest and Dispatch disabled.");
+        }
         let hmodule = ModuleHandle(param);
         spawn("overlay", move || {
             // The overlay is handed every section, its own included, and
@@ -381,7 +373,7 @@ mod entry {
             // is held - it does not run until DllMain returns.
             unsafe {
                 // Never do real work inside DllMain itself; hand off to a thread.
-                CreateThread(
+                let thread = CreateThread(
                     core::ptr::null(),
                     0,
                     Some(main_thread),
@@ -389,6 +381,11 @@ mod entry {
                     0,
                     core::ptr::null_mut(),
                 );
+                // SAFETY: a successful CreateThread returns one owned handle.
+                // Closing it neither terminates the worker nor waits for it.
+                if !thread.is_null() {
+                    windows_sys::Win32::Foundation::CloseHandle(thread);
+                }
             }
         }
         TRUE

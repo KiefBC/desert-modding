@@ -9,7 +9,37 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
-## [0.17.0] - 2026-11-29
+## [0.17.2] - 2026-12-11
+
+Steam build **27311695**. Test build with desert-core 0.15.2 and desert-harvest 0.11.1.
+Reached the menu on 2026-12-11. The log confirmed 197 gather records patched, 939 missions
+read and 324 drop rows remembered. No dispatch settings were changed.
+
+- Recognize all 141 lazy table accessors and distinguish whole-table reads in the tools.
+- Decode the revised condition IDs and random-box conditions. Regenerate reward row
+  indices and preserve all 1,194 quest item keys across the new storage folders.
+- Skip the world scan and pickup hook when the actor manager cannot be identified
+  uniquely. This build lacks its type descriptor. Auto-loot, auto-gather and the
+  coordinate readout are unavailable. The log reports this once at startup.
+
+## [0.17.1] - 2026-11-30
+
+Game build **27031466** (the Steam update of 2026-11-30). Re-targeted offline and launched once on
+2026-11-30, **to the main menu only**: every hook, signature and table slot resolved, the yield
+multipliers patched the gathering table as the game loaded it, and dispatch read every mission and
+reward row correctly. Nothing that needs the world (looting, gathering, catches) has run yet. A PATCH with no change in behaviour: the plugin finds everything by content, and
+on this build everything it looks for is still there. All 13 code signatures hit once (12 of them
+0xF0 to 0x110 lower than on 26949954, `item_log` unmoved), the table accessor chain is unchanged
+(139 getters, 139 accessors, the same manager layout and stream fill, the `gimmickinfo` loader
+still at `+0x3E7730`), and the gathering, dispatch and drop tables the plugin edits
+(`gimmickinfo`, `factionnode`, `dropsetinfo`) are byte-identical to 26949954's. Only four data
+tables changed (`characterinfo`, `gimmickgroupinfo`, `iteminfo`, `stringinfo`), and none of the
+tables generated from them gained, lost or reclassified a row. 0.17.0 runs on this build as it is;
+this release only says so. `docs/findings/2026-11-30-build-27031466-retarget.md` is the record.
+
+### Changed
+
+- **Supported game build 27031466**, up from 26949954. Nothing to change in your ini.
 
 Game build **26949954** (the Steam update of 2026-11-28). **Seen in game 2026-11-29, on its
 second launch**: everything below was first checked offline against the new exe and the new

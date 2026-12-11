@@ -29,11 +29,8 @@
 //! `desert_core::manager::pin` (a write into the manager's permanent entry
 //! array, not into a parsed object).
 //!
-//! **Dryness.** The caller hands this pass the levers to apply; under
-//! `DryRun=1` those are vanilla, so a dry live pass writes the remembered
-//! vanilla back into whatever is loaded, which is what "show, do not touch"
-//! means for records the hooks may already have patched under an earlier,
-//! non-dry setting. `Enabled=0` reaches here the same way.
+//! Preview domains skip the live pass entirely, including expiry stamps.
+//! Disabling a domain outside preview restores its remembered vanilla values.
 //!
 //! # The parsed offsets are unconfirmed in game, so every write is validated
 //!
@@ -79,17 +76,25 @@ use crate::{manager, safe};
 /// The one game write on the live path. Counted, so the summary line says
 /// what landed.
 struct Ctx {
+    pin: Option<(usize, usize, usize, u32)>,
     written: usize,
     failed: usize,
 }
 
 impl Ctx {
     fn new() -> Self {
-        Ctx { written: 0, failed: 0 }
+        Ctx { pin: None, written: 0, failed: 0 }
     }
 
-    fn put<T: Copy>(&mut self, at: usize, v: T) -> bool {
-        let ok = safe::write(at, v);
+    fn put<T: safe::Scalar>(&mut self, at: usize, v: T) -> bool {
+        if !self.pin.is_some_and(|(entries, idx, obj, key)| {
+            manager::key(entries, idx) == Some(key) && manager::still_pinned(entries, idx, obj)
+        }) {
+            self.failed += 1;
+            return false;
+        }
+        // SAFETY: callers supply validated fields of pinned records.
+        let ok = unsafe { safe::write(at, v) };
         if ok {
             self.written += 1;
         } else {
@@ -229,7 +234,8 @@ pub fn missions(slot: usize, skill_slot: Option<usize>, lev: &Levers) -> Outcome
     let recs: Vec<(usize, u32)> =
         by_node.iter().filter_map(|(idx, ms)| Some((*idx as usize, ms.first()?.node_key))).collect();
     let cands = candidates(entries, count, &recs, &mut out);
-    let pinned = manager::pin(entries, &cands);
+    // SAFETY: candidates checked the key and index against this permanent table.
+    let pinned = unsafe { manager::pin(entries, &cands) };
     out.moved += cands.len().saturating_sub(pinned.len());
     out.pinned = pinned.len();
     let mut skills: Option<HashMap<u32, u16>> = None;
@@ -251,6 +257,7 @@ pub fn missions(slot: usize, skill_slot: Option<usize>, lev: &Levers) -> Outcome
             out.count += 1;
             continue;
         }
+        ctx.pin = Some((entries, idx, obj, first.node_key));
         for m in ms {
             mission(&mut ctx, &mut out, &mut skills, skill_slot, ops, m, lev);
         }
@@ -340,37 +347,40 @@ fn mission(
         return;
     }
     if let Some(v) = plan.duration {
-        ctx.put(dur_at, v);
+        if !ctx.put(dur_at, v) { return; }
     }
     if let Some(v) = plan.skill {
-        ctx.put(op + parsed::OP_SKILL_REQ, v);
+        if !ctx.put(op + parsed::OP_SKILL_REQ, v) { return; }
     }
     if let Some(v) = plan.min_operators {
-        ctx.put(op + parsed::OP_MIN_OPERATORS, v);
+        if !ctx.put(op + parsed::OP_MIN_OPERATORS, v) { return; }
     }
     out.rewritten += 1;
 }
 
 /// The factor and the kinds a remembered row answers to.
-fn lever_of(kind: RowKind, rewards: u32, drops: &DropLevers) -> (u32, Kinds) {
+fn lever_of(kind: RowKind, rewards: Option<u32>, drops: Option<&DropLevers>) -> Option<(u32, Kinds)> {
     match kind {
-        RowKind::Reward => (rewards.max(1), Kinds::AllButNotAnItem),
-        RowKind::Lever(g) => (drops.factor(g).max(1), Kinds::ItemsOnly),
+        RowKind::Reward => Some((rewards?.max(1), Kinds::AllButNotAnItem)),
+        RowKind::Lever(g) => Some((drops?.factor(g).max(1), Kinds::ItemsOnly)),
     }
 }
 
 /// Re-apply `Rewards` and the dropset levers to every remembered row that is
 /// loaded right now. `slot` is the `dropsetinfo` manager slot.
-pub fn rows(slot: usize, rewards: u32, drops: &DropLevers) -> Outcome {
+pub fn rows(slot: usize, rewards: Option<u32>, drops: Option<&DropLevers>) -> Outcome {
     let mut out = Outcome::default();
     let Some((count, entries)) = manager_at(slot) else { return out };
     out.manager = true;
-    let snap = remember::rows().snapshot();
+    let mut snap = remember::rows().snapshot();
+    // Exclude preview rows before even stamping their expiry.
+    snap.retain(|r| lever_of(r.kind, rewards, drops).is_some());
     out.records = snap.len();
     let by_idx: BTreeMap<u32, &RememberedRow> = snap.iter().map(|r| (r.idx, r)).collect();
     let recs: Vec<(usize, u32)> = snap.iter().map(|r| (r.idx as usize, r.key)).collect();
     let cands = candidates(entries, count, &recs, &mut out);
-    let pinned = manager::pin(entries, &cands);
+    // SAFETY: candidates checked the key and index against this permanent table.
+    let pinned = unsafe { manager::pin(entries, &cands) };
     out.moved += cands.len().saturating_sub(pinned.len());
     out.pinned = pinned.len();
     let mut ctx = Ctx::new();
@@ -390,7 +400,8 @@ pub fn rows(slot: usize, rewards: u32, drops: &DropLevers) -> Outcome {
             out.count += 1;
             continue;
         }
-        let (factor, kinds) = lever_of(r.kind, rewards, drops);
+        ctx.pin = Some((entries, idx, obj, r.key));
+        let Some((factor, kinds)) = lever_of(r.kind, rewards, drops) else { continue };
         for e in r.entries.iter().filter(|e| kinds.takes(e.kind)) {
             entry(&mut ctx, &mut out, arr, e, factor);
         }
@@ -420,7 +431,7 @@ fn entry(ctx: &mut Ctx, out: &mut Outcome, arr: usize, e: &remember::RowEntry, f
         RewardPlan::Write { want_min, want_max } => {
             for (off, v) in node::amount_write_order(cur.amount_max, want_min, want_max) {
                 if !ctx.put(p + off, v) {
-                    break;
+                    return;
                 }
             }
             out.rewritten += 1;
@@ -428,15 +439,5 @@ fn entry(ctx: &mut Ctx, out: &mut Outcome, arr: usize, e: &remember::RowEntry, f
         RewardPlan::Unchanged | RewardPlan::NotAnItemDrop => out.unchanged += 1,
         RewardPlan::Mismatch => out.shape += 1,
         RewardPlan::Refused => out.refused += 1,
-    }
-}
-
-/// The levers a live pass runs with: vanilla under `Enabled=0` (already
-/// collapsed by `Config::levers`) or `DryRun=1`.
-pub fn effective(lev: Levers, dry: bool) -> Levers {
-    if dry {
-        Levers::VANILLA
-    } else {
-        lev
     }
 }

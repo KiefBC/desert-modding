@@ -102,6 +102,8 @@ pub struct Store<M: IniModel> {
     pub model: M,
     /// Modified time of the file as the store last read or wrote it.
     mtime: Option<SystemTime>,
+    // Normalized model values when we last accepted a complete file.
+    baseline: std::collections::HashMap<String, String>,
     dirty: bool,
     /// The last read or write failed, so back off to [`RETRY_INTERVAL`].
     failed: bool,
@@ -121,6 +123,7 @@ impl<M: IniModel> Store<M> {
         let mut s = Store {
             path: dir.join(&name),
             name,
+            baseline: Self::values(&model),
             model,
             mtime: None,
             dirty: false,
@@ -131,6 +134,10 @@ impl<M: IniModel> Store<M> {
         };
         s.reload();
         s
+    }
+
+    fn values(model: &M) -> std::collections::HashMap<String, String> {
+        model.pairs().into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
     }
 
     pub fn path(&self) -> &Path {
@@ -175,13 +182,11 @@ impl<M: IniModel> Store<M> {
 
     /// Read and parse the file, replacing the model. `true` if it worked.
     fn reload(&mut self) -> bool {
-        match std::fs::read_to_string(&self.path) {
-            Ok(text) => {
-                // Take the modified time from AFTER the read: if the file is
-                // rewritten between the stat and the read, the next poll sees
-                // a newer stamp and reads again rather than missing the change.
-                self.mtime = file_mtime(&self.path);
+        match desert_core::ini::read_stable(&self.path) {
+            Ok((stamp, text)) => {
+                self.mtime = Some(stamp);
                 self.model.parse_ini(&text);
+                self.baseline = Self::values(&self.model);
                 self.status = None;
                 self.failed = false;
                 true
@@ -226,11 +231,21 @@ impl<M: IniModel> Store<M> {
         }
         self.last_flush = now;
 
-        let (text, outcome) = match std::fs::read_to_string(&self.path) {
-            Ok(existing) => (
-                rewrite::rewrite(&existing, self.model.ini_section(), &self.model.pairs()),
-                Flushed::Wrote,
-            ),
+        let (text, outcome) = match desert_core::ini::read_stable(&self.path) {
+            Ok((_, existing)) => {
+                // Preserve hand edits made since the last poll, even in our
+                // section. Local changes win conflicts on the same key.
+                let section = self.model.ini_section();
+                let mut changes = self.model.pairs();
+                let present: Vec<_> = desert_core::ini::lines_in_section(&existing, section)
+                    .filter_map(|line| match line {
+                        desert_core::ini::Line::Pair(k, _) => Some(k),
+                        _ => None,
+                    }).collect();
+                changes.retain(|(k, v)| self.baseline.get(*k) != Some(v)
+                    || !present.iter().any(|key| key.eq_ignore_ascii_case(k)));
+                (rewrite::rewrite(&existing, section, &changes), Flushed::Wrote)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let header = self.model.created_header();
                 (
@@ -250,6 +265,8 @@ impl<M: IniModel> Store<M> {
         match rewrite::write_atomically(&self.path, &text) {
             Ok(()) => {
                 self.dirty = false;
+                self.model.parse_ini(&text);
+                self.baseline = Self::values(&self.model);
                 // Our own write, so remember its stamp; otherwise the next
                 // poll would see a change and reload what we just wrote.
                 self.mtime = file_mtime(&self.path);
@@ -402,6 +419,24 @@ mod tests {
         assert!(text.starts_with("; keep me\n[TestMod]\n"), "{text}");
         assert!(text.contains("Foraging=9"), "{text}");
         assert!(text.contains("Debug=1"), "a key the overlay does not own survives");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_dirty_slider_preserves_a_hand_edit_in_the_same_section() {
+        let d = tmpdir();
+        let path = d.join(INI);
+        std::fs::write(&path, "[TestMod]\nForaging=2\nOre=1\n").unwrap();
+        let now = Instant::now();
+        let mut s = Store::new(&d, model(), now);
+        set(&mut s.model, "Ore", "4");
+        s.touch();
+        std::fs::write(&path, "[TestMod]\nForaging=9\nOre=1\n").unwrap();
+        assert_eq!(s.flush(now, true), Some(Flushed::Wrote));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("Foraging=9"));
+        assert!(text.contains("Ore=4"));
+        assert_eq!(get(&s.model, "Foraging"), "9");
         std::fs::remove_dir_all(&d).ok();
     }
 

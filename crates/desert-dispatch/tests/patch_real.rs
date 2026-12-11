@@ -45,6 +45,8 @@ fn records(table: &str) -> Option<Vec<(usize, u32, Vec<u8>)>> {
 }
 
 fn skipped(what: &str) {
+    assert!(std::env::var_os("CD_REQUIRE_TABLES").is_none(),
+        "{what}: missing or invalid fixture in {}", tables_dir().display());
     let bar = "=".repeat(76);
     println!("\n{bar}\n!! SKIPPED: {what} DID NOT RUN. THIS TEST PROVED NOTHING. !!\n{bar}");
     println!("missing fixture: {}; run `just extract-tables`.\n{bar}\n", tables_dir().display());
@@ -131,7 +133,7 @@ fn patch_row(index: usize, key: u32, bytes: &[u8], row: &DropRow, factor: u32, k
 
 /// Every lever row at x2 (kind 0 only), every dispatch reward row at x2
 /// (every kind but 13), and - as a stress of the walk and the patch alone -
-/// every one of the 15420 rows at x3 both ways.
+/// every one of the 15421 rows at x3 both ways.
 #[test]
 #[ignore]
 fn every_dropset_row_patches_to_exactly_the_wanted_values() {
@@ -155,7 +157,7 @@ fn every_dropset_row_patches_to_exactly_the_wanted_values() {
         patch_row(*index, *key, bytes, &row, 3, Kinds::ItemsOnly).unwrap();
         patch_row(*index, *key, bytes, &row, 3, Kinds::AllButNotAnItem).unwrap();
     }
-    println!("dropsetinfo: {lever} lever rows and {reward} reward rows patched at x2; all 15420 at x3");
+    println!("dropsetinfo: {lever} lever rows and {reward} reward rows patched at x2; all 15421 at x3");
     assert_eq!((lever, reward), (103, 221));
     assert_eq!(pouch_entries, 557, "the pouch rows' kind-0 entries, as gen-dropsets reports");
 }

@@ -86,7 +86,7 @@ const LEA_R9_RIP: [u8; 3] = [0x4C, 0x8D, 0x0D];
 /// The target of the RIP-relative operand whose instruction starts at image
 /// offset `ins` (`len` bytes, disp32 at `ins + disp_at`), as an absolute
 /// address, or `None` if any of it is outside the image or the module.
-fn rip_operand(m: &MainModule, ins: usize, disp_at: usize, len: usize) -> Option<usize> {
+fn rip_operand(m: &crate::module::ScanImage, ins: usize, disp_at: usize, len: usize) -> Option<usize> {
     let rva = crate::pattern::resolve_rip(m.bytes(), ins, disp_at, len)?;
     let target = m.base.checked_add(rva)?;
     m.contains(target).then_some(target)
@@ -97,7 +97,7 @@ fn rip_operand(m: &MainModule, ins: usize, disp_at: usize, len: usize) -> Option
 /// the nearest `lea r9,[rip+ctx]` at most
 /// [`game::OwnCheckLayout::lea_r9_back`] bytes before the hit. Either is 0
 /// when it cannot be read.
-fn own_check(m: &MainModule, site: usize) -> (usize, usize) {
+fn own_check(m: &crate::module::ScanImage, site: usize) -> (usize, usize) {
     let layout = &crate::looter::game::OWN_CHECK_LAYOUT;
     let check = site
         .checked_add(layout.call_at)
@@ -116,7 +116,7 @@ fn own_check(m: &MainModule, site: usize) -> (usize, usize) {
 /// Decode the event API from the signature hits: the four things the
 /// `desc_mask+queue` call site yields ([`queue_site`]), the two function
 /// signatures, and the steal check from `own_check_site`.
-pub fn resolve(m: &MainModule, anchors: &crate::looter::game::Anchors) -> Result<EventApi, String> {
+pub fn resolve(m: &crate::module::ScanImage, anchors: &crate::looter::game::Anchors) -> Result<EventApi, String> {
     let site = anchors.get("desc_mask+queue_site").ok_or("desc_mask+queue_site not found")?;
     let alloc_event = anchors.get("alloc_event").ok_or("alloc_event not found")?;
     let enqueue = anchors.get("enqueue").ok_or("enqueue not found")?;
@@ -198,10 +198,12 @@ pub fn find_descriptor(m: &MainModule, api: &EventApi, name: &str) -> Result<Des
 #[derive(Debug, Clone, Copy)]
 pub struct PickupRequest {
     pub target_eid: u32,
-    /// Gimmick record index of the target, for yield learning.
-    pub record: u16,
+    /// Stable gimmick key for yield learning across table reordering.
+    pub record_key: Option<u32>,
     pub mode: PickupMode,
-    /// Actor pointers for the ownership check.
+    pub world: super::game::World,
+    pub index: usize,
+    /// Identity tokens only. Never dereference these cached addresses.
     pub target_actor: usize,
     pub player_actor: usize,
     pub player_eid: u32,
@@ -406,7 +408,7 @@ pub const HANDLE_GAME_EVENT: &str = "TrocTrHandleGameEventOnceTimer";
 static HANDLE_DESC: OnceLock<usize> = OnceLock::new();
 /// (record, when); only gather nodes are recorded: a ground item's record is
 /// the generic `item_basic_*` and says nothing about its contents.
-static LAST_SENT: Mutex<Option<(u16, std::time::Instant)>> = Mutex::new(None);
+static LAST_SENT: Mutex<Option<(u32, std::time::Instant)>> = Mutex::new(None);
 /// The carcass a `Skin` event was last sent at, and the items that have arrived
 /// since. Skinning has no equivalent of the gather path's record id to learn
 /// against - a carcass's drops come off `characterinfo`, not a gimmick record -
@@ -429,7 +431,7 @@ struct SkinYield {
     /// `(item key, count)`, merged by key in arrival order.
     items: Vec<(u32, u32)>,
 }
-static YIELDS: Mutex<Vec<(u16, u32, u32)>> = Mutex::new(Vec::new());
+static YIELDS: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
 static YIELD_DIRTY: AtomicBool = AtomicBool::new(false);
 const YIELD_PAIR_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 /// `LogReceived`: log every item the game hands the player, whether or not we
@@ -535,15 +537,15 @@ pub fn set_handle_descriptor(ptr: usize) {
 }
 
 /// (item key, count received last time) for a gimmick record, if learned.
-pub fn yield_of(record: u16) -> Option<(u32, u32)> {
+pub fn yield_of(record: u32) -> Option<(u32, u32)> {
     YIELDS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(r, _, _)| *r == record).map(|(_, k, c)| (*k, *c))
 }
 
-pub fn yields_snapshot() -> Vec<(u16, u32, u32)> {
+pub fn yields_snapshot() -> Vec<(u32, u32, u32)> {
     YIELDS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-pub fn load_yields(pairs: Vec<(u16, u32, u32)>) {
+pub fn load_yields(pairs: Vec<(u32, u32, u32)>) {
     *YIELDS.lock().unwrap_or_else(|e| e.into_inner()) = pairs;
 }
 
@@ -739,6 +741,16 @@ pub fn sent_count() -> u32 {
     SENT.load(Ordering::Relaxed)
 }
 
+/// Invalidate queued work and any request still in preflight.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn cancel_pending() {
+    let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    *pending = None;
+    PENDING_FLAG.store(false, Ordering::Release);
+}
+
 /// Park one request for the game thread. Returns false if one is already waiting.
 pub fn request(r: PickupRequest) -> bool {
     let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -768,6 +780,16 @@ pub fn drop_stale(max_age: std::time::Duration) -> Option<PickupRequest> {
     }
 }
 
+fn take_pending(now: std::time::Instant) -> Option<(PickupRequest, u64)> {
+    let mut pending = PENDING.try_lock().ok()?;
+    PENDING_FLAG.store(false, Ordering::Release);
+    let (request, queued) = pending.take()?;
+    if now.saturating_duration_since(queued) > super::autogather::STALE_REQUEST {
+        return None;
+    }
+    Some((request, GENERATION.load(Ordering::Acquire)))
+}
+
 /// The sweep hook callback. Runs on the game thread once per audio emitter
 /// per frame, so the no-work path is one atomic load. Must never panic.
 ///
@@ -790,12 +812,7 @@ pub unsafe extern "system" fn on_sweep(this: usize, item: usize, _r8: usize, _r9
     if !PENDING_FLAG.load(Ordering::Acquire) {
         return;
     }
-    let req = {
-        let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-        PENDING_FLAG.store(false, Ordering::Release);
-        g.take().map(|(r, _)| r)
-    };
-    if let Some(r) = req {
+    if let Some((r, generation)) = take_pending(std::time::Instant::now()) {
         if r.mode == PickupMode::Skin {
             // **Before** the event goes out, not after. The grant runs on
             // another thread and its items have been seen arriving 1-3 ms after
@@ -821,13 +838,13 @@ pub unsafe extern "system" fn on_sweep(this: usize, item: usize, _r8: usize, _r9
         // SAFETY: `send_pickup` may only run on the game thread, which is
         // exactly where the `area_sweep` trampoline calls this callback from;
         // `r` is plain data the plugin thread parked and we took ownership of.
-        match unsafe { send_pickup(&r) } {
+        match unsafe { send_pickup(&r, generation) } {
             Ok(ev) => {
                 SENT.fetch_add(1, Ordering::Relaxed);
                 arm_recv_dump();
-                if r.mode == PickupMode::Gather {
-                    *LAST_SENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((r.record, std::time::Instant::now()));
-                }
+                *LAST_SENT.lock().unwrap_or_else(|e| e.into_inner()) = r.record_key
+                    .filter(|&key| key != 0 && r.mode == PickupMode::Gather)
+                    .map(|key| (key, std::time::Instant::now()));
                 let what = match r.mode {
                     PickupMode::Catch => "PushCharacterToInventory",
                     PickupMode::Skin => "ProcessLootingDeadDrop",
@@ -869,8 +886,26 @@ pub fn route_entry(queue: usize, route: u32) -> Result<Option<usize>, String> {
     Ok((entry != 0).then_some(entry as usize))
 }
 
+/// Resolve through the current manager. Cached addresses are comparisons only.
+fn current_actors(r: &PickupRequest, generation: u64) -> Result<(usize, usize), &'static str> {
+    use super::game;
+    let manager = actors::find_manager_current(&r.world).ok_or("world changed")?;
+    let player = actors::player_actor(manager).ok_or("player unavailable")?;
+    let container = safe::read_ptr(manager + actors::CONTAINER_OFF).ok_or("no actor container")?;
+    let (eid, target) = actors::eid_map(container).and_then(|map| map.at(r.index))
+        .ok_or("target slot gone")?;
+    if player != r.player_actor || actors::actor_eid(player) != Some(r.player_eid)
+        || game::player_route(player) != Some(r.route) || target != r.target_actor
+        || eid != r.target_eid || actors::actor_eid(target) != Some(eid)
+        || GENERATION.load(Ordering::Acquire) != generation {
+        return Err("pickup cancelled or actor identity changed");
+    }
+    Ok((player, target))
+}
+
 /// Build and enqueue one gather event. Game thread only.
-unsafe fn send_pickup(r: &PickupRequest) -> Result<usize, String> {
+unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<usize, String> {
+    let (player, target) = current_actors(r, generation)?;
     let api = API.get().ok_or("event api not resolved")?;
     // Three descriptors, three payload layouts: neither a catch nor a skinning
     // is a `PickUpItem` with a different mode byte, each is its own event
@@ -939,8 +974,8 @@ unsafe fn send_pickup(r: &PickupRequest) -> Result<usize, String> {
         // before this sweep. `Some(7)` cannot occur, because `Kind::Carcass`
         // requires type 3 or 6.
         PickupMode::Skin => {
-            match desert_core::creature::type_byte(r.target_actor) {
-                Some(ty) => creature_preflight(r.target_actor, ty)?,
+            match desert_core::creature::type_byte(target) {
+                Some(ty) => creature_preflight(target, ty)?,
                 None => return Err("carcass type byte unreadable (despawned?); skipped".into()),
             }
             // A body is held to the game's own corpse-loot gate, asked again
@@ -951,7 +986,7 @@ unsafe fn send_pickup(r: &PickupRequest) -> Result<usize, String> {
             // despawn in progress rather than anything about the body.
             // Carcasses are not asked (reason 2 above).
             if r.body {
-                match crate::looter::actors::corpse_owner(r.target_actor) {
+                match crate::looter::actors::corpse_owner(target) {
                     crate::looter::actors::Owner::Unowned => {}
                     crate::looter::actors::Owner::Id(id) => {
                         mark_owned(r.target_eid);
@@ -967,7 +1002,7 @@ unsafe fn send_pickup(r: &PickupRequest) -> Result<usize, String> {
             // SAFETY: `would_steal` requires the game thread, which
             // `send_pickup` itself requires and the sweep hook - its only
             // caller - provides.
-            match unsafe { would_steal(api, r.player_actor, r.target_actor) } {
+            match unsafe { would_steal(api, player, target) } {
                 Ok(false) => {}
                 Ok(true) => {
                     mark_owned(r.target_eid);
@@ -1006,6 +1041,7 @@ unsafe fn send_pickup(r: &PickupRequest) -> Result<usize, String> {
     // `EnqueueFn` describes.
     let enqueue: EnqueueFn = unsafe { core::mem::transmute(api.enqueue) };
 
+    if GENERATION.load(Ordering::Acquire) != generation { return Err("pickup cancelled".into()); }
     // SAFETY: the game's own static-init guard, argument-less and idempotent.
     // It reads thread-local state at gs:[0x58], so it runs here on the game
     // thread, exactly as the game's event builder calls it.
@@ -1021,30 +1057,34 @@ unsafe fn send_pickup(r: &PickupRequest) -> Result<usize, String> {
     if !safe::readable(buf, size) {
         return Err(format!("payload buffer 0x{buf:X} unreadable"));
     }
-    let ok = safe::write::<u32>(ev + 0x30, 1)
-        && safe::write::<u32>(ev + 0x40, 0)
-        && safe::write::<u64>(ev + 0x48, 0)
-        && safe::write::<u32>(ev + 0x50, r.player_eid)
-        && safe::write::<u32>(ev + 0x54, 0)
-        && safe::write::<u32>(ev + 0x58, r.route)
-        && safe::write::<u64>(ev + 0x60, desc.ptr as u64)
-        && safe::write::<u16>(ev + 0x68, desc.payload_size)
-        && safe::write::<u8>(ev + 0x78, 1);
-    let ok = ok
-        && match r.mode {
-            PickupMode::Catch => safe::write_into(buf, &catch_payload(desc.id, r.target_eid)),
-            PickupMode::Skin => safe::write_into(buf, &skin_payload(desc.id, r.target_eid)),
-            PickupMode::Gather | PickupMode::Item => {
-                match pickup_payload(desc.id, r.target_eid, r.mode) {
-                    Some(p) => safe::write_into(buf, &p),
-                    // Unreachable: `pickup_payload` refuses only `Catch` and
-                    // `Skin`, which the two arms above took. Treated as a
-                    // write failure rather than asserted, because this must
-                    // never panic.
-                    None => false,
+    // SAFETY: the allocator just supplied this private event and payload.
+    // Their checked sizes cover the fields below. Neither is queued yet.
+    let ok = unsafe {
+        let ok = safe::write::<u32>(ev + 0x30, 1)
+            && safe::write::<u32>(ev + 0x40, 0)
+            && safe::write::<u64>(ev + 0x48, 0)
+            && safe::write::<u32>(ev + 0x50, r.player_eid)
+            && safe::write::<u32>(ev + 0x54, 0)
+            && safe::write::<u32>(ev + 0x58, r.route)
+            && safe::write::<u64>(ev + 0x60, desc.ptr as u64)
+            && safe::write::<u16>(ev + 0x68, desc.payload_size)
+            && safe::write::<u8>(ev + 0x78, 1);
+        ok
+            && match r.mode {
+                PickupMode::Catch => safe::write_into(buf, &catch_payload(desc.id, r.target_eid)),
+                PickupMode::Skin => safe::write_into(buf, &skin_payload(desc.id, r.target_eid)),
+                PickupMode::Gather | PickupMode::Item => {
+                    match pickup_payload(desc.id, r.target_eid, r.mode) {
+                        Some(p) => safe::write_into(buf, &p),
+                        // Unreachable: `pickup_payload` refuses only `Catch` and
+                        // `Skin`, which the two arms above took. Treated as a
+                        // write failure rather than asserted, because this must
+                        // never panic.
+                        None => false,
+                    }
                 }
             }
-        };
+    };
     if !ok {
         // The event is the game's memory now; leaking one 0x80-byte object
         // beats calling a destructor we have not verified.
@@ -1337,5 +1377,57 @@ pub unsafe extern "system" fn on_enqueue(_queue: usize, ev: usize, desc: usize, 
             crate::log!("[record] cap of {RECORD_CAP} logged lines reached; stopping");
             log_census("CAPPED", census);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn queued_work_expires_and_requires_the_same_world_and_entities() {
+        // Owned buffers stand in for the manager and its one-slot actor map.
+        let mut player = [0u32; 64];
+        player[0x60 / 4] = 0xA000_0001;
+        player[0x58 / 4] = 42;
+        let mut target = [0u32; 64];
+        target[0x60 / 4] = 12;
+        let slot = [12usize << 32, target.as_ptr() as usize];
+        let values = [slot.as_ptr() as usize];
+        let mut container = [0usize; 32];
+        let map = actors::EIDMAP_OFF / 8;
+        container[map + 1] = 1 | (1 << 32);
+        container[map + 2] = values.as_ptr() as usize;
+        container[map + 3] = values.as_ptr() as usize;
+        let mut manager = [0usize; actors::MANAGER_SIZE / 8];
+        manager[actors::CONTAINER_OFF / 8] = container.as_ptr() as usize;
+        manager[actors::PLAYER_OFF / 8] = player.as_ptr() as usize;
+        let mut global = manager.as_ptr() as usize;
+        let r = PickupRequest {
+            world: super::super::game::World { manager_slot: (&raw mut global) as usize, manager: global },
+            index: 0, player_actor: player.as_ptr() as usize, target_actor: target.as_ptr() as usize,
+            player_eid: 0xA000_0001, target_eid: 12, route: 42, mode: PickupMode::Gather,
+            record_key: None, cat: 0, flag: 0, body: false,
+        };
+        assert!(request(r));
+        assert!(!request(r));
+        assert!(take_pending(Instant::now() + Duration::from_secs(3)).is_none());
+        assert!(request(r));
+        cancel_pending();
+        assert!(take_pending(Instant::now()).is_none());
+        assert!(request(r));
+        let (_, generation) = take_pending(Instant::now()).unwrap();
+        assert_eq!(current_actors(&r, generation), Ok((r.player_actor, r.target_actor)));
+        target[0x60 / 4] = 13;
+        assert!(current_actors(&r, generation).is_err());
+        target[0x60 / 4] = 12;
+        global = 0;
+        std::hint::black_box(&global);
+        assert!(current_actors(&r, generation).is_err());
+        global = r.world.manager;
+        cancel_pending();
+        assert!(current_actors(&r, generation).is_err());
+        std::hint::black_box((&player, &target, &slot, &values, &container, &manager, &global));
     }
 }

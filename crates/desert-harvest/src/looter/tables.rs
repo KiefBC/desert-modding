@@ -101,7 +101,7 @@ fn gimmick_slot() -> Option<usize> {
 /// Resolve both slots by content and log one line each, in the style of
 /// `game::resolve`'s `[sig]` lines. Called once at startup; a failure for one
 /// table leaves the other working.
-pub fn resolve_slots(m: &MainModule) {
+pub fn resolve_slots(m: &crate::module::ScanImage) {
     // Every slot comes out of one scan. Finding the getters and accessor
     // functions does not depend on which table is being asked about - the
     // name is consulted only afterwards - so a resolve per table searched the

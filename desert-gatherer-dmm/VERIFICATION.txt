@@ -1,8 +1,8 @@
 Automated package verification
 
 {
-  "game_build": "26949954",
-  "source_gimmickinfo_sha256": "f183a204838aa67ccc1fc31d3130314eed679ebba43f8999b96d99545755cc14",
+  "game_build": "27311695",
+  "source_gimmickinfo_sha256": "5e985d9af6cfb6a7e6113c83650b3387cc6d898b97dd9c4bdb22ce19855fffee",
   "module_count": 12,
   "categories": {
     "Foraging": {
@@ -32,7 +32,7 @@ Automated package verification
       "records": 97,
       "resource_outputs": 337,
       "scalar_patches": 674,
-      "simulated_patched_sha256": "61317cadaea22b25bd168af5a9955d0e33d54cca8aa22e3cedea52af8c5a4793",
+      "simulated_patched_sha256": "cf4aaa6fc3dbbf2c4e6dca5091a40813bf6fee632eac56643b2b35402e777c22",
       "result": "PASS"
     },
     {
@@ -40,7 +40,7 @@ Automated package verification
       "records": 97,
       "resource_outputs": 337,
       "scalar_patches": 674,
-      "simulated_patched_sha256": "039fdb2955e6d4701580f381595d2784a0c9dabbb2e9eb1504c367bbb78548ec",
+      "simulated_patched_sha256": "5e9c1cc1c194c19a4d835f9a483eec0cac3d0f60335e96306e2f171ff29039e3",
       "result": "PASS"
     },
     {
@@ -48,7 +48,7 @@ Automated package verification
       "records": 97,
       "resource_outputs": 337,
       "scalar_patches": 674,
-      "simulated_patched_sha256": "a9e6a707c7b369bcbcf89851672cd067be03252e5b377fbb96b82d7bbcacea56",
+      "simulated_patched_sha256": "5dd37d9d58d3c9218491fbf4998a315aa1cf0ef471de4b2387eff0db0e7e0865",
       "result": "PASS"
     },
     {
@@ -56,7 +56,7 @@ Automated package verification
       "records": 142,
       "resource_outputs": 142,
       "scalar_patches": 284,
-      "simulated_patched_sha256": "ffc1dfea621cb8894ed3b6236d0f41e05e8bc1f18adf146a4f4272f848e4561f",
+      "simulated_patched_sha256": "461f89f8766f05dd0786ee1054b73b325bfe5a877cb0e5d1d1257cd903ed5760",
       "result": "PASS"
     },
     {
@@ -64,7 +64,7 @@ Automated package verification
       "records": 142,
       "resource_outputs": 142,
       "scalar_patches": 284,
-      "simulated_patched_sha256": "943da678b2c47d6a1ee1ca503366320c84ec60295dab8778f84e72ea845548b3",
+      "simulated_patched_sha256": "564ec3863a7d7c321d705959fd8ca78673bf1a01fe613b2ac68bd9c8b63c7168",
       "result": "PASS"
     },
     {
@@ -72,7 +72,7 @@ Automated package verification
       "records": 142,
       "resource_outputs": 142,
       "scalar_patches": 284,
-      "simulated_patched_sha256": "05c84a0d30f9131723c0c6dc481db71a34316ced7c526f654376d83a255c89f6",
+      "simulated_patched_sha256": "cc6055f2e2a8417adb17ebb04b383783331a302f3a0ee681fe1523961543db2c",
       "result": "PASS"
     },
     {
@@ -80,7 +80,7 @@ Automated package verification
       "records": 36,
       "resource_outputs": 108,
       "scalar_patches": 216,
-      "simulated_patched_sha256": "77cb9dc806b3a47cbb92bae2ba39a66b112f863ac86cbfdb41bfd891df0a0051",
+      "simulated_patched_sha256": "52d4824418f1e8448e2c17539f7ab11e02235022c6dea0fc395d6d75662c3af8",
       "result": "PASS"
     },
     {
@@ -88,7 +88,7 @@ Automated package verification
       "records": 36,
       "resource_outputs": 108,
       "scalar_patches": 216,
-      "simulated_patched_sha256": "c9fed757252310babb725b0a4aad96a60339a9cae5f51bf0ea0f9f493faa1683",
+      "simulated_patched_sha256": "a3069fc1cda33a5930f25fcfc2126185e599a478015b9c7e91b75fd2797ddfff",
       "result": "PASS"
     },
     {
@@ -96,7 +96,7 @@ Automated package verification
       "records": 36,
       "resource_outputs": 108,
       "scalar_patches": 216,
-      "simulated_patched_sha256": "1eed90566ec7604b04ac38640fd33bb28d8d6c09e43b7bc08cc90490200ca82e",
+      "simulated_patched_sha256": "3551ef7f4ba745610975d9fdc4176d7e4bb7dbcb1f761dc39890673c0c64cb73",
       "result": "PASS"
     },
     {
@@ -104,7 +104,7 @@ Automated package verification
       "records": 16,
       "resource_outputs": 16,
       "scalar_patches": 32,
-      "simulated_patched_sha256": "eb3c42651353afc0191e89b673ffbaa63ad30455139fb3d344ed9c4001c3e801",
+      "simulated_patched_sha256": "dc641396353774a570c9bd18c1fe1d0200677120716c364aec68375d2183015a",
       "result": "PASS"
     },
     {
@@ -112,7 +112,7 @@ Automated package verification
       "records": 16,
       "resource_outputs": 16,
       "scalar_patches": 32,
-      "simulated_patched_sha256": "4ef2903a643cd1c745c136f469310ae2e2fa25474f8a0fb2380d4f5ab87f02a2",
+      "simulated_patched_sha256": "a5d7191d75987bd30f8e73e324b5a58a966a1ce62e737f2ac61f78d2f2b5e776",
       "result": "PASS"
     },
     {
@@ -120,7 +120,7 @@ Automated package verification
       "records": 16,
       "resource_outputs": 16,
       "scalar_patches": 32,
-      "simulated_patched_sha256": "54eab5064f8f1a2a9c2643f58e657c76d4a29d1e5d212734c7e28175a7ee653a",
+      "simulated_patched_sha256": "4408bfda6210d8120328fbd070652993e2f8da86265af5d792f10f3b8228a420",
       "result": "PASS"
     }
   ],
@@ -131,7 +131,7 @@ Automated package verification
       "Logging": 5
     },
     "scalar_patches": 500,
-    "simulated_patched_sha256": "4331fd4c4134528e6b7a0c6237de7172289cf9cf9965a2cc2f326c49ef36e62c",
+    "simulated_patched_sha256": "faa52a7f0257904756d1e71afd32d163044cdaeefe9bb1d9e333dcd388ffcc11",
     "result": "PASS"
   },
   "result": "PASS"

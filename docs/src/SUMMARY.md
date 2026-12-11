@@ -56,6 +56,8 @@
   - [2026-11-06 build 26480954 retarget](re/findings/2026-11-06-build-26480954-retarget.md)
   - [2026-11-13 build 26636972 retarget](re/findings/2026-11-13-build-26636972-retarget.md)
   - [2026-11-29 build 26949954 retarget](re/findings/2026-11-29-build-26949954-retarget.md)
+  - [2026-12-11 build 27311695 retarget](re/findings/2026-12-11-build-27311695-retarget.md)
+  - [2026-11-30 build 27031466 retarget](re/findings/2026-11-30-build-27031466-retarget.md)
 - [Archive](re/archive.md)
   - [2026-09-08 next session prompt](re/archive/2026-09-08-next-session-prompt.md)
   - [2026-09-13 next session prompts](re/archive/2026-09-13-next-session-prompts.md)

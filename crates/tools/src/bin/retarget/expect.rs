@@ -11,23 +11,23 @@
 /// side of the pin; `paths::CALIBRATED_BUILD` is the table side (the walk
 /// calibrations re-pinned from the extracted archive tables) and lags it
 /// until those have been re-derived.
-pub const BUILD: &str = "26949954";
+pub const BUILD: &str = "27311695";
 
 /// Getters: the getter prologue and bounds check whose call reaches a lazy
 /// accessor, one per accessor. On 26636972 the getter loaded the slot itself
 /// (`mov rcx,[rip+slot]; cmp r8d,[rcx+0x28]`, 159 getters, up to four per
 /// accessor, slot load to call `0x26..0x37`); through 26480954 the slot load
 /// (`mov rbx,[rip+slot]; cmp edx,[rbx+8]`) sat in the accessor's own function.
-pub const GETTERS: usize = 139;
+pub const GETTERS: usize = 141;
 pub const GETTER_REGS: &str = "mov ebp,edx; mov rsi,rcx";
 /// Getter start to the accessor call, as `(distance, getters)`.
-pub const GETTER_CALL_DISTS: &[(u32, usize)] = &[(0xC0, 1), (0xCA, 23), (0xCB, 115)];
+pub const GETTER_CALL_DISTS: &[(u32, usize)] = &[(0xC0, 1), (0xCA, 23), (0xCB, 117)];
 /// `mov rcx,[rip+slot]; call` pairs exe-wide (the vote's cost), and votes
 /// per getter by bucket (`census::Census::vote_buckets`).
-pub const CALLERS: usize = 25_489;
-pub const VOTE_BUCKETS: &[(usize, usize)] = &[(0, 3), (1, 2), (2, 31), (10, 56), (100, 42), (1000, 5)];
+pub const CALLERS: usize = 25_507;
+pub const VOTE_BUCKETS: &[(usize, usize)] = &[(0, 2), (1, 4), (2, 32), (10, 57), (100, 41), (1000, 5)];
 /// Accessors without a settled slot, by name.
-pub const NO_SLOT: &[&str] = &["KeyMap", "ValidScheduleAction", "gamebalanceinfo", "materialrelationinfo", "sheetmusicinfo"];
+pub const NO_SLOT: &[&str] = &["DyeingColorPalleteInfo", "GameBalanceGroup", "KeyMap", "ValidScheduleAction", "materialrelationinfo", "sheetmusicinfo"];
 /// The manager layout the getter bodies use, as
 /// `(count, entries, stride, object, getters)`: record count at +0x20, the
 /// entries at +0x18, 48-byte entries with the parsed object at +0x20;
@@ -36,17 +36,17 @@ pub const NO_SLOT: &[&str] = &["KeyMap", "ValidScheduleAction", "gamebalanceinfo
 /// and 32 with it at +0x10 (4). Through 26480954: count +0x08, an offsets
 /// table at +0x28 (8-byte entries, file offset at +4) and an object-pointer
 /// array at +0x58.
-pub const MANAGER_LAYOUTS: &[(u8, u8, u32, u8, usize)] = &[(0x20, 0x18, 48, 0x20, 138), (0x20, 0x18, 56, 0x28, 1)];
+pub const MANAGER_LAYOUTS: &[(u8, u8, u32, u8, usize)] = &[(0x20, 0x18, 48, 0x20, 140), (0x20, 0x18, 56, 0x28, 1)];
 
 /// Accessor sites per head encoding (`census::HEADS` order), and their sum.
 /// One per lazily loaded table; 151 on 26636972 (`131 + 20`), 149 through
 /// 25477059, 154 on 26345091..26480954.
-pub const HEAD_COUNTS: [usize; 2] = [122, 17];
-pub const SITES: usize = 139;
+pub const HEAD_COUNTS: [usize; 2] = [123, 18];
+pub const SITES: usize = 141;
 /// Head offset into the accessor function, as `(offset, accessors)`.
-pub const HEAD_OFFSETS: &[(u32, usize)] = &[(0x66, 1), (0x68, 22), (0x69, 69), (0x6A, 44), (0x6F, 2), (0x71, 1)];
+pub const HEAD_OFFSETS: &[(u32, usize)] = &[(0x68, 5), (0x69, 3), (0x9B, 1), (0x9D, 17), (0x9E, 66), (0x9F, 46), (0xA4, 2), (0xA6, 1)];
 /// Getters per accessor, as `(getters, accessors)`.
-pub const GETTERS_PER_SITE: &[(usize, usize)] = &[(1, 139)];
+pub const GETTERS_PER_SITE: &[(usize, usize)] = &[(1, 141)];
 
 /// Every tail is `lea rcx,[rbp+0x50]` on this build (`+0x40` on 26636972);
 /// none rejected. It was `lea rcx,[rsp+d8]` through 25477059 and `lea
@@ -59,8 +59,8 @@ pub const TAIL_CLASS: &str = "lea rcx,[rbp+d8]";
 /// head and from the accessor's call. Every site has one. On 26636972: 151,
 /// 6 with the 15-byte prologue, at 0x7A..0x7B; earlier: 153/151 on
 /// 26345091, 152/150 on 26356046, 154/152 on 26361232..26480954 at 0x74..0x7E.
-pub const LOADER_CALLS: usize = 139;
-pub const LOADER_CALLS_WITH_PREFIX: usize = 137;
+pub const LOADER_CALLS: usize = 141;
+pub const LOADER_CALLS_WITH_PREFIX: usize = 139;
 pub const LOADER_CALLS_WITH_PROLOGUE: usize = 4;
 pub const LOADER_PROLOGUES: &[(&str, usize)] = &[
     ("E9 jmp", 2),
@@ -70,25 +70,25 @@ pub const LOADER_PROLOGUES: &[(&str, usize)] = &[
     ("48 89 5C 24 10 4C 89 4C 24 20 44 88", 1),
     ("48 89 5C 24 10 4C 89 4C 24 20 44 89", 21),
     ("48 89 5C 24 10 4C 89 4C 24 20 55 56", 1),
-    ("48 89 5C 24 10 4C 89 4C 24 20 66 44", 106),
+    ("48 89 5C 24 10 4C 89 4C 24 20 66 44", 108),
 ];
-pub const LOADER_HEAD_DISTS: &[(u32, usize)] = &[(0x9A, 138), (0xA7, 1)];
+pub const LOADER_HEAD_DISTS: &[(u32, usize)] = &[(0x9A, 140), (0xA7, 1)];
 pub const LOADER_DIST: (u32, u32) = (0x88, 0x95);
 
-/// The `gimmickinfo` chain on 26949954. On 26636972 the getter was
+/// The `gimmickinfo` chain on 27311695. On 26636972 the getter was
 /// `+0x3dac70` with its slot load at `+0x3dac78` (slot `+0x7246398`), the
 /// accessor `+0x3e0cc0` with its head at `+0x3e0cf1`, loader call `+0x3e0d8c`
 /// and loader `+0x3dc7f0`; on 26480954 the accessor head was `+0x3de288`
 /// with its slot load at `+0x3de255` (slot `+0x71c10a8`), loader call
 /// `+0x3de324` and loader `+0x3d9280`.
-pub const GIMMICK_GETTER: u32 = 0x3ead20;
-pub const GIMMICK_GETTER_CALL: u32 = 0x3eadeb;
-pub const GIMMICK_SLOT: u32 = 0x73f2200;
-pub const GIMMICK_VOTES: usize = 1259;
-pub const GIMMICK_ACCESSOR_FN: u32 = 0x3ecff0;
-pub const GIMMICK_ACCESSOR: u32 = 0x3ed059;
-pub const GIMMICK_LOADER_CALL: u32 = 0x3ed101;
-pub const GIMMICK_LOADER: u32 = 0x3e7730;
+pub const GIMMICK_GETTER: u32 = 0x3f1730;
+pub const GIMMICK_GETTER_CALL: u32 = 0x3f17fb;
+pub const GIMMICK_SLOT: u32 = 0x70a70d8;
+pub const GIMMICK_VOTES: usize = 1278;
+pub const GIMMICK_ACCESSOR_FN: u32 = 0x3f3b00;
+pub const GIMMICK_ACCESSOR: u32 = 0x3f3b9e;
+pub const GIMMICK_LOADER_CALL: u32 = 0x3f3c46;
+pub const GIMMICK_LOADER: u32 = 0x3ee190;
 
 /// The stream layout the `gimmickinfo` accessor fills in before its loader
 /// call (`gimmick::StreamLayout::NEW`): buffer, size, cursor, rbp-relative,
@@ -98,7 +98,7 @@ pub const GIMMICK_LOADER: u32 = 0x3e7730;
 /// offsets were `(0x10, 0x18, 0x1c)`.
 pub const STREAM_LAYOUT: (u32, u32, u32) = (0x20, 0x28, 0x2c);
 /// Sites whose stream fill parses, to [`STREAM_LAYOUT`] with a register cursor.
-pub const STREAM_SITES: usize = 139;
+pub const STREAM_SITES: usize = 141;
 
 /// Every signature in `reference-signatures.txt`, by its `# name - ...`
 /// comment, and the RVA it hits on this build. `sigscan` prints FILE offsets;
@@ -109,28 +109,31 @@ pub const STREAM_SITES: usize = 139;
 /// 0x19399b0, 0x29ae283, 0x22da260, 0x22da580, 0x2ddcbd8, 0x2e25810,
 /// 0x116bfb0, 0x2a90efc and 0x2a90da6; on 26636972 0x165d9c0, 0x2a0f460,
 /// 0x3bd3faf, 0x2da26da, 0x199f370, 0x2a108b3, 0x234aba0, 0x234aec0,
-/// 0x2e43af8, 0x2e8cfc0, 0x11a43c0, 0x2af501a and 0x2af4ec5.
+/// 0x2e43af8, 0x2e8cfc0, 0x11a43c0, 0x2af501a and 0x2af4ec5; on 26949954
+/// 0x16e81b0, 0x2b38b00, 0x3d385df, 0x2ee4d39, 0x1a36070, 0x2b39f53,
+/// 0x241f550, 0x241f870, 0x2f8af58, 0x2fd5670, 0x121e290, 0x2c2350c and
+/// 0x2c233b6 (27311695 moved all but `item_log` down by 0xF0..0x110).
 pub const SIGNATURES: &[(&str, u32)] = &[
-    ("alloc_event", 0x16e81b0),
-    ("enqueue", 0x2b38b00),
-    ("area_sweep", 0x3d385df),
-    ("own_check_site", 0x2ee4d39),
-    ("get_pos", 0x1a36070),
-    ("desc_mask+queue", 0x2b39f53),
-    ("interaction fn", 0x241f550),
-    ("category fn", 0x241f870),
-    ("catch_count", 0x2f8af58),
-    ("loot_grant", 0x2fd5670),
-    ("item_log", 0x121e290),
-    ("banking_deferred_gate", 0x2c2350c),
-    ("banking_surplus_gate", 0x2c233b6),
+    ("alloc_event", 0x17137b0),
+    ("enqueue", 0x2b53a70),
+    ("area_sweep", 0x3d6362f),
+    ("own_check_site", 0x2f03b16),
+    ("get_pos", 0x1a62b40),
+    ("desc_mask+queue", 0x2b54ec3),
+    ("interaction fn", 0x243ba10),
+    ("category fn", 0x243bd30),
+    ("catch_count", 0x2fa7bd8),
+    ("loot_grant", 0x2ff1ff0),
+    ("item_log", 0x123e340),
+    ("banking_deferred_gate", 0x2c4104e),
+    ("banking_surplus_gate", 0x2c40f64),
 ];
 
 /// `static-info-names.txt` on this build: 217 on 26636972 (221 on
 /// 26345091..26480954, less the eight names of the five types 26636972
 /// removed, plus the four of the two it added), less the five names that
 /// occur nowhere in the 26949954 exe.
-pub const NAMES: usize = 212;
+pub const NAMES: usize = 213;
 /// Names that left the exe and must stay out of the list.
 pub const NAMES_GONE: &[&str] = &[
     "reviepointinfo",

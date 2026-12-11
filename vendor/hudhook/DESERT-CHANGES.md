@@ -291,3 +291,20 @@ The remaining off-thread reads (`wait_for_pipeline_idle` before this function,
 `update_display_size_after_swap_chain_change` after the trampoline) are now known to be genuinely
 off-thread and are the part of this that is still unsound; they race a `take` that, with this
 guard in place, only the present thread performs.
+
+## Audit follow-up for 27311695
+
+DX12 now returns setup failures through the builder and application result.
+A failed hook batch removes its own inactive targets. Activation failures
+attempt to disable the batch while keeping any in-flight trampolines alive.
+The other backends implement the updated constructor signature.
+
+A nonblocking mutex now protects the pipeline and render-loop cells during
+render, reset, resize and swap-chain callbacks. This covers the off-thread
+reads described above. A busy callback skips the overlay work. The present
+thread still validates the active context on the next frame.
+
+Window input passes UTF-16 units to ImGui and clears the pending surrogate
+on focus loss. Failed window registration, subclassing, missing COM outputs
+and missing diagnostic blobs propagate as errors. The shader error logger
+borrows COM-owned memory. The DXGI logger checks the copied message range.

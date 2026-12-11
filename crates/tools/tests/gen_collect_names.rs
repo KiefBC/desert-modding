@@ -18,7 +18,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_gen-collect-names");
 /// The water well's output list in the calibrated body (`table.rs`
 /// `CALIBRATION`'s second anchor): 3264834 on 26949954, 3379211 on 26636972,
 /// 3374134 on 26361232..26480954, 4382086 on 25477059.
-const WELL_LIST: usize = 3264834;
+const WELL_LIST: usize = 3264226;
 /// The four tables the generator reads.
 const TABLES: [&str; 4] = ["gimmickinfo", "iteminfo", "interactioninfo", "knowledgeinfo"];
 
@@ -82,7 +82,7 @@ fn the_archives_regenerate_collect_rs_byte_for_byte() {
     assert!(o.status.success(), "{}", stderr(&o));
     let stdout = String::from_utf8_lossy(&o.stdout);
     assert!(stdout.contains("source: the archives under"), "{stdout}");
-    assert!(stdout.contains("calibrated: 14218 records, 581 lists, 904 blocks"), "{stdout}");
+    assert!(stdout.contains("calibrated: 14222 records, 581 lists, 904 blocks"), "{stdout}");
     assert_eq!(fs::read_to_string(&out).unwrap(), committed_collect_rs());
 }
 

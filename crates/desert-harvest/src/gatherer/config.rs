@@ -48,7 +48,6 @@
 //! to do it. They moved here from `[Dispatch]` in 0.16.0, and
 //! `crate::migrate::move_drop_keys` carries an older ini's values across.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use desert_core::collect::Family;
 use desert_core::creature::CatchClass;
@@ -216,156 +215,8 @@ impl Config {
     }
 }
 
-/// Lock-free mirror of [`Config`] the hook reads on every record load.
-///
-/// The overlay subsystem edits the `[Harvest]` section of `DesertTooling.ini`
-/// beside the game exe while it runs; the harvest thread notices (see
-/// `crate::entry`'s reload loop), re-parses with `crate::config::parse` and calls
-/// [`LiveConfig::publish`]. The hook itself
-/// never touches a `Mutex` or does file I/O - it only ever loads these
-/// atomics, so a config change is visible to the very next record the loader
-/// hands us, with no allocation and nothing that can block a game thread.
-///
-/// `Ordering::Relaxed` throughout: nothing here synchronises with any other
-/// memory access, so there is no ordering to preserve, only the eventual
-/// visibility of a new value. A reader that sees, say, a new multiplier
-/// alongside a still-old `Enabled` for one call is at most one record behind;
-/// it settles on the next.
-pub struct LiveConfig {
-    enabled: AtomicBool,
-    dry_run: AtomicBool,
-    debug: AtomicBool,
-    dump_table: AtomicBool,
-    foraging: AtomicU32,
-    logging: AtomicU32,
-    mining: AtomicU32,
-    ore: AtomicU32,
-    money: AtomicU32,
-    bugs: AtomicU32,
-    fish: AtomicU32,
-    critters: AtomicU32,
-    pouches: AtomicU32,
-    breakables: AtomicU32,
-}
-
-impl LiveConfig {
-    /// Starts equal to `Config::default()` so a hook installed before the
-    /// first `publish` behaves exactly like the pre-live-reload plugin.
-    pub const fn new() -> Self {
-        LiveConfig {
-            enabled: AtomicBool::new(true),
-            dry_run: AtomicBool::new(false),
-            debug: AtomicBool::new(false),
-            dump_table: AtomicBool::new(false),
-            foraging: AtomicU32::new(1),
-            logging: AtomicU32::new(1),
-            mining: AtomicU32::new(1),
-            ore: AtomicU32::new(1),
-            money: AtomicU32::new(1),
-            bugs: AtomicU32::new(1),
-            fish: AtomicU32::new(1),
-            critters: AtomicU32::new(1),
-            pouches: AtomicU32::new(1),
-            breakables: AtomicU32::new(1),
-        }
-    }
-
-    /// Publish a freshly parsed config for the hook to pick up. Called from
-    /// the plugin's main thread only (startup, and once per detected ini
-    /// change); the hook only ever reads.
-    pub fn publish(&self, cfg: &Config) {
-        self.enabled.store(cfg.enabled, Ordering::Relaxed);
-        self.dry_run.store(cfg.dry_run, Ordering::Relaxed);
-        self.debug.store(cfg.debug, Ordering::Relaxed);
-        self.dump_table.store(cfg.dump_table, Ordering::Relaxed);
-        self.foraging.store(cfg.foraging, Ordering::Relaxed);
-        self.logging.store(cfg.logging, Ordering::Relaxed);
-        self.mining.store(cfg.mining, Ordering::Relaxed);
-        self.ore.store(cfg.ore, Ordering::Relaxed);
-        self.money.store(cfg.money, Ordering::Relaxed);
-        self.bugs.store(cfg.bugs, Ordering::Relaxed);
-        self.fish.store(cfg.fish, Ordering::Relaxed);
-        self.critters.store(cfg.critters, Ordering::Relaxed);
-        self.pouches.store(cfg.pouches, Ordering::Relaxed);
-        self.breakables.store(cfg.breakables, Ordering::Relaxed);
-    }
-
-    /// Snapshot the live values as a plain `Config`, e.g. for a log line.
-    pub fn load(&self) -> Config {
-        Config {
-            enabled: self.enabled.load(Ordering::Relaxed),
-            dry_run: self.dry_run.load(Ordering::Relaxed),
-            debug: self.debug.load(Ordering::Relaxed),
-            dump_table: self.dump_table.load(Ordering::Relaxed),
-            foraging: self.foraging.load(Ordering::Relaxed),
-            logging: self.logging.load(Ordering::Relaxed),
-            mining: self.mining.load(Ordering::Relaxed),
-            ore: self.ore.load(Ordering::Relaxed),
-            money: self.money.load(Ordering::Relaxed),
-            bugs: self.bugs.load(Ordering::Relaxed),
-            fish: self.fish.load(Ordering::Relaxed),
-            critters: self.critters.load(Ordering::Relaxed),
-            pouches: self.pouches.load(Ordering::Relaxed),
-            breakables: self.breakables.load(Ordering::Relaxed),
-        }
-    }
-
-    /// Master switch. `false` means the hook reads as usual and writes
-    /// nothing, and `hook::reapply` puts the loaded records back to vanilla.
-    pub fn enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
-    }
-
-    /// `true` = the hook logs the edits it would make and writes nothing.
-    pub fn dry_run(&self) -> bool {
-        self.dry_run.load(Ordering::Relaxed)
-    }
-
-    /// `true` = also log non-gather records, capped by the hook.
-    pub fn debug(&self) -> bool {
-        self.debug.load(Ordering::Relaxed)
-    }
-
-    /// `true` = copy the table body on the loader's first call, if `DryRun`
-    /// is on too. Read by the hook exactly once, inside its first-call block,
-    /// so it costs the per-record path nothing at all.
-    pub fn dump_table(&self) -> bool {
-        self.dump_table.load(Ordering::Relaxed)
-    }
-
-    /// The live multiplier for a gather family. Safe to call from the hook on
-    /// every record: one atomic load, no allocation, no lock.
-    pub fn multiplier(&self, family: Family) -> u32 {
-        match family {
-            Family::Foraging => self.foraging.load(Ordering::Relaxed),
-            Family::Logging => self.logging.load(Ordering::Relaxed),
-            Family::Mining => self.mining.load(Ordering::Relaxed),
-            Family::Ore => self.ore.load(Ordering::Relaxed),
-            Family::Money => self.money.load(Ordering::Relaxed),
-        }
-    }
-
-    /// The live multiplier for a creature caught by hand. Read from the catch
-    /// hook on the game thread, once per catch: one atomic load, no
-    /// allocation, no lock, so an ini change lands on the very next catch
-    /// with no re-apply pass of any kind.
-    pub fn catch_multiplier(&self, class: CatchClass) -> u32 {
-        match class {
-            CatchClass::Bug => self.bugs.load(Ordering::Relaxed),
-            CatchClass::Fish => self.fish.load(Ordering::Relaxed),
-            CatchClass::Critter => self.critters.load(Ordering::Relaxed),
-        }
-    }
-}
-
-impl Default for LiveConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The live, hot-reloadable config the hook reads. Published by the plugin's
-/// main thread (startup, and its ~1s ini-reload loop); read only by the hook.
+/// Each callback reads an entire revision with a nonblocking try_load.
+pub type LiveConfig = desert_core::live::LiveConfig<Config>;
 pub static LIVE: LiveConfig = LiveConfig::new();
 
 // ---------------------------------------------------------------------------
@@ -423,7 +274,7 @@ pub(crate) fn fields() -> Vec<Field> {
                 "DryRun",
                 "Dry run",
                 Kind::Bool { default: d.dry_run },
-                "Yield multipliers only: log what the gather-record, catch-count, pouch and breakable edits would be and write nothing to the game. Auto-loot is not affected.",
+                "Yield multipliers only. Preview gathering, catches, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent.",
             ),
         ),
         Field {
@@ -563,7 +414,7 @@ mod tests {
     use super::*;
 
     // The parse tests live with the root parser in `crate::config`; what is
-    // left here is the config's own defaults and the lock-free mirror the hook
+    // left here is the config's own defaults and the settings snapshot the hook
     // reads.
 
     #[test]
@@ -586,15 +437,15 @@ mod tests {
     fn live_config_starts_equal_to_default() {
         let live = LiveConfig::new();
         assert_eq!(live.load(), Config::default());
-        assert!(live.enabled());
-        assert!(!live.dry_run());
-        assert!(!live.debug());
-        assert!(!live.dump_table());
+        assert!(live.load().enabled);
+        assert!(!live.load().dry_run);
+        assert!(!live.load().debug);
+        assert!(!live.load().dump_table);
         for f in [Family::Foraging, Family::Logging, Family::Mining, Family::Ore, Family::Money] {
-            assert_eq!(live.multiplier(f), 1);
+            assert_eq!(live.load().multiplier(f), 1);
         }
         for k in [CatchClass::Bug, CatchClass::Fish, CatchClass::Critter] {
-            assert_eq!(live.catch_multiplier(k), 1);
+            assert_eq!(live.load().catch_multiplier(k), 1);
         }
     }
 
@@ -609,18 +460,18 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
         live.publish(&cfg);
         assert_eq!(live.load(), cfg);
-        assert!(!live.enabled());
-        assert!(live.dry_run());
-        assert!(live.debug());
-        assert!(live.dump_table());
-        assert_eq!(live.multiplier(Family::Foraging), 10);
-        assert_eq!(live.multiplier(Family::Logging), 2);
-        assert_eq!(live.multiplier(Family::Mining), 5);
-        assert_eq!(live.multiplier(Family::Ore), 100);
-        assert_eq!(live.multiplier(Family::Money), 7);
-        assert_eq!(live.catch_multiplier(CatchClass::Bug), 4);
-        assert_eq!(live.catch_multiplier(CatchClass::Fish), 9);
-        assert_eq!(live.catch_multiplier(CatchClass::Critter), 6);
+        assert!(!live.load().enabled);
+        assert!(live.load().dry_run);
+        assert!(live.load().debug);
+        assert!(live.load().dump_table);
+        assert_eq!(live.load().multiplier(Family::Foraging), 10);
+        assert_eq!(live.load().multiplier(Family::Logging), 2);
+        assert_eq!(live.load().multiplier(Family::Mining), 5);
+        assert_eq!(live.load().multiplier(Family::Ore), 100);
+        assert_eq!(live.load().multiplier(Family::Money), 7);
+        assert_eq!(live.load().catch_multiplier(CatchClass::Bug), 4);
+        assert_eq!(live.load().catch_multiplier(CatchClass::Fish), 9);
+        assert_eq!(live.load().catch_multiplier(CatchClass::Critter), 6);
         assert_eq!((live.load().pouches, live.load().breakables), (3, 8));
     }
 
@@ -653,9 +504,9 @@ mod tests {
             foraging: 50,
             ..Config::default()
         });
-        assert!(!live.enabled());
-        assert!(live.dump_table());
-        assert_eq!(live.multiplier(Family::Foraging), 50);
+        assert!(!live.load().enabled);
+        assert!(live.load().dump_table);
+        assert_eq!(live.load().multiplier(Family::Foraging), 50);
 
         // A later publish fully replaces the previous snapshot, which is what
         // the reload loop relies on: every field in the new ini wins, not

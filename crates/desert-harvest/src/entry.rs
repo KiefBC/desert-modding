@@ -20,7 +20,6 @@ use crate::looter::entry::{
     resolve_event_api, save_yields, tid_now,
 };
 use crate::looter::{events, game, hunting, itemlog, logfilter};
-use crate::module::MainModule;
 
 /// How often this thread stats `DesertTooling.ini` for a modified time
 /// change. The overlay's edit is expected to be picked up within about a
@@ -41,11 +40,7 @@ fn ini_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
 /// file in place is not caught half way. The caller keeps the config it
 /// already has and tries the same file again on the next poll.
 fn read_config(path: &std::path::Path) -> Option<(std::time::SystemTime, Config, Vec<String>)> {
-    let before = ini_mtime(path)?;
-    let text = std::fs::read_to_string(path).ok()?;
-    if text.trim().is_empty() || ini_mtime(path)? != before {
-        return None;
-    }
+    let (before, text) = desert_core::ini::read_stable(path).ok()?;
     let (cfg, warnings) = config::parse(&text);
     Some((before, cfg, warnings))
 }
@@ -113,7 +108,7 @@ fn publish_drop_levers(cfg: &gatherer::config::Config) {
 ///
 /// Nothing may be inserted ahead of the two yield-hook installs below beyond
 /// reading the ini: there is no boot grace for them.
-pub fn start() {
+pub fn start(module: crate::module::ScanImage) {
     crate::log!(
         "Desert Harvest {} starting, {} gather records known, settings from [{}]",
         crate::VERSION,
@@ -143,14 +138,10 @@ pub fn start() {
     gatherer::config::LIVE.publish(&cfg.gatherer);
     publish_drop_levers(&cfg.gatherer);
     events::set_log_received(cfg.enabled() && cfg.looter.log_received);
-    hunting::set_multiplier(if cfg.enabled() { cfg.looter.hunting } else { 1 });
+    hunting::set_multiplier(if cfg.enabled() && !cfg.gatherer.dry_run { cfg.looter.hunting } else { 1 });
     logfilter::LIVE.publish(&cfg.looter);
 
-    // Once for both halves; `events::set_module` still wants its own copy below.
-    let Some(module) = MainModule::locate() else {
-        crate::log!("could not locate the main module; giving up");
-        return;
-    };
+
     crate::log!("[module] base=0x{:X} size=0x{:X}", module.base, module.size);
 
     // The yield hooks first. The catch hook is independent of the loader
@@ -180,7 +171,14 @@ pub fn start() {
         anchors.actor_manager_vtables.len(),
         t0.elapsed().as_secs_f64() * 1000.0
     );
-    let hooked = install_sweep_hook(&module, &anchors);
+    // Type metadata is fixed for the lifetime of this module. Without a
+    // unique manager vtable no amount of polling globals can find the world.
+    // Keep the independent table hooks, recorder and item log available.
+    let world_supported = anchors.actor_manager_vtables.len() == 1;
+    if !world_supported {
+        crate::log!("[world] No unique ClientActorManager type. Auto-loot, auto-gather and player coordinates unavailable.");
+    }
+    let hooked = world_supported && install_sweep_hook(&module, &anchors);
     let recorder = install_enqueue_hook(&module, &anchors);
     // The Hunting multiplier's hook, installed regardless of what the key is
     // set to: the callback reads the live value on every grant.
@@ -189,10 +187,9 @@ pub fn start() {
     // `LootLogMinTier`, which the callback reads live; 0 is the vanilla log.
     // Its quest map is built later, by `itemlog::tick` in the loop below.
     itemlog::install(&module, &anchors);
-    let api_ok = resolve_event_api(&module, &anchors);
-    if let Some(m2) = MainModule::locate() {
-        events::set_module(m2);
-    }
+    let api_ok = world_supported && resolve_event_api(&module, &anchors);
+    let module = module.into_module();
+    events::set_module(module.clone());
     if cfg.enabled() {
         // The "hooks are in" acknowledgement. Not sounded when the ini says
         // harvest is off; nothing will happen until it says 1.
@@ -246,15 +243,16 @@ pub fn start() {
                     // of the file this thread watches. Identical text also
                     // means identical warnings, already logged.
                     if new_cfg != cfg {
+                        events::cancel_pending();
                         let old = std::mem::replace(&mut cfg, new_cfg);
                         for w in warnings {
                             crate::log!("[ini] {w}");
                         }
                         crate::log!("[ini] reloaded: {}", config::ini_summary(&cfg));
+                        hunting::set_multiplier(if cfg.enabled() && !cfg.gatherer.dry_run { cfg.looter.hunting } else { 1 });
                         if old.looter != cfg.looter {
                             let (o, n) = (&old.looter, &cfg.looter);
                             events::set_log_received(n.enabled && n.log_received);
-                            hunting::set_multiplier(if n.enabled { n.hunting } else { 1 });
                             logfilter::LIVE.publish(n);
                             auto.apply(n);
                             // Rebuilt only when the binding actually moved: a
@@ -324,7 +322,11 @@ pub fn start() {
         // because somebody switched auto-gathering off would be reporting on
         // this subsystem rather than on the player. Finding the world is the
         // same work either way and it is done once.
-        if world.is_none() && std::time::Instant::now() >= next_world_try {
+        if world.as_ref().is_some_and(|w| crate::looter::actors::find_manager_current(w).is_none()) {
+            events::cancel_pending();
+            world = None;
+        }
+        if world_supported && world.is_none() && std::time::Instant::now() >= next_world_try {
             world = game::find_world(&module, &anchors);
             if world.is_none() {
                 next_world_try = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -400,6 +402,7 @@ pub fn start() {
                     game::survey(&module, w, l.scan_range, l.survey_lines as usize, l.debug);
                     crate::log!("[survey] done in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
                 }
+                None if !world_supported => crate::log!("[survey] unavailable without a unique actor manager type"),
                 None => crate::log!("[survey] actor manager not found yet (retrying every 3 s)"),
             }
         }

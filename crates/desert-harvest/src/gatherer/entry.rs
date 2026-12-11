@@ -10,7 +10,7 @@
 use crate::gatherer::config::{self, Config};
 use crate::gatherer::{dump, hook};
 use crate::gimmick;
-use crate::module::MainModule;
+use crate::module::ScanImage;
 use crate::{log, safe};
 
 /// Seconds between two counter summaries in the log, and only when a
@@ -85,7 +85,7 @@ pub(crate) fn write_pending_dump() {
 /// The stream layout comes off the same sites, so it costs no second scan:
 /// the accessor that names `gimmickinfo` is also the code that fills the
 /// stream the hook reads ([`gimmick::AccessorSites::stream_fill`]).
-fn resolve_loader(module: &MainModule) -> Option<(usize, Result<gimmick::StreamFill, String>)> {
+fn resolve_loader(module: &ScanImage) -> Option<(usize, Result<gimmick::StreamFill, String>)> {
     let img = module.bytes();
     let found = |sites: gimmick::AccessorSites| {
         sites
@@ -111,7 +111,7 @@ fn resolve_loader(module: &MainModule) -> Option<(usize, Result<gimmick::StreamF
 /// Find the loader, check its prologue really is the `LOADER_STOLEN` bytes
 /// we are about to overwrite, and patch it. A refusal here is a plugin that does
 /// nothing; a wrong patch is a crash, so every doubt means refusing.
-pub(crate) fn install_loader_hook(module: &MainModule) -> bool {
+pub(crate) fn install_loader_hook(module: &ScanImage) -> bool {
     let Some((target, stream)) = resolve_loader(module) else {
         return false;
     };

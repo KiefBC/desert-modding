@@ -102,19 +102,17 @@ test-win:
 
 # The #[ignore]d tests against the real CrimsonDesert.exe: signatures, vtable, record loader. Run after a game update.
 test-game:
-    {{nix}} cargo test --release --target {{native}} -p desert-harvest --test game_exe -- --ignored --nocapture
-    {{nix}} cargo test --release --target {{native}} -p desert-core -- --ignored --nocapture
-    {{nix}} cargo test --release --target {{native}} -p desert-dispatch --test banking_real -- --ignored --nocapture
-    {{nix}} cargo test --release --target {{native}} -p desert-dispatch --test patch_real -- --ignored --nocapture
+    CD_REQUIRE_TABLES=1 {{nix}} cargo test --release --target {{native}} --no-fail-fast -p desert-core -p desert-harvest -p desert-dispatch -- --ignored --nocapture
 
 # Clippy on both targets; any warning fails.
 clippy:
     {{nix}} cargo clippy --release --all-targets -- -D warnings
     {{nix}} cargo clippy --release --all-targets --target {{native}} -- -D warnings
 
-# Check Cargo.lock against the RustSec advisory database.
+# Check the plugin and host tools lockfiles against the RustSec advisory database.
 audit:
     {{nix}} cargo audit
+    {{nix}} cargo audit --file crates/tools/Cargo.lock
 
 # Everything a commit should pass: clippy, tests, audit, doc versions, imports.
 ci: clippy test tools-check audit check-versions check-imports

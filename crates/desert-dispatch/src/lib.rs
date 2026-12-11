@@ -37,8 +37,8 @@
 //! * **The live path, [`apply`]'s `Ctx::put`**: into the parsed objects of
 //!   records loaded right now, when a lever moves mid-session - the same
 //!   fields at their parsed offsets (`node::parsed`), from the vanilla the
-//!   hooks remembered ([`remember`]). Under `DryRun=1` or `Enabled=0` it is
-//!   handed vanilla levers, so it writes the remembered vanilla back.
+//!   hooks remembered ([`remember`]). Preview skips live writes. Outside
+//!   preview, disabling the subsystem restores remembered vanilla values.
 //!
 //! The live path also stamps manager entries' expiry before it writes
 //! (`desert_core::manager::pin`), so the game cannot free an object

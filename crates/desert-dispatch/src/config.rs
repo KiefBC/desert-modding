@@ -23,7 +23,6 @@
 //! it is where `Enabled=0` is turned into "every lever at vanilla" so that
 //! reverting is the same code path as applying rather than a special case.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use desert_core::ini::{self, Line};
 use desert_core::schema::{Field, Kind, Section, Tab};
@@ -448,118 +447,8 @@ pub fn derived_min_operators(vanilla: u32, cur: u32) -> bool {
 // The live mirror
 // ---------------------------------------------------------------------------
 
-/// Lock-free mirror of [`Config`], published by this subsystem's thread after
-/// every ini change it detects.
-///
-/// The same shape `desert_harvest::gatherer::config::LiveConfig` has, and
-/// for the same reason since 26949954: the loader hooks (`crate::hook`) run
-/// on game threads and read their levers, `Enabled` and `DryRun` from here,
-/// never from the file, and only ever read.
-///
-/// `Ordering::Relaxed` throughout, for the same reason: nothing here
-/// synchronises with any other memory access, only the eventual visibility of
-/// a new value.
-pub struct LiveConfig {
-    enabled: AtomicBool,
-    log_records: AtomicBool,
-    max_lines: AtomicU32,
-    debug: AtomicBool,
-    dump_raw: AtomicBool,
-    dump_rewards: AtomicBool,
-    dump_buffs: AtomicBool,
-    speed: AtomicU32,
-    rewards: AtomicU32,
-    no_skill_requirement: AtomicBool,
-    any_operator_count: AtomicBool,
-    dry_run: AtomicBool,
-}
-
-impl LiveConfig {
-    /// Starts equal to `Config::default()`, so a reader that runs before the
-    /// first `publish` sees the shipped defaults rather than zeroes.
-    pub const fn new() -> Self {
-        LiveConfig {
-            enabled: AtomicBool::new(true),
-            log_records: AtomicBool::new(true),
-            max_lines: AtomicU32::new(4000),
-            debug: AtomicBool::new(false),
-            dump_raw: AtomicBool::new(false),
-            dump_rewards: AtomicBool::new(true),
-            dump_buffs: AtomicBool::new(false),
-            speed: AtomicU32::new(1),
-            rewards: AtomicU32::new(1),
-            no_skill_requirement: AtomicBool::new(false),
-            any_operator_count: AtomicBool::new(false),
-            dry_run: AtomicBool::new(false),
-        }
-    }
-
-    /// Publish a freshly parsed config. Called from this subsystem's thread
-    /// only, at startup and once per detected change of its own section.
-    pub fn publish(&self, cfg: &Config) {
-        self.enabled.store(cfg.enabled, Ordering::Relaxed);
-        self.log_records.store(cfg.log_records, Ordering::Relaxed);
-        self.max_lines.store(cfg.max_lines, Ordering::Relaxed);
-        self.debug.store(cfg.debug, Ordering::Relaxed);
-        self.dump_raw.store(cfg.dump_raw, Ordering::Relaxed);
-        self.dump_rewards.store(cfg.dump_rewards, Ordering::Relaxed);
-        self.dump_buffs.store(cfg.dump_buffs, Ordering::Relaxed);
-        self.speed.store(cfg.speed, Ordering::Relaxed);
-        self.rewards.store(cfg.rewards, Ordering::Relaxed);
-        self.no_skill_requirement.store(cfg.no_skill_requirement, Ordering::Relaxed);
-        self.any_operator_count.store(cfg.any_operator_count, Ordering::Relaxed);
-        self.dry_run.store(cfg.dry_run, Ordering::Relaxed);
-    }
-
-    /// Snapshot the live values as a plain [`Config`].
-    pub fn load(&self) -> Config {
-        Config {
-            enabled: self.enabled.load(Ordering::Relaxed),
-            log_records: self.log_records.load(Ordering::Relaxed),
-            max_lines: self.max_lines.load(Ordering::Relaxed),
-            debug: self.debug.load(Ordering::Relaxed),
-            dump_raw: self.dump_raw.load(Ordering::Relaxed),
-            dump_rewards: self.dump_rewards.load(Ordering::Relaxed),
-            dump_buffs: self.dump_buffs.load(Ordering::Relaxed),
-            speed: self.speed.load(Ordering::Relaxed),
-            rewards: self.rewards.load(Ordering::Relaxed),
-            no_skill_requirement: self.no_skill_requirement.load(Ordering::Relaxed),
-            any_operator_count: self.any_operator_count.load(Ordering::Relaxed),
-            dry_run: self.dry_run.load(Ordering::Relaxed),
-        }
-    }
-
-    /// The levers a pass should run with right now. See [`Config::levers`].
-    pub fn levers(&self) -> Levers {
-        self.load().levers()
-    }
-
-    /// The dropset-row levers a pass should run with right now, and whether
-    /// it is dry: this section's `Enabled` and what `[Harvest]` last
-    /// published. See [`drop_levers_from`].
-    pub fn drop_levers(&self) -> (DropLevers, bool) {
-        drop_levers_from(self.enabled.load(Ordering::Relaxed), desert_core::drop_levers::load())
-    }
-
-    /// `true` = log every change and write nothing.
-    pub fn dry_run(&self) -> bool {
-        self.dry_run.load(Ordering::Relaxed)
-    }
-
-    /// `[Dispatch] Enabled`: the one atomic the loader hooks read before
-    /// anything else, and return on when it is `false`.
-    pub fn enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
-    }
-}
-
-impl Default for LiveConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The live config this subsystem is running on.
+/// Each callback reads an entire revision with a nonblocking try_load.
+pub type LiveConfig = desert_core::live::LiveConfig<Config>;
 pub static LIVE: LiveConfig = LiveConfig::new();
 
 // ---------------------------------------------------------------------------
@@ -729,7 +618,7 @@ pub fn schema() -> Section {
                     "DryRun",
                     "Dry run",
                     Kind::Bool { default: d.dry_run },
-                    "Show, do not touch. Every change the settings on the Dispatch tab ask for is logged and nothing is written to the game.",
+                    "Preview missions and rewards. Loaded records keep their current values until preview ends or the game reloads them. Pouches and Breakables follow Harvest preview.",
                 ),
             ),
             on(
@@ -1291,11 +1180,11 @@ mod tests {
         };
         live.publish(&cfg);
         assert_eq!(live.load(), cfg);
-        assert_eq!(live.levers(), cfg.levers());
-        assert!(live.dry_run());
+        assert_eq!(live.load().levers(), cfg.levers());
+        assert!(live.load().dry_run);
         // And the master switch reaches the levers through the mirror too.
         live.publish(&Config { enabled: false, ..cfg });
-        assert_eq!(live.levers(), Levers::VANILLA);
+        assert_eq!(live.load().levers(), Levers::VANILLA);
     }
 
     #[test]

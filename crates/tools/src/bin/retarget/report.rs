@@ -21,7 +21,8 @@ use crate::{census, peinfo, triage, Exe};
 /// disagree on a slot and no table name has two, every getter reads the
 /// record count and the entries pointer at the same manager offsets (the entry
 /// stride is per table), every name a site passes is in the list, and the
-/// appmanifest build is the pinned one. A loader target without the 12-byte
+/// appmanifest build is the pinned one. Also require the actor manager's
+/// exact type name. The real-exe test separately checks the vtable chain. A loader target without the 12-byte
 /// prologue elsewhere is not a failure: most loaders open with a different
 /// spill sequence on 26949954 (and on every build some tables call a loader of
 /// another shape), and the plugin only hooks the `gimmickinfo` one. Nor is a
@@ -165,6 +166,14 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
         .site_named("gimmickinfo")
         .is_some_and(|g| g.slot().is_some() && g.loader.as_ref().is_some_and(|l| l.prologue_ok));
     let mut why = Vec::new();
+    // A diagnostic string such as ClientActorManager::onLogoutActor_Detail
+    // survives in 27311695 even though the actual type descriptor is absent.
+    let actor_type = desert_tools::pattern::Pattern::literal(b".?AVClientActorManager@pa@@\0");
+    let actor_hits = actor_type.find_all_overlapping(&exe.image).len();
+    writeln!(out, "| ClientActorManager RTTI | `looter/game.rs`, `game_exe.rs` | {actor_hits} exact type name(s) |")?;
+    if actor_hits != 1 {
+        why.push(format!("expected one ClientActorManager RTTI name for auto-loot, found {actor_hits}"));
+    }
     if !dead.is_empty() {
         why.push(format!("{} signature(s) not exactly once", dead.len()));
     }

@@ -343,7 +343,18 @@ pub fn imgui_wnd_proc_impl<T: RenderEngine>(
             let y = hiwordi(lparam as u32) as f32;
             io.add_mouse_pos_event([x, y]);
         },
-        WM_CHAR => io.add_input_character(char::from_u32(wparam as u32).unwrap()),
+        WM_KILLFOCUS => {
+            // SAFETY: same active context as WM_CHAR. Discard a pending high
+            // surrogate so it cannot combine with input from a later focus.
+            unsafe { (*(io as *mut Io).cast::<imgui::sys::ImGuiIO>()).InputQueueSurrogate = 0 };
+        },
+        WM_CHAR => {
+            if let Ok(unit) = u16::try_from(wparam) {
+                // SAFETY: Io is the repr(C) wrapper for this context's ImGuiIO.
+                // Win32 delivers UTF-16 units, including isolated surrogates.
+                unsafe { imgui::sys::ImGuiIO_AddInputCharacterUTF16((io as *mut Io).cast(), unit) };
+            }
+        },
         WM_SIZE => {
             pipeline.resize(loword(lparam as u32) as u32, hiword(lparam as u32) as u32);
         },

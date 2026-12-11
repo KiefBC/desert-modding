@@ -142,7 +142,7 @@ fn the_pack_zip_has_the_layout_dmm_needs() {
     let mut zip = zip::ZipArchive::new(file).unwrap();
 
     let names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
         .collect();
     // Flat, manifest first: DMM reads a pack's title and description only when
     // dmm_pack.json is at the zip ROOT, so a wrapper folder would leave the
@@ -163,7 +163,7 @@ fn the_pack_zip_has_the_layout_dmm_needs() {
             (t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()),
             (2020, 1, 1, 0, 0, 0),
             "{} carries a stamp that is not DIST_EPOCH",
-            entry.name()
+            entry.name().unwrap()
         );
         // 0o644, as `install -m 644` gave every staged file. The umask must
         // not reach the archive.
@@ -171,7 +171,7 @@ fn the_pack_zip_has_the_layout_dmm_needs() {
             entry.unix_mode().map(|m| m & 0o777),
             Some(0o644),
             "{} has the wrong mode",
-            entry.name()
+            entry.name().unwrap()
         );
     }
 }
@@ -254,7 +254,7 @@ fn the_plugin_zip_is_flat_and_carries_the_whole_install() {
 
     let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
     let names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
         .collect();
     // FLAT and in this order: extracting straight into bin64 must leave the
     // .asi next to winmm.dll with nothing to move afterwards, and DMM accepts

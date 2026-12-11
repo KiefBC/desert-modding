@@ -158,7 +158,7 @@ pub fn listing(path: &Path) -> Result<String> {
             t.year(),
             t.hour(),
             t.minute(),
-            entry.name()
+            entry.name()?
         ));
         total += entry.size();
     }

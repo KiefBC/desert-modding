@@ -182,7 +182,7 @@ impl Anchors {
 }
 
 /// Scan the main module for everything we know how to find, logging as we go.
-pub fn resolve(m: &MainModule) -> Anchors {
+pub fn resolve(m: &crate::module::ScanImage) -> Anchors {
     let img = m.bytes();
     let mut a = Anchors::default();
     // The signatures above are built in and all parse; a typo in one is a
@@ -233,6 +233,7 @@ pub fn resolve(m: &MainModule) -> Anchors {
     a
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct World {
     pub manager_slot: usize,
     pub manager: usize,
@@ -389,7 +390,7 @@ pub fn category_text(m: &MainModule, actor: usize) -> String {
 /// Log everything within `range` metres of the player, classified the way
 /// the reference mod does it. Read-only. Debug=1 adds the structural dumps.
 pub fn survey(m: &MainModule, w: &World, range: f32, max_lines: usize, debug: bool) {
-    let manager = actors::find_manager_current(w).unwrap_or(w.manager);
+    let Some(manager) = actors::find_manager_current(w) else { return };
     let Some(c) = crate::safe::read_ptr(manager + actors::CONTAINER_OFF) else {
         crate::log!("[survey] container pointer unreadable");
         return;
@@ -597,7 +598,7 @@ pub fn survey(m: &MainModule, w: &World, range: f32, max_lines: usize, debug: bo
 /// One-off structural dump: what the manager points at, and every global
 /// object the exe knows by class. Read-only.
 pub fn census(m: &MainModule, w: &World) {
-    let manager = actors::find_manager_current(w).unwrap_or(w.manager);
+    let Some(manager) = actors::find_manager_current(w) else { return };
     crate::log!("[census] manager 0x{manager:X} fields with RTTI targets:");
     for (off, p, class) in actors::object_fields(m, manager, actors::MANAGER_SIZE) {
         crate::log!("[census]   manager+0x{off:03X} -> 0x{p:X} {class}");
@@ -654,7 +655,7 @@ fn dump_map(m: &MainModule, label: &str, base: usize) {
 
 /// Raw structural dump of the container and manager map/list structures.
 pub fn dump_maps(m: &MainModule, w: &World) {
-    let manager = actors::find_manager_current(w).unwrap_or(w.manager);
+    let Some(manager) = actors::find_manager_current(w) else { return };
     if let Some(c) = crate::safe::read_ptr(manager + actors::CONTAINER_OFF) {
         dump_map(m, "ctr+0x08", c + 0x08);
         let mut off = 0x88;
@@ -1085,7 +1086,8 @@ pub struct Scene {
     pub player_eid: u32,
     pub route: u32,
     pub ppos: Vec3,
-    pub entries: Vec<(u32, usize)>,
+    pub world: World,
+    pub entries: Vec<(usize, u32, usize)>,
     /// None when the inventory could not be read this tick.
     pub tabs: Option<Vec<actors::InventoryTab>>,
 }
@@ -1096,13 +1098,13 @@ pub fn tabs_summary(tabs: &[actors::InventoryTab]) -> String {
 
 impl Scene {
     pub fn actor(&self, eid: u32) -> Option<usize> {
-        self.entries.iter().find(|(e, _)| *e == eid).map(|(_, a)| *a)
+        self.entries.iter().find(|(_, e, _)| *e == eid).map(|(_, _, a)| *a)
     }
 }
 
 pub fn scene(m: &MainModule, w: &World) -> Result<Scene, String> {
     let _ = m;
-    let manager = actors::find_manager_current(w).unwrap_or(w.manager);
+    let manager = actors::find_manager_current(w).ok_or("actor manager changed")?;
     let c = crate::safe::read_ptr(manager + actors::CONTAINER_OFF).ok_or("container pointer unreadable")?;
     let map = actors::eid_map(c).ok_or("eid map rejected")?;
     let player = actors::player_actor(manager).ok_or("player actor not at manager+0x50")?;
@@ -1110,7 +1112,7 @@ pub fn scene(m: &MainModule, w: &World) -> Result<Scene, String> {
     let route = player_route(player).ok_or("player+0x58 unreadable")?;
     let ppos = actors::actor_position(player).ok_or("player position unreadable")?;
     let tabs = actors::inventory_tabs(player);
-    Ok(Scene { player, player_eid, route, ppos, entries: map.entries(), tabs })
+    Ok(Scene { player, player_eid, route, ppos, world: *w, entries: map.indexed().collect(), tabs })
 }
 
 /// One bit per [`actors::interaction_category`] value (256 of them in four
@@ -1268,7 +1270,7 @@ pub fn nearest_gather(
     let mut family_off_seen = 0usize;
     // (dist, eid, actor, pos, kind) for every gather-record node in range.
     let mut nodes: Vec<(f32, u32, usize, Vec3, actors::Kind)> = Vec::new();
-    for &(eid, a) in &sc.entries {
+    for &(_, eid, a) in &sc.entries {
         if a == sc.player {
             continue;
         }

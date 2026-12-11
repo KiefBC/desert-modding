@@ -1,8 +1,15 @@
 # Desert Tooling
 
-**Version 0.17.0**, for Crimson Desert Enhanced, Steam build **26949954**.
+**Version 0.17.2**, for Crimson Desert Enhanced, Steam build **27311695**.
 [Changelog](CHANGELOG.md) · [versioning](../VERSIONING.md).
 
+> **Build 27311695 is a test build.** Auto-loot, auto-gather and the player
+> coordinate readout are unavailable. The game no longer exposes the type
+> information used to identify the actor manager. The gathering yield and
+> dispatch table readers have been updated. On 2026-12-11 the game reached
+> its menu, 197 gather records were patched under the installed settings
+> and all 939 missions passed the layout checks. Gameplay is unverified.
+>
 > **0.17.0 was seen working in game on 2026-11-29, in part.** It was
 > re-targeted to build 26949954 offline, against the new exe and the new
 > archives. Its first launch that day changed nothing (the game still reads its
@@ -425,7 +432,7 @@ and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
 | `SurveyLines` | 200 | how many actor lines one F11 prints; gather nodes and items come first, and the survey says how many it cut |
 | `LogReceived` | 0 | 1 = log every item the game hands you as `[recv] item <key> x<count>`, plugin-caused or not (capped at 500 a session); for measuring yields. Coin props are not logged: measure money with the bag line of two F11 surveys |
 | `KeyToggle`, `KeyScan`, `KeyGather`, `KeyRecord` | F10, F11, F9, F7 | see the key names below |
-| `DryRun` | 0 | 1 = log every yield change that would be made and write nothing; for troubleshooting and after game updates. The yield multipliers only: auto-loot still runs |
+| `DryRun` | 0 | 1 previews yields, catches, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent. |
 | `DumpTable` | 0 | Not tried on build 26949954. With `DryRun=1` it writes the game's vanilla gimmickinfo table body to `DesertTooling.gimmickinfo.bin` beside the log (about 17 MB on this build), once per session, when the game reads the table at launch; without `DryRun=1` it is ignored. On 26949954 the game was seen to still read the whole table at launch (2026-11-29), which is what the copy needs, so it should work as before; the startup line says `[ini] DumpTable=1 with DryRun=1: the table body is copied when the game loads it at boot (not tried on this build; ...)`. If the first load the plugin sees holds a single record instead, it writes nothing and says so in one `[dump] table NOT dumped: ...` line. A diagnostic; `just extract-tables` reads the same bytes out of the game's archives |
 | `Foraging` | 1 | multiplier for plants and crops, and for the water drawn from a water well, 1..100 |
 | `Logging` | 1 | multiplier for firewood, 1..100 |
@@ -499,7 +506,7 @@ turning you away.
 | `Rewards` | `1` | multiply how much of each item a mission pays, 1..100. Both ends of every reward range are scaled, so 2-3 becomes 6-9 at x3. Reaches rewards already waiting to be paid |
 | `LogRecords` | `1` | `1` = one line per mission in the log, the first time the game loads it |
 | `MaxLines` | `4000` | ceiling on the lines one census pass (every 2 s) writes, 0..20000; what is cut prints on a later pass. The summaries are never capped, and hitting it never stops a change being made |
-| `DryRun` | `0` | `1` = log every change that would be made and write nothing |
+| `DryRun` | `0` | `1` previews missions and rewards. Already loaded records keep their current values until preview ends or the game reloads them. |
 | `Debug` | `0` | `1` = print the loader hooks' `[hook] stat` counters every time they move, rather than at most once a minute |
 | `DumpRaw` | `0` | accepted and does nothing since 0.17.0. Through 0.16.2 it logged each mission's parsed bytes as hex; the hooks now read the record from disk and walk it field by field instead |
 | `DumpRewards` | `1` | `1` = also dump the reward rows the missions name. A diagnostic only: `Rewards` reads and edits those rows either way |

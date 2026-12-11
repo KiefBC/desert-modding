@@ -1,16 +1,16 @@
 {
   "name": "Logging - 5X",
-  "version": "1.8",
+  "version": "1.10",
   "author": "KiefBC",
   "description": "Multiplies logging node minimum and maximum yields by 5. Select no more than one Logging rate in DMM.",
   "game": "Crimson Desert Enhanced",
-  "game_build": "26949954",
+  "game_build": "27311695",
   "multiplier": 5,
   "category": "Logging",
   "allow_partial_apply": true,
   "modinfo": {
     "name": "Logging - 5X",
-    "version": "1.8",
+    "version": "1.10",
     "author": "KiefBC",
     "description": "5x yields for logging nodes.",
     "allow_partial_apply": true
@@ -25,7 +25,7 @@
       "game_file": "gamedata/gimmickinfo.pabgb",
       "changes": [
         {
-          "offset": 9769939,
+          "offset": 9763674,
           "record_key": 1003241,
           "record_rel_offset": 1768,
           "record_name": "firewood_0001_index01",
@@ -34,7 +34,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9769947,
+          "offset": 9763682,
           "record_key": 1003241,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index01",
@@ -43,7 +43,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9772119,
+          "offset": 9765853,
           "record_key": 1006736,
           "record_rel_offset": 1773,
           "record_name": "firewood_0001_index01_Fine",
@@ -52,7 +52,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9772127,
+          "offset": 9765861,
           "record_key": 1006736,
           "record_rel_offset": 1781,
           "record_name": "firewood_0001_index01_Fine",
@@ -61,7 +61,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9774302,
+          "offset": 9768035,
           "record_key": 1006737,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index01_Premium",
@@ -70,7 +70,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9774310,
+          "offset": 9768043,
           "record_key": 1006737,
           "record_rel_offset": 1784,
           "record_name": "firewood_0001_index01_Premium",
@@ -79,7 +79,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9776469,
+          "offset": 9770201,
           "record_key": 1002971,
           "record_rel_offset": 1760,
           "record_name": "firewood_0001",
@@ -88,7 +88,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9776477,
+          "offset": 9770209,
           "record_key": 1002971,
           "record_rel_offset": 1768,
           "record_name": "firewood_0001",
@@ -97,7 +97,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9778641,
+          "offset": 9772372,
           "record_key": 1006738,
           "record_rel_offset": 1765,
           "record_name": "firewood_0001_Fine",
@@ -106,7 +106,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9778649,
+          "offset": 9772380,
           "record_key": 1006738,
           "record_rel_offset": 1773,
           "record_name": "firewood_0001_Fine",
@@ -115,7 +115,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9780816,
+          "offset": 9774546,
           "record_key": 1006739,
           "record_rel_offset": 1768,
           "record_name": "firewood_0001_Premium",
@@ -124,7 +124,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9780824,
+          "offset": 9774554,
           "record_key": 1006739,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_Premium",
@@ -133,7 +133,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9782991,
+          "offset": 9776720,
           "record_key": 1003243,
           "record_rel_offset": 1768,
           "record_name": "firewood_0001_index03",
@@ -142,7 +142,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9782999,
+          "offset": 9776728,
           "record_key": 1003243,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index03",
@@ -151,7 +151,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9785171,
+          "offset": 9778899,
           "record_key": 1006740,
           "record_rel_offset": 1773,
           "record_name": "firewood_0001_index03_Fine",
@@ -160,7 +160,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9785179,
+          "offset": 9778907,
           "record_key": 1006740,
           "record_rel_offset": 1781,
           "record_name": "firewood_0001_index03_Fine",
@@ -169,7 +169,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9787354,
+          "offset": 9781081,
           "record_key": 1006741,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index03_Premium",
@@ -178,7 +178,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9787362,
+          "offset": 9781089,
           "record_key": 1006741,
           "record_rel_offset": 1784,
           "record_name": "firewood_0001_index03_Premium",
@@ -187,7 +187,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9789529,
+          "offset": 9783255,
           "record_key": 1010009,
           "record_rel_offset": 1768,
           "record_name": "firewood_0001_index04",
@@ -196,7 +196,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9789537,
+          "offset": 9783263,
           "record_key": 1010009,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index04",
@@ -205,7 +205,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9791709,
+          "offset": 9785434,
           "record_key": 1010010,
           "record_rel_offset": 1773,
           "record_name": "firewood_0001_index04_Fine",
@@ -214,7 +214,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9791717,
+          "offset": 9785442,
           "record_key": 1010010,
           "record_rel_offset": 1781,
           "record_name": "firewood_0001_index04_Fine",
@@ -223,7 +223,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9793892,
+          "offset": 9787616,
           "record_key": 1010011,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index04_Premium",
@@ -232,7 +232,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9793900,
+          "offset": 9787624,
           "record_key": 1010011,
           "record_rel_offset": 1784,
           "record_name": "firewood_0001_index04_Premium",
@@ -241,7 +241,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9796067,
+          "offset": 9789790,
           "record_key": 1010268,
           "record_rel_offset": 1768,
           "record_name": "firewood_0001_index05",
@@ -250,7 +250,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9796075,
+          "offset": 9789798,
           "record_key": 1010268,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index05",
@@ -259,7 +259,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9798247,
+          "offset": 9791969,
           "record_key": 1010269,
           "record_rel_offset": 1773,
           "record_name": "firewood_0001_index05_Fine",
@@ -268,7 +268,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9798255,
+          "offset": 9791977,
           "record_key": 1010269,
           "record_rel_offset": 1781,
           "record_name": "firewood_0001_index05_Fine",
@@ -277,7 +277,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9800430,
+          "offset": 9794151,
           "record_key": 1010270,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index05_Premium",
@@ -286,7 +286,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9800438,
+          "offset": 9794159,
           "record_key": 1010270,
           "record_rel_offset": 1784,
           "record_name": "firewood_0001_index05_Premium",
@@ -295,7 +295,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9802605,
+          "offset": 9796325,
           "record_key": 1010271,
           "record_rel_offset": 1768,
           "record_name": "firewood_0001_index06",
@@ -304,7 +304,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9802613,
+          "offset": 9796333,
           "record_key": 1010271,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index06",
@@ -313,7 +313,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9804785,
+          "offset": 9798504,
           "record_key": 1010272,
           "record_rel_offset": 1773,
           "record_name": "firewood_0001_index06_Fine",
@@ -322,7 +322,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9804793,
+          "offset": 9798512,
           "record_key": 1010272,
           "record_rel_offset": 1781,
           "record_name": "firewood_0001_index06_Fine",
@@ -331,7 +331,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9806968,
+          "offset": 9800686,
           "record_key": 1010273,
           "record_rel_offset": 1776,
           "record_name": "firewood_0001_index06_Premium",
@@ -340,7 +340,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9806976,
+          "offset": 9800694,
           "record_key": 1010273,
           "record_rel_offset": 1784,
           "record_name": "firewood_0001_index06_Premium",
@@ -349,7 +349,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9809140,
+          "offset": 9802857,
           "record_key": 1003242,
           "record_rel_offset": 1765,
           "record_name": "firewood_0001_index02",
@@ -358,7 +358,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9809148,
+          "offset": 9802865,
           "record_key": 1003242,
           "record_rel_offset": 1773,
           "record_name": "firewood_0001_index02",
@@ -367,7 +367,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9811317,
+          "offset": 9805033,
           "record_key": 1006742,
           "record_rel_offset": 1770,
           "record_name": "firewood_0001_index02_Fine",
@@ -376,7 +376,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9811325,
+          "offset": 9805041,
           "record_key": 1006742,
           "record_rel_offset": 1778,
           "record_name": "firewood_0001_index02_Fine",
@@ -385,7 +385,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9813497,
+          "offset": 9807212,
           "record_key": 1006743,
           "record_rel_offset": 1773,
           "record_name": "firewood_0001_index02_Premium",
@@ -394,7 +394,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9813505,
+          "offset": 9807220,
           "record_key": 1006743,
           "record_rel_offset": 1781,
           "record_name": "firewood_0001_index02_Premium",
@@ -403,7 +403,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9815677,
+          "offset": 9809391,
           "record_key": 1010558,
           "record_rel_offset": 1773,
           "record_name": "gimmick_wood_firewood_0001",
@@ -412,7 +412,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9815685,
+          "offset": 9809399,
           "record_key": 1010558,
           "record_rel_offset": 1781,
           "record_name": "gimmick_wood_firewood_0001",
@@ -421,7 +421,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9818765,
+          "offset": 9812478,
           "record_key": 1003244,
           "record_rel_offset": 1778,
           "record_name": "firewood_0002",
@@ -430,7 +430,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9818773,
+          "offset": 9812486,
           "record_key": 1003244,
           "record_rel_offset": 1786,
           "record_name": "firewood_0002",
@@ -439,7 +439,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9820993,
+          "offset": 9814705,
           "record_key": 1006744,
           "record_rel_offset": 1821,
           "record_name": "firewood_0002_Fine",
@@ -448,7 +448,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9821001,
+          "offset": 9814713,
           "record_key": 1006744,
           "record_rel_offset": 1829,
           "record_name": "firewood_0002_Fine",
@@ -457,7 +457,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9823224,
+          "offset": 9816935,
           "record_key": 1006745,
           "record_rel_offset": 1824,
           "record_name": "firewood_0002_Premium",
@@ -466,7 +466,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9823232,
+          "offset": 9816943,
           "record_key": 1006745,
           "record_rel_offset": 1832,
           "record_name": "firewood_0002_Premium",
@@ -475,7 +475,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9825417,
+          "offset": 9819127,
           "record_key": 1003245,
           "record_rel_offset": 1786,
           "record_name": "firewood_0002_index01",
@@ -484,7 +484,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9825425,
+          "offset": 9819135,
           "record_key": 1003245,
           "record_rel_offset": 1794,
           "record_name": "firewood_0002_index01",
@@ -493,7 +493,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9827615,
+          "offset": 9821324,
           "record_key": 1006746,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index01_Fine",
@@ -502,7 +502,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9827623,
+          "offset": 9821332,
           "record_key": 1006746,
           "record_rel_offset": 1799,
           "record_name": "firewood_0002_index01_Fine",
@@ -511,7 +511,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9829816,
+          "offset": 9823524,
           "record_key": 1006747,
           "record_rel_offset": 1794,
           "record_name": "firewood_0002_index01_Premium",
@@ -520,7 +520,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9829824,
+          "offset": 9823532,
           "record_key": 1006747,
           "record_rel_offset": 1802,
           "record_name": "firewood_0002_index01_Premium",
@@ -529,7 +529,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9832001,
+          "offset": 9825708,
           "record_key": 1003247,
           "record_rel_offset": 1778,
           "record_name": "firewood_0003",
@@ -538,7 +538,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9832009,
+          "offset": 9825716,
           "record_key": 1003247,
           "record_rel_offset": 1786,
           "record_name": "firewood_0003",
@@ -547,7 +547,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9834191,
+          "offset": 9827897,
           "record_key": 1006748,
           "record_rel_offset": 1783,
           "record_name": "firewood_0003_Fine",
@@ -556,7 +556,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9834199,
+          "offset": 9827905,
           "record_key": 1006748,
           "record_rel_offset": 1791,
           "record_name": "firewood_0003_Fine",
@@ -565,7 +565,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9836384,
+          "offset": 9830089,
           "record_key": 1006749,
           "record_rel_offset": 1786,
           "record_name": "firewood_0003_Premium",
@@ -574,7 +574,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9836392,
+          "offset": 9830097,
           "record_key": 1006749,
           "record_rel_offset": 1794,
           "record_name": "firewood_0003_Premium",
@@ -583,7 +583,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9838577,
+          "offset": 9832281,
           "record_key": 1003248,
           "record_rel_offset": 1786,
           "record_name": "firewood_0003_index01",
@@ -592,7 +592,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9838585,
+          "offset": 9832289,
           "record_key": 1003248,
           "record_rel_offset": 1794,
           "record_name": "firewood_0003_index01",
@@ -601,7 +601,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9840775,
+          "offset": 9834478,
           "record_key": 1006750,
           "record_rel_offset": 1791,
           "record_name": "firewood_0003_index01_Fine",
@@ -610,7 +610,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9840783,
+          "offset": 9834486,
           "record_key": 1006750,
           "record_rel_offset": 1799,
           "record_name": "firewood_0003_index01_Fine",
@@ -619,7 +619,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9842976,
+          "offset": 9836678,
           "record_key": 1006751,
           "record_rel_offset": 1794,
           "record_name": "firewood_0003_index01_Premium",
@@ -628,7 +628,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9842984,
+          "offset": 9836686,
           "record_key": 1006751,
           "record_rel_offset": 1802,
           "record_name": "firewood_0003_index01_Premium",
@@ -637,7 +637,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9845161,
+          "offset": 9838862,
           "record_key": 1003206,
           "record_rel_offset": 1778,
           "record_name": "firewood_1002",
@@ -646,7 +646,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9845169,
+          "offset": 9838870,
           "record_key": 1003206,
           "record_rel_offset": 1786,
           "record_name": "firewood_1002",
@@ -655,7 +655,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9847351,
+          "offset": 9841051,
           "record_key": 1006752,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_Fine",
@@ -664,7 +664,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9847359,
+          "offset": 9841059,
           "record_key": 1006752,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_Fine",
@@ -673,7 +673,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9849544,
+          "offset": 9843243,
           "record_key": 1006753,
           "record_rel_offset": 1786,
           "record_name": "firewood_1002_Premium",
@@ -682,7 +682,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9849552,
+          "offset": 9843251,
           "record_key": 1006753,
           "record_rel_offset": 1794,
           "record_name": "firewood_1002_Premium",
@@ -691,7 +691,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9851734,
+          "offset": 9845432,
           "record_key": 1003250,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_index01",
@@ -700,7 +700,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9851742,
+          "offset": 9845440,
           "record_key": 1003250,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index01",
@@ -709,7 +709,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9853929,
+          "offset": 9847626,
           "record_key": 1006754,
           "record_rel_offset": 1788,
           "record_name": "firewood_1002_index01_Fine",
@@ -718,7 +718,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9853937,
+          "offset": 9847634,
           "record_key": 1006754,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index01_Fine",
@@ -727,7 +727,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9856127,
+          "offset": 9849823,
           "record_key": 1006755,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index01_Premium",
@@ -736,7 +736,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9856135,
+          "offset": 9849831,
           "record_key": 1006755,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index01_Premium",
@@ -745,7 +745,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9858317,
+          "offset": 9852012,
           "record_key": 1003251,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_index02",
@@ -754,7 +754,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9858325,
+          "offset": 9852020,
           "record_key": 1003251,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index02",
@@ -763,7 +763,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9860512,
+          "offset": 9854206,
           "record_key": 1006756,
           "record_rel_offset": 1788,
           "record_name": "firewood_1002_index02_Fine",
@@ -772,7 +772,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9860520,
+          "offset": 9854214,
           "record_key": 1006756,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index02_Fine",
@@ -781,7 +781,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9862710,
+          "offset": 9856403,
           "record_key": 1006757,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index02_Premium",
@@ -790,7 +790,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9862718,
+          "offset": 9856411,
           "record_key": 1006757,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index02_Premium",
@@ -799,7 +799,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9864913,
+          "offset": 9858605,
           "record_key": 1009163,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index03",
@@ -808,7 +808,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9864921,
+          "offset": 9858613,
           "record_key": 1009163,
           "record_rel_offset": 1804,
           "record_name": "firewood_1002_index03",
@@ -817,7 +817,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9867121,
+          "offset": 9860812,
           "record_key": 1006758,
           "record_rel_offset": 1801,
           "record_name": "firewood_1002_index03_Fine",
@@ -826,7 +826,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9867129,
+          "offset": 9860820,
           "record_key": 1006758,
           "record_rel_offset": 1809,
           "record_name": "firewood_1002_index03_Fine",
@@ -835,7 +835,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9869332,
+          "offset": 9863022,
           "record_key": 1006759,
           "record_rel_offset": 1804,
           "record_name": "firewood_1002_index03_Premium",
@@ -844,7 +844,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9869340,
+          "offset": 9863030,
           "record_key": 1006759,
           "record_rel_offset": 1812,
           "record_name": "firewood_1002_index03_Premium",
@@ -853,7 +853,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9871525,
+          "offset": 9865214,
           "record_key": 1007827,
           "record_rel_offset": 1786,
           "record_name": "firewood_1002_index04",
@@ -862,7 +862,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9871533,
+          "offset": 9865222,
           "record_key": 1007827,
           "record_rel_offset": 1794,
           "record_name": "firewood_1002_index04",
@@ -871,7 +871,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9873723,
+          "offset": 9867411,
           "record_key": 1007828,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index04_Fine",
@@ -880,7 +880,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9873731,
+          "offset": 9867419,
           "record_key": 1007828,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index04_Fine",
@@ -889,7 +889,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9875924,
+          "offset": 9869611,
           "record_key": 1007829,
           "record_rel_offset": 1794,
           "record_name": "firewood_1002_index04_Premium",
@@ -898,7 +898,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9875932,
+          "offset": 9869619,
           "record_key": 1007829,
           "record_rel_offset": 1802,
           "record_name": "firewood_1002_index04_Premium",
@@ -907,7 +907,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9878114,
+          "offset": 9871800,
           "record_key": 1010012,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_index05",
@@ -916,7 +916,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9878122,
+          "offset": 9871808,
           "record_key": 1010012,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index05",
@@ -925,7 +925,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9880309,
+          "offset": 9873994,
           "record_key": 1010013,
           "record_rel_offset": 1788,
           "record_name": "firewood_1002_index05_Fine",
@@ -934,7 +934,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9880317,
+          "offset": 9874002,
           "record_key": 1010013,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index05_Fine",
@@ -943,7 +943,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9882507,
+          "offset": 9876191,
           "record_key": 1010014,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index05_Premium",
@@ -952,7 +952,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9882515,
+          "offset": 9876199,
           "record_key": 1010014,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index05_Premium",
@@ -961,7 +961,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9884697,
+          "offset": 9878380,
           "record_key": 1010068,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_index06",
@@ -970,7 +970,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9884705,
+          "offset": 9878388,
           "record_key": 1010068,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index06",
@@ -979,7 +979,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9886892,
+          "offset": 9880574,
           "record_key": 1010069,
           "record_rel_offset": 1788,
           "record_name": "firewood_1002_index06_Fine",
@@ -988,7 +988,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9886900,
+          "offset": 9880582,
           "record_key": 1010069,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index06_Fine",
@@ -997,7 +997,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9889090,
+          "offset": 9882771,
           "record_key": 1010070,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index06_Premium",
@@ -1006,7 +1006,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9889098,
+          "offset": 9882779,
           "record_key": 1010070,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index06_Premium",
@@ -1015,7 +1015,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9891280,
+          "offset": 9884960,
           "record_key": 1010071,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_index07",
@@ -1024,7 +1024,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9891288,
+          "offset": 9884968,
           "record_key": 1010071,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index07",
@@ -1033,7 +1033,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9893475,
+          "offset": 9887154,
           "record_key": 1010072,
           "record_rel_offset": 1788,
           "record_name": "firewood_1002_index07_Fine",
@@ -1042,7 +1042,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9893483,
+          "offset": 9887162,
           "record_key": 1010072,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index07_Fine",
@@ -1051,7 +1051,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9895673,
+          "offset": 9889351,
           "record_key": 1010073,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index07_Premium",
@@ -1060,7 +1060,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9895681,
+          "offset": 9889359,
           "record_key": 1010073,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index07_Premium",
@@ -1069,7 +1069,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9897863,
+          "offset": 9891540,
           "record_key": 1010074,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_index08",
@@ -1078,7 +1078,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9897871,
+          "offset": 9891548,
           "record_key": 1010074,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index08",
@@ -1087,7 +1087,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9900058,
+          "offset": 9893734,
           "record_key": 1010075,
           "record_rel_offset": 1788,
           "record_name": "firewood_1002_index08_Fine",
@@ -1096,7 +1096,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9900066,
+          "offset": 9893742,
           "record_key": 1010075,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index08_Fine",
@@ -1105,7 +1105,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9902256,
+          "offset": 9895931,
           "record_key": 1010076,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index08_Premium",
@@ -1114,7 +1114,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9902264,
+          "offset": 9895939,
           "record_key": 1010076,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index08_Premium",
@@ -1123,7 +1123,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9904446,
+          "offset": 9898120,
           "record_key": 1010274,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_index09",
@@ -1132,7 +1132,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9904454,
+          "offset": 9898128,
           "record_key": 1010274,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index09",
@@ -1141,7 +1141,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9906641,
+          "offset": 9900314,
           "record_key": 1010275,
           "record_rel_offset": 1788,
           "record_name": "firewood_1002_index09_Fine",
@@ -1150,7 +1150,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9906649,
+          "offset": 9900322,
           "record_key": 1010275,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index09_Fine",
@@ -1159,7 +1159,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9908839,
+          "offset": 9902511,
           "record_key": 1010276,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index09_Premium",
@@ -1168,7 +1168,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9908847,
+          "offset": 9902519,
           "record_key": 1010276,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index09_Premium",
@@ -1177,7 +1177,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9911029,
+          "offset": 9904700,
           "record_key": 1010277,
           "record_rel_offset": 1783,
           "record_name": "firewood_1002_index10",
@@ -1186,7 +1186,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9911037,
+          "offset": 9904708,
           "record_key": 1010277,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index10",
@@ -1195,7 +1195,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9913224,
+          "offset": 9906894,
           "record_key": 1010278,
           "record_rel_offset": 1788,
           "record_name": "firewood_1002_index10_Fine",
@@ -1204,7 +1204,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9913232,
+          "offset": 9906902,
           "record_key": 1010278,
           "record_rel_offset": 1796,
           "record_name": "firewood_1002_index10_Fine",
@@ -1213,7 +1213,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9915422,
+          "offset": 9909091,
           "record_key": 1010279,
           "record_rel_offset": 1791,
           "record_name": "firewood_1002_index10_Premium",
@@ -1222,7 +1222,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9915430,
+          "offset": 9909099,
           "record_key": 1010279,
           "record_rel_offset": 1799,
           "record_name": "firewood_1002_index10_Premium",
@@ -1231,7 +1231,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9917607,
+          "offset": 9911275,
           "record_key": 1010015,
           "record_rel_offset": 1778,
           "record_name": "firewood_2001",
@@ -1240,7 +1240,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9917615,
+          "offset": 9911283,
           "record_key": 1010015,
           "record_rel_offset": 1786,
           "record_name": "firewood_2001",
@@ -1249,7 +1249,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9919797,
+          "offset": 9913464,
           "record_key": 1010016,
           "record_rel_offset": 1783,
           "record_name": "firewood_2001_Fine",
@@ -1258,7 +1258,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9919805,
+          "offset": 9913472,
           "record_key": 1010016,
           "record_rel_offset": 1791,
           "record_name": "firewood_2001_Fine",
@@ -1267,7 +1267,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9921990,
+          "offset": 9915656,
           "record_key": 1010017,
           "record_rel_offset": 1786,
           "record_name": "firewood_2001_Premium",
@@ -1276,7 +1276,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9921998,
+          "offset": 9915664,
           "record_key": 1010017,
           "record_rel_offset": 1794,
           "record_name": "firewood_2001_Premium",
@@ -1285,7 +1285,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9924183,
+          "offset": 9917848,
           "record_key": 1010018,
           "record_rel_offset": 1786,
           "record_name": "firewood_2001_index01",
@@ -1294,7 +1294,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9924191,
+          "offset": 9917856,
           "record_key": 1010018,
           "record_rel_offset": 1794,
           "record_name": "firewood_2001_index01",
@@ -1303,7 +1303,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9926381,
+          "offset": 9920045,
           "record_key": 1010019,
           "record_rel_offset": 1791,
           "record_name": "firewood_2001_index01_Fine",
@@ -1312,7 +1312,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9926389,
+          "offset": 9920053,
           "record_key": 1010019,
           "record_rel_offset": 1799,
           "record_name": "firewood_2001_index01_Fine",
@@ -1321,7 +1321,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9928582,
+          "offset": 9922245,
           "record_key": 1010020,
           "record_rel_offset": 1794,
           "record_name": "firewood_2001_index01_Premium",
@@ -1330,7 +1330,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9928590,
+          "offset": 9922253,
           "record_key": 1010020,
           "record_rel_offset": 1802,
           "record_name": "firewood_2001_index01_Premium",
@@ -1339,7 +1339,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9930775,
+          "offset": 9924437,
           "record_key": 1010021,
           "record_rel_offset": 1786,
           "record_name": "firewood_2001_index02",
@@ -1348,7 +1348,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9930783,
+          "offset": 9924445,
           "record_key": 1010021,
           "record_rel_offset": 1794,
           "record_name": "firewood_2001_index02",
@@ -1357,7 +1357,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9932973,
+          "offset": 9926634,
           "record_key": 1010022,
           "record_rel_offset": 1791,
           "record_name": "firewood_2001_index02_Fine",
@@ -1366,7 +1366,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9932981,
+          "offset": 9926642,
           "record_key": 1010022,
           "record_rel_offset": 1799,
           "record_name": "firewood_2001_index02_Fine",
@@ -1375,7 +1375,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9935174,
+          "offset": 9928834,
           "record_key": 1010023,
           "record_rel_offset": 1794,
           "record_name": "firewood_2001_index02_Premium",
@@ -1384,7 +1384,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9935182,
+          "offset": 9928842,
           "record_key": 1010023,
           "record_rel_offset": 1802,
           "record_name": "firewood_2001_index02_Premium",
@@ -1393,7 +1393,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9937367,
+          "offset": 9931026,
           "record_key": 1010280,
           "record_rel_offset": 1786,
           "record_name": "firewood_2001_index03",
@@ -1402,7 +1402,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9937375,
+          "offset": 9931034,
           "record_key": 1010280,
           "record_rel_offset": 1794,
           "record_name": "firewood_2001_index03",
@@ -1411,7 +1411,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9939565,
+          "offset": 9933223,
           "record_key": 1010281,
           "record_rel_offset": 1791,
           "record_name": "firewood_2001_index03_Fine",
@@ -1420,7 +1420,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9939573,
+          "offset": 9933231,
           "record_key": 1010281,
           "record_rel_offset": 1799,
           "record_name": "firewood_2001_index03_Fine",
@@ -1429,7 +1429,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9941766,
+          "offset": 9935423,
           "record_key": 1010282,
           "record_rel_offset": 1794,
           "record_name": "firewood_2001_index03_Premium",
@@ -1438,7 +1438,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9941774,
+          "offset": 9935431,
           "record_key": 1010282,
           "record_rel_offset": 1802,
           "record_name": "firewood_2001_index03_Premium",
@@ -1447,7 +1447,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9943957,
+          "offset": 9937613,
           "record_key": 1003252,
           "record_rel_offset": 1784,
           "record_name": "firewood_2002",
@@ -1456,7 +1456,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9943965,
+          "offset": 9937621,
           "record_key": 1003252,
           "record_rel_offset": 1792,
           "record_name": "firewood_2002",
@@ -1465,7 +1465,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9946153,
+          "offset": 9939808,
           "record_key": 1006760,
           "record_rel_offset": 1789,
           "record_name": "firewood_2002_Fine",
@@ -1474,7 +1474,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9946161,
+          "offset": 9939816,
           "record_key": 1006760,
           "record_rel_offset": 1797,
           "record_name": "firewood_2002_Fine",
@@ -1483,7 +1483,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9948352,
+          "offset": 9942006,
           "record_key": 1006761,
           "record_rel_offset": 1792,
           "record_name": "firewood_2002_Premium",
@@ -1492,7 +1492,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9948360,
+          "offset": 9942014,
           "record_key": 1006761,
           "record_rel_offset": 1800,
           "record_name": "firewood_2002_Premium",
@@ -1501,7 +1501,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9950542,
+          "offset": 9944195,
           "record_key": 1003253,
           "record_rel_offset": 1783,
           "record_name": "firewood_2002_index01",
@@ -1510,7 +1510,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9950550,
+          "offset": 9944203,
           "record_key": 1003253,
           "record_rel_offset": 1791,
           "record_name": "firewood_2002_index01",
@@ -1519,7 +1519,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9952737,
+          "offset": 9946389,
           "record_key": 1006762,
           "record_rel_offset": 1788,
           "record_name": "firewood_2002_index01_Fine",
@@ -1528,7 +1528,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9952745,
+          "offset": 9946397,
           "record_key": 1006762,
           "record_rel_offset": 1796,
           "record_name": "firewood_2002_index01_Fine",
@@ -1537,7 +1537,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9954935,
+          "offset": 9948586,
           "record_key": 1006763,
           "record_rel_offset": 1791,
           "record_name": "firewood_2002_index01_Premium",
@@ -1546,7 +1546,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9954943,
+          "offset": 9948594,
           "record_key": 1006763,
           "record_rel_offset": 1799,
           "record_name": "firewood_2002_index01_Premium",
@@ -1555,7 +1555,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9957128,
+          "offset": 9950778,
           "record_key": 1010024,
           "record_rel_offset": 1786,
           "record_name": "firewood_2002_index02",
@@ -1564,7 +1564,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9957136,
+          "offset": 9950786,
           "record_key": 1010024,
           "record_rel_offset": 1794,
           "record_name": "firewood_2002_index02",
@@ -1573,7 +1573,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9959326,
+          "offset": 9952975,
           "record_key": 1010025,
           "record_rel_offset": 1791,
           "record_name": "firewood_2002_index02_Fine",
@@ -1582,7 +1582,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9959334,
+          "offset": 9952983,
           "record_key": 1010025,
           "record_rel_offset": 1799,
           "record_name": "firewood_2002_index02_Fine",
@@ -1591,7 +1591,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9961527,
+          "offset": 9955175,
           "record_key": 1010026,
           "record_rel_offset": 1794,
           "record_name": "firewood_2002_index02_Premium",
@@ -1600,7 +1600,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9961535,
+          "offset": 9955183,
           "record_key": 1010026,
           "record_rel_offset": 1802,
           "record_name": "firewood_2002_index02_Premium",
@@ -1609,7 +1609,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9963724,
+          "offset": 9957371,
           "record_key": 1010077,
           "record_rel_offset": 1790,
           "record_name": "firewood_2002_index03",
@@ -1618,7 +1618,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9963732,
+          "offset": 9957379,
           "record_key": 1010077,
           "record_rel_offset": 1798,
           "record_name": "firewood_2002_index03",
@@ -1627,7 +1627,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9965926,
+          "offset": 9959572,
           "record_key": 1010078,
           "record_rel_offset": 1795,
           "record_name": "firewood_2002_index03_Fine",
@@ -1636,7 +1636,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9965934,
+          "offset": 9959580,
           "record_key": 1010078,
           "record_rel_offset": 1803,
           "record_name": "firewood_2002_index03_Fine",
@@ -1645,7 +1645,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9968131,
+          "offset": 9961776,
           "record_key": 1010079,
           "record_rel_offset": 1798,
           "record_name": "firewood_2002_index03_Premium",
@@ -1654,7 +1654,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9968139,
+          "offset": 9961784,
           "record_key": 1010079,
           "record_rel_offset": 1806,
           "record_name": "firewood_2002_index03_Premium",
@@ -1663,7 +1663,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9970321,
+          "offset": 9963965,
           "record_key": 1003246,
           "record_rel_offset": 1783,
           "record_name": "firewood_0002_index02",
@@ -1672,7 +1672,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9970329,
+          "offset": 9963973,
           "record_key": 1003246,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index02",
@@ -1681,7 +1681,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9972516,
+          "offset": 9966159,
           "record_key": 1006764,
           "record_rel_offset": 1788,
           "record_name": "firewood_0002_index02_Fine",
@@ -1690,7 +1690,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9972524,
+          "offset": 9966167,
           "record_key": 1006764,
           "record_rel_offset": 1796,
           "record_name": "firewood_0002_index02_Fine",
@@ -1699,7 +1699,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9974714,
+          "offset": 9968356,
           "record_key": 1006765,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index02_Premium",
@@ -1708,7 +1708,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9974722,
+          "offset": 9968364,
           "record_key": 1006765,
           "record_rel_offset": 1799,
           "record_name": "firewood_0002_index02_Premium",
@@ -1717,7 +1717,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9976910,
+          "offset": 9970551,
           "record_key": 1010027,
           "record_rel_offset": 1789,
           "record_name": "firewood_0002_index03",
@@ -1726,7 +1726,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9976918,
+          "offset": 9970559,
           "record_key": 1010027,
           "record_rel_offset": 1797,
           "record_name": "firewood_0002_index03",
@@ -1735,7 +1735,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9979111,
+          "offset": 9972751,
           "record_key": 1010028,
           "record_rel_offset": 1794,
           "record_name": "firewood_0002_index03_Fine",
@@ -1744,7 +1744,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9979119,
+          "offset": 9972759,
           "record_key": 1010028,
           "record_rel_offset": 1802,
           "record_name": "firewood_0002_index03_Fine",
@@ -1753,7 +1753,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9981315,
+          "offset": 9974954,
           "record_key": 1010029,
           "record_rel_offset": 1797,
           "record_name": "firewood_0002_index03_Premium",
@@ -1762,7 +1762,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9981323,
+          "offset": 9974962,
           "record_key": 1010029,
           "record_rel_offset": 1805,
           "record_name": "firewood_0002_index03_Premium",
@@ -1771,7 +1771,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9983508,
+          "offset": 9977146,
           "record_key": 1010030,
           "record_rel_offset": 1786,
           "record_name": "firewood_0002_index04",
@@ -1780,7 +1780,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9983516,
+          "offset": 9977154,
           "record_key": 1010030,
           "record_rel_offset": 1794,
           "record_name": "firewood_0002_index04",
@@ -1789,7 +1789,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9985706,
+          "offset": 9979343,
           "record_key": 1010031,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index04_Fine",
@@ -1798,7 +1798,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9985714,
+          "offset": 9979351,
           "record_key": 1010031,
           "record_rel_offset": 1799,
           "record_name": "firewood_0002_index04_Fine",
@@ -1807,7 +1807,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9987907,
+          "offset": 9981543,
           "record_key": 1010032,
           "record_rel_offset": 1794,
           "record_name": "firewood_0002_index04_Premium",
@@ -1816,7 +1816,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9987915,
+          "offset": 9981551,
           "record_key": 1010032,
           "record_rel_offset": 1802,
           "record_name": "firewood_0002_index04_Premium",
@@ -1825,7 +1825,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9990100,
+          "offset": 9983735,
           "record_key": 1010033,
           "record_rel_offset": 1786,
           "record_name": "firewood_0002_index05",
@@ -1834,7 +1834,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9990108,
+          "offset": 9983743,
           "record_key": 1010033,
           "record_rel_offset": 1794,
           "record_name": "firewood_0002_index05",
@@ -1843,7 +1843,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9992298,
+          "offset": 9985932,
           "record_key": 1010034,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index05_Fine",
@@ -1852,7 +1852,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9992306,
+          "offset": 9985940,
           "record_key": 1010034,
           "record_rel_offset": 1799,
           "record_name": "firewood_0002_index05_Fine",
@@ -1861,7 +1861,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9994499,
+          "offset": 9988132,
           "record_key": 1010035,
           "record_rel_offset": 1794,
           "record_name": "firewood_0002_index05_Premium",
@@ -1870,7 +1870,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9994507,
+          "offset": 9988140,
           "record_key": 1010035,
           "record_rel_offset": 1802,
           "record_name": "firewood_0002_index05_Premium",
@@ -1879,7 +1879,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9996689,
+          "offset": 9990321,
           "record_key": 1010080,
           "record_rel_offset": 1783,
           "record_name": "firewood_0002_index06",
@@ -1888,7 +1888,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9996697,
+          "offset": 9990329,
           "record_key": 1010080,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index06",
@@ -1897,7 +1897,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9998884,
+          "offset": 9992515,
           "record_key": 1010081,
           "record_rel_offset": 1788,
           "record_name": "firewood_0002_index06_Fine",
@@ -1906,7 +1906,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 9998892,
+          "offset": 9992523,
           "record_key": 1010081,
           "record_rel_offset": 1796,
           "record_name": "firewood_0002_index06_Fine",
@@ -1915,7 +1915,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10001082,
+          "offset": 9994712,
           "record_key": 1010082,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index06_Premium",
@@ -1924,7 +1924,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10001090,
+          "offset": 9994720,
           "record_key": 1010082,
           "record_rel_offset": 1799,
           "record_name": "firewood_0002_index06_Premium",
@@ -1933,7 +1933,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10003272,
+          "offset": 9996901,
           "record_key": 1010083,
           "record_rel_offset": 1783,
           "record_name": "firewood_0002_index07",
@@ -1942,7 +1942,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10003280,
+          "offset": 9996909,
           "record_key": 1010083,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index07",
@@ -1951,7 +1951,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10005467,
+          "offset": 9999095,
           "record_key": 1010084,
           "record_rel_offset": 1788,
           "record_name": "firewood_0002_index07_Fine",
@@ -1960,7 +1960,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10005475,
+          "offset": 9999103,
           "record_key": 1010084,
           "record_rel_offset": 1796,
           "record_name": "firewood_0002_index07_Fine",
@@ -1969,7 +1969,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10007665,
+          "offset": 10001292,
           "record_key": 1010085,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index07_Premium",
@@ -1978,7 +1978,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10007673,
+          "offset": 10001300,
           "record_key": 1010085,
           "record_rel_offset": 1799,
           "record_name": "firewood_0002_index07_Premium",
@@ -1987,7 +1987,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10009855,
+          "offset": 10003481,
           "record_key": 1010123,
           "record_rel_offset": 1783,
           "record_name": "firewood_0002_index08",
@@ -1996,7 +1996,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10009863,
+          "offset": 10003489,
           "record_key": 1010123,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index08",
@@ -2005,7 +2005,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10012050,
+          "offset": 10005675,
           "record_key": 1010124,
           "record_rel_offset": 1788,
           "record_name": "firewood_0002_index08_Fine",
@@ -2014,7 +2014,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10012058,
+          "offset": 10005683,
           "record_key": 1010124,
           "record_rel_offset": 1796,
           "record_name": "firewood_0002_index08_Fine",
@@ -2023,7 +2023,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10014248,
+          "offset": 10007872,
           "record_key": 1010125,
           "record_rel_offset": 1791,
           "record_name": "firewood_0002_index08_Premium",
@@ -2032,7 +2032,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10014256,
+          "offset": 10007880,
           "record_key": 1010125,
           "record_rel_offset": 1799,
           "record_name": "firewood_0002_index08_Premium",
@@ -2041,7 +2041,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10016438,
+          "offset": 10010061,
           "record_key": 1003249,
           "record_rel_offset": 1783,
           "record_name": "firewood_0003_index02",
@@ -2050,7 +2050,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10016446,
+          "offset": 10010069,
           "record_key": 1003249,
           "record_rel_offset": 1791,
           "record_name": "firewood_0003_index02",
@@ -2059,7 +2059,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10018633,
+          "offset": 10012255,
           "record_key": 1006766,
           "record_rel_offset": 1788,
           "record_name": "firewood_0003_index02_Fine",
@@ -2068,7 +2068,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10018641,
+          "offset": 10012263,
           "record_key": 1006766,
           "record_rel_offset": 1796,
           "record_name": "firewood_0003_index02_Fine",
@@ -2077,7 +2077,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10020831,
+          "offset": 10014452,
           "record_key": 1006767,
           "record_rel_offset": 1791,
           "record_name": "firewood_0003_index02_Premium",
@@ -2086,7 +2086,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10020839,
+          "offset": 10014460,
           "record_key": 1006767,
           "record_rel_offset": 1799,
           "record_name": "firewood_0003_index02_Premium",
@@ -2095,7 +2095,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10023021,
+          "offset": 10016641,
           "record_key": 1010086,
           "record_rel_offset": 1783,
           "record_name": "firewood_0003_index03",
@@ -2104,7 +2104,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10023029,
+          "offset": 10016649,
           "record_key": 1010086,
           "record_rel_offset": 1791,
           "record_name": "firewood_0003_index03",
@@ -2113,7 +2113,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10025216,
+          "offset": 10018835,
           "record_key": 1010087,
           "record_rel_offset": 1788,
           "record_name": "firewood_0003_index03_Fine",
@@ -2122,7 +2122,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10025224,
+          "offset": 10018843,
           "record_key": 1010087,
           "record_rel_offset": 1796,
           "record_name": "firewood_0003_index03_Fine",
@@ -2131,7 +2131,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10027414,
+          "offset": 10021032,
           "record_key": 1010088,
           "record_rel_offset": 1791,
           "record_name": "firewood_0003_index03_Premium",
@@ -2140,7 +2140,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10027422,
+          "offset": 10021040,
           "record_key": 1010088,
           "record_rel_offset": 1799,
           "record_name": "firewood_0003_index03_Premium",
@@ -2149,7 +2149,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10029608,
+          "offset": 10023225,
           "record_key": 1003254,
           "record_rel_offset": 1787,
           "record_name": "firewood_2003",
@@ -2158,7 +2158,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10029616,
+          "offset": 10023233,
           "record_key": 1003254,
           "record_rel_offset": 1795,
           "record_name": "firewood_2003",
@@ -2167,7 +2167,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10031807,
+          "offset": 10025423,
           "record_key": 1006768,
           "record_rel_offset": 1792,
           "record_name": "firewood_2003_Fine",
@@ -2176,7 +2176,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10031815,
+          "offset": 10025431,
           "record_key": 1006768,
           "record_rel_offset": 1800,
           "record_name": "firewood_2003_Fine",
@@ -2185,7 +2185,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10034009,
+          "offset": 10027624,
           "record_key": 1006769,
           "record_rel_offset": 1795,
           "record_name": "firewood_2003_Premium",
@@ -2194,7 +2194,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10034017,
+          "offset": 10027632,
           "record_key": 1006769,
           "record_rel_offset": 1803,
           "record_name": "firewood_2003_Premium",
@@ -2203,7 +2203,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10036194,
+          "offset": 10029808,
           "record_key": 1009553,
           "record_rel_offset": 1778,
           "record_name": "firewood_1003",
@@ -2212,7 +2212,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10036202,
+          "offset": 10029816,
           "record_key": 1009553,
           "record_rel_offset": 1786,
           "record_name": "firewood_1003",
@@ -2221,7 +2221,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10038384,
+          "offset": 10031997,
           "record_key": 1009554,
           "record_rel_offset": 1783,
           "record_name": "firewood_1003_Fine",
@@ -2230,7 +2230,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10038392,
+          "offset": 10032005,
           "record_key": 1009554,
           "record_rel_offset": 1791,
           "record_name": "firewood_1003_Fine",
@@ -2239,7 +2239,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10040577,
+          "offset": 10034189,
           "record_key": 1009555,
           "record_rel_offset": 1786,
           "record_name": "firewood_1003_Premium",
@@ -2248,7 +2248,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10040585,
+          "offset": 10034197,
           "record_key": 1009555,
           "record_rel_offset": 1794,
           "record_name": "firewood_1003_Premium",
@@ -2257,7 +2257,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10042770,
+          "offset": 10036381,
           "record_key": 1010283,
           "record_rel_offset": 1786,
           "record_name": "firewood_1003_index01",
@@ -2266,7 +2266,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10042778,
+          "offset": 10036389,
           "record_key": 1010283,
           "record_rel_offset": 1794,
           "record_name": "firewood_1003_index01",
@@ -2275,7 +2275,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10044968,
+          "offset": 10038578,
           "record_key": 1010284,
           "record_rel_offset": 1791,
           "record_name": "firewood_1003_index01_Fine",
@@ -2284,7 +2284,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10044976,
+          "offset": 10038586,
           "record_key": 1010284,
           "record_rel_offset": 1799,
           "record_name": "firewood_1003_index01_Fine",
@@ -2293,7 +2293,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10047169,
+          "offset": 10040778,
           "record_key": 1010285,
           "record_rel_offset": 1794,
           "record_name": "firewood_1003_index01_Premium",
@@ -2302,7 +2302,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10047177,
+          "offset": 10040786,
           "record_key": 1010285,
           "record_rel_offset": 1802,
           "record_name": "firewood_1003_index01_Premium",
@@ -2311,7 +2311,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10049358,
+          "offset": 10042966,
           "record_key": 1000674,
           "record_rel_offset": 1782,
           "record_name": "firewood_1001",
@@ -2320,7 +2320,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10049366,
+          "offset": 10042974,
           "record_key": 1000674,
           "record_rel_offset": 1790,
           "record_name": "firewood_1001",
@@ -2329,7 +2329,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10051552,
+          "offset": 10045159,
           "record_key": 1000877,
           "record_rel_offset": 1787,
           "record_name": "firewood_1001_Fine",
@@ -2338,7 +2338,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10051560,
+          "offset": 10045167,
           "record_key": 1000877,
           "record_rel_offset": 1795,
           "record_name": "firewood_1001_Fine",
@@ -2347,7 +2347,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10053749,
+          "offset": 10047355,
           "record_key": 1000973,
           "record_rel_offset": 1790,
           "record_name": "firewood_1001_Premium",
@@ -2356,7 +2356,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10053757,
+          "offset": 10047363,
           "record_key": 1000973,
           "record_rel_offset": 1798,
           "record_name": "firewood_1001_Premium",
@@ -2365,7 +2365,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10055942,
+          "offset": 10049547,
           "record_key": 1010036,
           "record_rel_offset": 1786,
           "record_name": "firewood_1001_index01",
@@ -2374,7 +2374,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10055950,
+          "offset": 10049555,
           "record_key": 1010036,
           "record_rel_offset": 1794,
           "record_name": "firewood_1001_index01",
@@ -2383,7 +2383,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10058140,
+          "offset": 10051744,
           "record_key": 1010037,
           "record_rel_offset": 1791,
           "record_name": "firewood_1001_index01_Fine",
@@ -2392,7 +2392,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10058148,
+          "offset": 10051752,
           "record_key": 1010037,
           "record_rel_offset": 1799,
           "record_name": "firewood_1001_index01_Fine",
@@ -2401,7 +2401,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10060341,
+          "offset": 10053944,
           "record_key": 1010038,
           "record_rel_offset": 1794,
           "record_name": "firewood_1001_index01_Premium",
@@ -2410,7 +2410,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10060349,
+          "offset": 10053952,
           "record_key": 1010038,
           "record_rel_offset": 1802,
           "record_name": "firewood_1001_index01_Premium",
@@ -2419,7 +2419,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10062534,
+          "offset": 10056136,
           "record_key": 1010126,
           "record_rel_offset": 1786,
           "record_name": "firewood_1001_index02",
@@ -2428,7 +2428,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10062542,
+          "offset": 10056144,
           "record_key": 1010126,
           "record_rel_offset": 1794,
           "record_name": "firewood_1001_index02",
@@ -2437,7 +2437,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10064732,
+          "offset": 10058333,
           "record_key": 1010127,
           "record_rel_offset": 1791,
           "record_name": "firewood_1001_index02_Fine",
@@ -2446,7 +2446,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10064740,
+          "offset": 10058341,
           "record_key": 1010127,
           "record_rel_offset": 1799,
           "record_name": "firewood_1001_index02_Fine",
@@ -2455,7 +2455,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10066933,
+          "offset": 10060533,
           "record_key": 1010128,
           "record_rel_offset": 1794,
           "record_name": "firewood_1001_index02_Premium",
@@ -2464,7 +2464,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10066941,
+          "offset": 10060541,
           "record_key": 1010128,
           "record_rel_offset": 1802,
           "record_name": "firewood_1001_index02_Premium",
@@ -2473,7 +2473,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10069126,
+          "offset": 10062725,
           "record_key": 1010286,
           "record_rel_offset": 1786,
           "record_name": "firewood_1001_index03",
@@ -2482,7 +2482,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10069134,
+          "offset": 10062733,
           "record_key": 1010286,
           "record_rel_offset": 1794,
           "record_name": "firewood_1001_index03",
@@ -2491,7 +2491,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10071324,
+          "offset": 10064922,
           "record_key": 1010287,
           "record_rel_offset": 1791,
           "record_name": "firewood_1001_index03_Fine",
@@ -2500,7 +2500,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10071332,
+          "offset": 10064930,
           "record_key": 1010287,
           "record_rel_offset": 1799,
           "record_name": "firewood_1001_index03_Fine",
@@ -2509,7 +2509,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10073525,
+          "offset": 10067122,
           "record_key": 1010288,
           "record_rel_offset": 1794,
           "record_name": "firewood_1001_index03_Premium",
@@ -2518,7 +2518,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10073533,
+          "offset": 10067130,
           "record_key": 1010288,
           "record_rel_offset": 1802,
           "record_name": "firewood_1001_index03_Premium",
@@ -2527,7 +2527,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10075718,
+          "offset": 10069314,
           "record_key": 1010289,
           "record_rel_offset": 1786,
           "record_name": "firewood_1001_index04",
@@ -2536,7 +2536,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10075726,
+          "offset": 10069322,
           "record_key": 1010289,
           "record_rel_offset": 1794,
           "record_name": "firewood_1001_index04",
@@ -2545,7 +2545,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10077916,
+          "offset": 10071511,
           "record_key": 1010290,
           "record_rel_offset": 1791,
           "record_name": "firewood_1001_index04_Fine",
@@ -2554,7 +2554,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10077924,
+          "offset": 10071519,
           "record_key": 1010290,
           "record_rel_offset": 1799,
           "record_name": "firewood_1001_index04_Fine",
@@ -2563,7 +2563,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10080117,
+          "offset": 10073711,
           "record_key": 1010291,
           "record_rel_offset": 1794,
           "record_name": "firewood_1001_index04_Premium",
@@ -2572,7 +2572,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10080125,
+          "offset": 10073719,
           "record_key": 1010291,
           "record_rel_offset": 1802,
           "record_name": "firewood_1001_index04_Premium",

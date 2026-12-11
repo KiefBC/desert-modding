@@ -1,16 +1,16 @@
 {
   "name": "Ore Nodes - 5X",
-  "version": "1.8",
+  "version": "1.10",
   "author": "KiefBC",
   "description": "Multiplies ore nodes node minimum and maximum yields by 5. Select no more than one Ore Nodes rate in DMM.",
   "game": "Crimson Desert Enhanced",
-  "game_build": "26949954",
+  "game_build": "27311695",
   "multiplier": 5,
   "category": "Ore Nodes",
   "allow_partial_apply": true,
   "modinfo": {
     "name": "Ore Nodes - 5X",
-    "version": "1.8",
+    "version": "1.10",
     "author": "KiefBC",
     "description": "5x yields for ore nodes nodes.",
     "allow_partial_apply": true
@@ -25,7 +25,7 @@
       "game_file": "gamedata/gimmickinfo.pabgb",
       "changes": [
         {
-          "offset": 10124669,
+          "offset": 10118223,
           "record_key": 17080001,
           "record_rel_offset": 1384,
           "record_name": "ore_RedStone_01",
@@ -34,7 +34,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10124677,
+          "offset": 10118231,
           "record_key": 17080001,
           "record_rel_offset": 1392,
           "record_name": "ore_RedStone_01",
@@ -43,7 +43,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10126462,
+          "offset": 10120015,
           "record_key": 17080002,
           "record_rel_offset": 1386,
           "record_name": "ore_GreenStone_01",
@@ -52,7 +52,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10126470,
+          "offset": 10120023,
           "record_key": 17080002,
           "record_rel_offset": 1394,
           "record_name": "ore_GreenStone_01",
@@ -61,7 +61,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10128254,
+          "offset": 10121806,
           "record_key": 17080003,
           "record_rel_offset": 1385,
           "record_name": "ore_BlueStone_01",
@@ -70,7 +70,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10128262,
+          "offset": 10121814,
           "record_key": 17080003,
           "record_rel_offset": 1393,
           "record_name": "ore_BlueStone_01",
@@ -79,7 +79,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10130047,
+          "offset": 10123598,
           "record_key": 17080004,
           "record_rel_offset": 1386,
           "record_name": "ore_WhiteStone_01",
@@ -88,7 +88,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10130055,
+          "offset": 10123606,
           "record_key": 17080004,
           "record_rel_offset": 1394,
           "record_name": "ore_WhiteStone_01",
@@ -97,7 +97,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10131836,
+          "offset": 10125386,
           "record_key": 17080005,
           "record_rel_offset": 1382,
           "record_name": "ore_copper_01",
@@ -106,7 +106,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10131844,
+          "offset": 10125394,
           "record_key": 17080005,
           "record_rel_offset": 1390,
           "record_name": "ore_copper_01",
@@ -115,7 +115,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10133626,
+          "offset": 10127175,
           "record_key": 17080006,
           "record_rel_offset": 1383,
           "record_name": "ore_diamond_01",
@@ -124,7 +124,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10133634,
+          "offset": 10127183,
           "record_key": 17080006,
           "record_rel_offset": 1391,
           "record_name": "ore_diamond_01",
@@ -133,7 +133,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10135413,
+          "offset": 10128961,
           "record_key": 17080007,
           "record_rel_offset": 1380,
           "record_name": "ore_gold_01",
@@ -142,7 +142,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10135421,
+          "offset": 10128969,
           "record_key": 17080007,
           "record_rel_offset": 1388,
           "record_name": "ore_gold_01",
@@ -151,7 +151,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10137200,
+          "offset": 10130747,
           "record_key": 17080009,
           "record_rel_offset": 1380,
           "record_name": "ore_ruby_01",
@@ -160,7 +160,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10137208,
+          "offset": 10130755,
           "record_key": 17080009,
           "record_rel_offset": 1388,
           "record_name": "ore_ruby_01",
@@ -169,7 +169,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10138988,
+          "offset": 10132534,
           "record_key": 170800011,
           "record_rel_offset": 1381,
           "record_name": "ore_bismuth_01",
@@ -178,7 +178,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10138996,
+          "offset": 10132542,
           "record_key": 170800011,
           "record_rel_offset": 1389,
           "record_name": "ore_bismuth_01",
@@ -187,7 +187,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10140794,
+          "offset": 10134339,
           "record_key": 17070001,
           "record_rel_offset": 1399,
           "record_name": "ore_iron_01",
@@ -196,7 +196,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10140802,
+          "offset": 10134347,
           "record_key": 17070001,
           "record_rel_offset": 1407,
           "record_name": "ore_iron_01",
@@ -205,7 +205,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10142601,
+          "offset": 10136145,
           "record_key": 1001256,
           "record_rel_offset": 1400,
           "record_name": "ore_stone_01",
@@ -214,7 +214,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10142609,
+          "offset": 10136153,
           "record_key": 1001256,
           "record_rel_offset": 1408,
           "record_name": "ore_stone_01",
@@ -223,7 +223,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10144408,
+          "offset": 10137951,
           "record_key": 1001728,
           "record_rel_offset": 1400,
           "record_name": "ore_stone_02",
@@ -232,7 +232,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10144416,
+          "offset": 10137959,
           "record_key": 1001728,
           "record_rel_offset": 1408,
           "record_name": "ore_stone_02",
@@ -241,7 +241,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10146215,
+          "offset": 10139757,
           "record_key": 1001739,
           "record_rel_offset": 1400,
           "record_name": "ore_stone_03",
@@ -250,7 +250,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10146223,
+          "offset": 10139765,
           "record_key": 1001739,
           "record_rel_offset": 1408,
           "record_name": "ore_stone_03",
@@ -259,7 +259,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10148064,
+          "offset": 10141605,
           "record_key": 1000889,
           "record_rel_offset": 1442,
           "record_name": "ore_sulfurstone_01",
@@ -268,7 +268,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10148072,
+          "offset": 10141613,
           "record_key": 1000889,
           "record_rel_offset": 1450,
           "record_name": "ore_sulfurstone_01",
@@ -277,7 +277,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10149915,
+          "offset": 10143455,
           "record_key": 170800010,
           "record_rel_offset": 1444,
           "record_name": "ore_silver_01",
@@ -286,7 +286,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10149923,
+          "offset": 10143463,
           "record_key": 170800010,
           "record_rel_offset": 1452,
           "record_name": "ore_silver_01",
@@ -295,7 +295,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10151721,
+          "offset": 10145260,
           "record_key": 1004936,
           "record_rel_offset": 1399,
           "record_name": "Rare_Collect_Stalactites",
@@ -304,7 +304,7 @@
           "patched": "0500000000000000"
         },
         {
-          "offset": 10151729,
+          "offset": 10145268,
           "record_key": 1004936,
           "record_rel_offset": 1407,
           "record_name": "Rare_Collect_Stalactites",

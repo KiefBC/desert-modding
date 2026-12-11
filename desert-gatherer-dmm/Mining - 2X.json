@@ -1,16 +1,16 @@
 {
   "name": "Mining - 2X",
-  "version": "1.8",
+  "version": "1.10",
   "author": "KiefBC",
   "description": "Multiplies mining node minimum and maximum yields by 2. Select no more than one Mining rate in DMM.",
   "game": "Crimson Desert Enhanced",
-  "game_build": "26949954",
+  "game_build": "27311695",
   "multiplier": 2,
   "category": "Mining",
   "allow_partial_apply": true,
   "modinfo": {
     "name": "Mining - 2X",
-    "version": "1.8",
+    "version": "1.10",
     "author": "KiefBC",
     "description": "2x yields for mining nodes.",
     "allow_partial_apply": true
@@ -25,7 +25,7 @@
       "game_file": "gamedata/gimmickinfo.pabgb",
       "changes": [
         {
-          "offset": 10081080,
+          "offset": 10074673,
           "record_key": 17030001,
           "record_rel_offset": 556,
           "record_name": "mine_bluestone",
@@ -34,7 +34,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10081088,
+          "offset": 10074681,
           "record_key": 17030001,
           "record_rel_offset": 564,
           "record_name": "mine_bluestone",
@@ -43,7 +43,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10081160,
+          "offset": 10074753,
           "record_key": 17030001,
           "record_rel_offset": 636,
           "record_name": "mine_bluestone",
@@ -52,7 +52,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10081168,
+          "offset": 10074761,
           "record_key": 17030001,
           "record_rel_offset": 644,
           "record_name": "mine_bluestone",
@@ -61,7 +61,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10081231,
+          "offset": 10074824,
           "record_key": 17030001,
           "record_rel_offset": 707,
           "record_name": "mine_bluestone",
@@ -70,7 +70,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10081239,
+          "offset": 10074832,
           "record_key": 17030001,
           "record_rel_offset": 715,
           "record_name": "mine_bluestone",
@@ -79,7 +79,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10082199,
+          "offset": 10075791,
           "record_key": 17030021,
           "record_rel_offset": 561,
           "record_name": "mine_bluestone_cave",
@@ -88,7 +88,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10082207,
+          "offset": 10075799,
           "record_key": 17030021,
           "record_rel_offset": 569,
           "record_name": "mine_bluestone_cave",
@@ -97,7 +97,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10082279,
+          "offset": 10075871,
           "record_key": 17030021,
           "record_rel_offset": 641,
           "record_name": "mine_bluestone_cave",
@@ -106,7 +106,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10082287,
+          "offset": 10075879,
           "record_key": 17030021,
           "record_rel_offset": 649,
           "record_name": "mine_bluestone_cave",
@@ -115,7 +115,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10082350,
+          "offset": 10075942,
           "record_key": 17030021,
           "record_rel_offset": 712,
           "record_name": "mine_bluestone_cave",
@@ -124,7 +124,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10082358,
+          "offset": 10075950,
           "record_key": 17030021,
           "record_rel_offset": 720,
           "record_name": "mine_bluestone_cave",
@@ -133,7 +133,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10083315,
+          "offset": 10076906,
           "record_key": 17030002,
           "record_rel_offset": 558,
           "record_name": "mine_copper",
@@ -142,7 +142,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10083323,
+          "offset": 10076914,
           "record_key": 17030002,
           "record_rel_offset": 566,
           "record_name": "mine_copper",
@@ -151,7 +151,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10083395,
+          "offset": 10076986,
           "record_key": 17030002,
           "record_rel_offset": 638,
           "record_name": "mine_copper",
@@ -160,7 +160,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10083403,
+          "offset": 10076994,
           "record_key": 17030002,
           "record_rel_offset": 646,
           "record_name": "mine_copper",
@@ -169,7 +169,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10083466,
+          "offset": 10077057,
           "record_key": 17030002,
           "record_rel_offset": 709,
           "record_name": "mine_copper",
@@ -178,7 +178,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10083474,
+          "offset": 10077065,
           "record_key": 17030002,
           "record_rel_offset": 717,
           "record_name": "mine_copper",
@@ -187,7 +187,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10084436,
+          "offset": 10078026,
           "record_key": 17030020,
           "record_rel_offset": 563,
           "record_name": "mine_copper_cave",
@@ -196,7 +196,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10084444,
+          "offset": 10078034,
           "record_key": 17030020,
           "record_rel_offset": 571,
           "record_name": "mine_copper_cave",
@@ -205,7 +205,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10084516,
+          "offset": 10078106,
           "record_key": 17030020,
           "record_rel_offset": 643,
           "record_name": "mine_copper_cave",
@@ -214,7 +214,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10084524,
+          "offset": 10078114,
           "record_key": 17030020,
           "record_rel_offset": 651,
           "record_name": "mine_copper_cave",
@@ -223,7 +223,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10084587,
+          "offset": 10078177,
           "record_key": 17030020,
           "record_rel_offset": 714,
           "record_name": "mine_copper_cave",
@@ -232,7 +232,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10084595,
+          "offset": 10078185,
           "record_key": 17030020,
           "record_rel_offset": 722,
           "record_name": "mine_copper_cave",
@@ -241,7 +241,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10085548,
+          "offset": 10079137,
           "record_key": 17030003,
           "record_rel_offset": 554,
           "record_name": "mine_diamond",
@@ -250,7 +250,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10085556,
+          "offset": 10079145,
           "record_key": 17030003,
           "record_rel_offset": 562,
           "record_name": "mine_diamond",
@@ -259,7 +259,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10085628,
+          "offset": 10079217,
           "record_key": 17030003,
           "record_rel_offset": 634,
           "record_name": "mine_diamond",
@@ -268,7 +268,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10085636,
+          "offset": 10079225,
           "record_key": 17030003,
           "record_rel_offset": 642,
           "record_name": "mine_diamond",
@@ -277,7 +277,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10085699,
+          "offset": 10079288,
           "record_key": 17030003,
           "record_rel_offset": 705,
           "record_name": "mine_diamond",
@@ -286,7 +286,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10085707,
+          "offset": 10079296,
           "record_key": 17030003,
           "record_rel_offset": 713,
           "record_name": "mine_diamond",
@@ -295,7 +295,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10086665,
+          "offset": 10080253,
           "record_key": 17030019,
           "record_rel_offset": 559,
           "record_name": "mine_diamond_cave",
@@ -304,7 +304,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10086673,
+          "offset": 10080261,
           "record_key": 17030019,
           "record_rel_offset": 567,
           "record_name": "mine_diamond_cave",
@@ -313,7 +313,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10086745,
+          "offset": 10080333,
           "record_key": 17030019,
           "record_rel_offset": 639,
           "record_name": "mine_diamond_cave",
@@ -322,7 +322,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10086753,
+          "offset": 10080341,
           "record_key": 17030019,
           "record_rel_offset": 647,
           "record_name": "mine_diamond_cave",
@@ -331,7 +331,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10086816,
+          "offset": 10080404,
           "record_key": 17030019,
           "record_rel_offset": 710,
           "record_name": "mine_diamond_cave",
@@ -340,7 +340,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10086824,
+          "offset": 10080412,
           "record_key": 17030019,
           "record_rel_offset": 718,
           "record_name": "mine_diamond_cave",
@@ -349,7 +349,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10087777,
+          "offset": 10081364,
           "record_key": 1000445,
           "record_rel_offset": 554,
           "record_name": "mine_diamond_attach",
@@ -358,7 +358,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10087785,
+          "offset": 10081372,
           "record_key": 1000445,
           "record_rel_offset": 562,
           "record_name": "mine_diamond_attach",
@@ -367,7 +367,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10087857,
+          "offset": 10081444,
           "record_key": 1000445,
           "record_rel_offset": 634,
           "record_name": "mine_diamond_attach",
@@ -376,7 +376,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10087865,
+          "offset": 10081452,
           "record_key": 1000445,
           "record_rel_offset": 642,
           "record_name": "mine_diamond_attach",
@@ -385,7 +385,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10087928,
+          "offset": 10081515,
           "record_key": 1000445,
           "record_rel_offset": 705,
           "record_name": "mine_diamond_attach",
@@ -394,7 +394,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10087936,
+          "offset": 10081523,
           "record_key": 1000445,
           "record_rel_offset": 713,
           "record_name": "mine_diamond_attach",
@@ -403,7 +403,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10088892,
+          "offset": 10082478,
           "record_key": 17030005,
           "record_rel_offset": 557,
           "record_name": "mine_greenstone",
@@ -412,7 +412,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10088900,
+          "offset": 10082486,
           "record_key": 17030005,
           "record_rel_offset": 565,
           "record_name": "mine_greenstone",
@@ -421,7 +421,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10088972,
+          "offset": 10082558,
           "record_key": 17030005,
           "record_rel_offset": 637,
           "record_name": "mine_greenstone",
@@ -430,7 +430,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10088980,
+          "offset": 10082566,
           "record_key": 17030005,
           "record_rel_offset": 645,
           "record_name": "mine_greenstone",
@@ -439,7 +439,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10089043,
+          "offset": 10082629,
           "record_key": 17030005,
           "record_rel_offset": 708,
           "record_name": "mine_greenstone",
@@ -448,7 +448,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10089051,
+          "offset": 10082637,
           "record_key": 17030005,
           "record_rel_offset": 716,
           "record_name": "mine_greenstone",
@@ -457,7 +457,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10090012,
+          "offset": 10083597,
           "record_key": 17030017,
           "record_rel_offset": 562,
           "record_name": "mine_greenstone_cave",
@@ -466,7 +466,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10090020,
+          "offset": 10083605,
           "record_key": 17030017,
           "record_rel_offset": 570,
           "record_name": "mine_greenstone_cave",
@@ -475,7 +475,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10090092,
+          "offset": 10083677,
           "record_key": 17030017,
           "record_rel_offset": 642,
           "record_name": "mine_greenstone_cave",
@@ -484,7 +484,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10090100,
+          "offset": 10083685,
           "record_key": 17030017,
           "record_rel_offset": 650,
           "record_name": "mine_greenstone_cave",
@@ -493,7 +493,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10090163,
+          "offset": 10083748,
           "record_key": 17030017,
           "record_rel_offset": 713,
           "record_name": "mine_greenstone_cave",
@@ -502,7 +502,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10090171,
+          "offset": 10083756,
           "record_key": 17030017,
           "record_rel_offset": 721,
           "record_name": "mine_greenstone_cave",
@@ -511,7 +511,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10091126,
+          "offset": 10084710,
           "record_key": 17030006,
           "record_rel_offset": 556,
           "record_name": "mine_iron",
@@ -520,7 +520,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10091134,
+          "offset": 10084718,
           "record_key": 17030006,
           "record_rel_offset": 564,
           "record_name": "mine_iron",
@@ -529,7 +529,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10091206,
+          "offset": 10084790,
           "record_key": 17030006,
           "record_rel_offset": 636,
           "record_name": "mine_iron",
@@ -538,7 +538,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10091214,
+          "offset": 10084798,
           "record_key": 17030006,
           "record_rel_offset": 644,
           "record_name": "mine_iron",
@@ -547,7 +547,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10091277,
+          "offset": 10084861,
           "record_key": 17030006,
           "record_rel_offset": 707,
           "record_name": "mine_iron",
@@ -556,7 +556,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10091285,
+          "offset": 10084869,
           "record_key": 17030006,
           "record_rel_offset": 715,
           "record_name": "mine_iron",
@@ -565,7 +565,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10092240,
+          "offset": 10085823,
           "record_key": 1000446,
           "record_rel_offset": 556,
           "record_name": "mine_iron_attach",
@@ -574,7 +574,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10092248,
+          "offset": 10085831,
           "record_key": 1000446,
           "record_rel_offset": 564,
           "record_name": "mine_iron_attach",
@@ -583,7 +583,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10092320,
+          "offset": 10085903,
           "record_key": 1000446,
           "record_rel_offset": 636,
           "record_name": "mine_iron_attach",
@@ -592,7 +592,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10092328,
+          "offset": 10085911,
           "record_key": 1000446,
           "record_rel_offset": 644,
           "record_name": "mine_iron_attach",
@@ -601,7 +601,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10092391,
+          "offset": 10085974,
           "record_key": 1000446,
           "record_rel_offset": 707,
           "record_name": "mine_iron_attach",
@@ -610,7 +610,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10092399,
+          "offset": 10085982,
           "record_key": 1000446,
           "record_rel_offset": 715,
           "record_name": "mine_iron_attach",
@@ -619,7 +619,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10093359,
+          "offset": 10086941,
           "record_key": 17030016,
           "record_rel_offset": 561,
           "record_name": "mine_iron_cave",
@@ -628,7 +628,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10093367,
+          "offset": 10086949,
           "record_key": 17030016,
           "record_rel_offset": 569,
           "record_name": "mine_iron_cave",
@@ -637,7 +637,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10093439,
+          "offset": 10087021,
           "record_key": 17030016,
           "record_rel_offset": 641,
           "record_name": "mine_iron_cave",
@@ -646,7 +646,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10093447,
+          "offset": 10087029,
           "record_key": 17030016,
           "record_rel_offset": 649,
           "record_name": "mine_iron_cave",
@@ -655,7 +655,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10093510,
+          "offset": 10087092,
           "record_key": 17030016,
           "record_rel_offset": 712,
           "record_name": "mine_iron_cave",
@@ -664,7 +664,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10093518,
+          "offset": 10087100,
           "record_key": 17030016,
           "record_rel_offset": 720,
           "record_name": "mine_iron_cave",
@@ -673,7 +673,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10094472,
+          "offset": 10088053,
           "record_key": 17030007,
           "record_rel_offset": 555,
           "record_name": "mine_redstone",
@@ -682,7 +682,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10094480,
+          "offset": 10088061,
           "record_key": 17030007,
           "record_rel_offset": 563,
           "record_name": "mine_redstone",
@@ -691,7 +691,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10094552,
+          "offset": 10088133,
           "record_key": 17030007,
           "record_rel_offset": 635,
           "record_name": "mine_redstone",
@@ -700,7 +700,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10094560,
+          "offset": 10088141,
           "record_key": 17030007,
           "record_rel_offset": 643,
           "record_name": "mine_redstone",
@@ -709,7 +709,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10094623,
+          "offset": 10088204,
           "record_key": 17030007,
           "record_rel_offset": 706,
           "record_name": "mine_redstone",
@@ -718,7 +718,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10094631,
+          "offset": 10088212,
           "record_key": 17030007,
           "record_rel_offset": 714,
           "record_name": "mine_redstone",
@@ -727,7 +727,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10095585,
+          "offset": 10089165,
           "record_key": 1000447,
           "record_rel_offset": 555,
           "record_name": "mine_redstone_attach",
@@ -736,7 +736,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10095593,
+          "offset": 10089173,
           "record_key": 1000447,
           "record_rel_offset": 563,
           "record_name": "mine_redstone_attach",
@@ -745,7 +745,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10095665,
+          "offset": 10089245,
           "record_key": 1000447,
           "record_rel_offset": 635,
           "record_name": "mine_redstone_attach",
@@ -754,7 +754,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10095673,
+          "offset": 10089253,
           "record_key": 1000447,
           "record_rel_offset": 643,
           "record_name": "mine_redstone_attach",
@@ -763,7 +763,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10095736,
+          "offset": 10089316,
           "record_key": 1000447,
           "record_rel_offset": 706,
           "record_name": "mine_redstone_attach",
@@ -772,7 +772,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10095744,
+          "offset": 10089324,
           "record_key": 1000447,
           "record_rel_offset": 714,
           "record_name": "mine_redstone_attach",
@@ -781,7 +781,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10096703,
+          "offset": 10090282,
           "record_key": 17030015,
           "record_rel_offset": 560,
           "record_name": "mine_redstone_cave",
@@ -790,7 +790,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10096711,
+          "offset": 10090290,
           "record_key": 17030015,
           "record_rel_offset": 568,
           "record_name": "mine_redstone_cave",
@@ -799,7 +799,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10096783,
+          "offset": 10090362,
           "record_key": 17030015,
           "record_rel_offset": 640,
           "record_name": "mine_redstone_cave",
@@ -808,7 +808,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10096791,
+          "offset": 10090370,
           "record_key": 17030015,
           "record_rel_offset": 648,
           "record_name": "mine_redstone_cave",
@@ -817,7 +817,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10096854,
+          "offset": 10090433,
           "record_key": 17030015,
           "record_rel_offset": 711,
           "record_name": "mine_redstone_cave",
@@ -826,7 +826,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10096862,
+          "offset": 10090441,
           "record_key": 17030015,
           "record_rel_offset": 719,
           "record_name": "mine_redstone_cave",
@@ -835,7 +835,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10097812,
+          "offset": 10091390,
           "record_key": 17030008,
           "record_rel_offset": 551,
           "record_name": "mine_ruby",
@@ -844,7 +844,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10097820,
+          "offset": 10091398,
           "record_key": 17030008,
           "record_rel_offset": 559,
           "record_name": "mine_ruby",
@@ -853,7 +853,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10097892,
+          "offset": 10091470,
           "record_key": 17030008,
           "record_rel_offset": 631,
           "record_name": "mine_ruby",
@@ -862,7 +862,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10097900,
+          "offset": 10091478,
           "record_key": 17030008,
           "record_rel_offset": 639,
           "record_name": "mine_ruby",
@@ -871,7 +871,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10097963,
+          "offset": 10091541,
           "record_key": 17030008,
           "record_rel_offset": 702,
           "record_name": "mine_ruby",
@@ -880,7 +880,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10097971,
+          "offset": 10091549,
           "record_key": 17030008,
           "record_rel_offset": 710,
           "record_name": "mine_ruby",
@@ -889,7 +889,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10098926,
+          "offset": 10092503,
           "record_key": 17030014,
           "record_rel_offset": 556,
           "record_name": "mine_ruby_cave",
@@ -898,7 +898,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10098934,
+          "offset": 10092511,
           "record_key": 17030014,
           "record_rel_offset": 564,
           "record_name": "mine_ruby_cave",
@@ -907,7 +907,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10099006,
+          "offset": 10092583,
           "record_key": 17030014,
           "record_rel_offset": 636,
           "record_name": "mine_ruby_cave",
@@ -916,7 +916,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10099014,
+          "offset": 10092591,
           "record_key": 17030014,
           "record_rel_offset": 644,
           "record_name": "mine_ruby_cave",
@@ -925,7 +925,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10099077,
+          "offset": 10092654,
           "record_key": 17030014,
           "record_rel_offset": 707,
           "record_name": "mine_ruby_cave",
@@ -934,7 +934,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10099085,
+          "offset": 10092662,
           "record_key": 17030014,
           "record_rel_offset": 715,
           "record_name": "mine_ruby_cave",
@@ -943,7 +943,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10100041,
+          "offset": 10093617,
           "record_key": 17030010,
           "record_rel_offset": 557,
           "record_name": "mine_whitestone",
@@ -952,7 +952,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10100049,
+          "offset": 10093625,
           "record_key": 17030010,
           "record_rel_offset": 565,
           "record_name": "mine_whitestone",
@@ -961,7 +961,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10100121,
+          "offset": 10093697,
           "record_key": 17030010,
           "record_rel_offset": 637,
           "record_name": "mine_whitestone",
@@ -970,7 +970,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10100129,
+          "offset": 10093705,
           "record_key": 17030010,
           "record_rel_offset": 645,
           "record_name": "mine_whitestone",
@@ -979,7 +979,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10100192,
+          "offset": 10093768,
           "record_key": 17030010,
           "record_rel_offset": 708,
           "record_name": "mine_whitestone",
@@ -988,7 +988,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10100200,
+          "offset": 10093776,
           "record_key": 17030010,
           "record_rel_offset": 716,
           "record_name": "mine_whitestone",
@@ -997,7 +997,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10101161,
+          "offset": 10094736,
           "record_key": 17030012,
           "record_rel_offset": 562,
           "record_name": "mine_whitestone_cave",
@@ -1006,7 +1006,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10101169,
+          "offset": 10094744,
           "record_key": 17030012,
           "record_rel_offset": 570,
           "record_name": "mine_whitestone_cave",
@@ -1015,7 +1015,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10101241,
+          "offset": 10094816,
           "record_key": 17030012,
           "record_rel_offset": 642,
           "record_name": "mine_whitestone_cave",
@@ -1024,7 +1024,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10101249,
+          "offset": 10094824,
           "record_key": 17030012,
           "record_rel_offset": 650,
           "record_name": "mine_whitestone_cave",
@@ -1033,7 +1033,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10101312,
+          "offset": 10094887,
           "record_key": 17030012,
           "record_rel_offset": 713,
           "record_name": "mine_whitestone_cave",
@@ -1042,7 +1042,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10101320,
+          "offset": 10094895,
           "record_key": 17030012,
           "record_rel_offset": 721,
           "record_name": "mine_whitestone_cave",
@@ -1051,7 +1051,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10102287,
+          "offset": 10095861,
           "record_key": 1002637,
           "record_rel_offset": 568,
           "record_name": "mine_rock_01",
@@ -1060,7 +1060,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10102295,
+          "offset": 10095869,
           "record_key": 1002637,
           "record_rel_offset": 576,
           "record_name": "mine_rock_01",
@@ -1069,7 +1069,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10102367,
+          "offset": 10095941,
           "record_key": 1002637,
           "record_rel_offset": 648,
           "record_name": "mine_rock_01",
@@ -1078,7 +1078,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10102375,
+          "offset": 10095949,
           "record_key": 1002637,
           "record_rel_offset": 656,
           "record_name": "mine_rock_01",
@@ -1087,7 +1087,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10102438,
+          "offset": 10096012,
           "record_key": 1002637,
           "record_rel_offset": 719,
           "record_name": "mine_rock_01",
@@ -1096,7 +1096,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10102446,
+          "offset": 10096020,
           "record_key": 1002637,
           "record_rel_offset": 727,
           "record_name": "mine_rock_01",
@@ -1105,7 +1105,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10103413,
+          "offset": 10096986,
           "record_key": 1002638,
           "record_rel_offset": 568,
           "record_name": "mine_rock_02",
@@ -1114,7 +1114,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10103421,
+          "offset": 10096994,
           "record_key": 1002638,
           "record_rel_offset": 576,
           "record_name": "mine_rock_02",
@@ -1123,7 +1123,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10103493,
+          "offset": 10097066,
           "record_key": 1002638,
           "record_rel_offset": 648,
           "record_name": "mine_rock_02",
@@ -1132,7 +1132,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10103501,
+          "offset": 10097074,
           "record_key": 1002638,
           "record_rel_offset": 656,
           "record_name": "mine_rock_02",
@@ -1141,7 +1141,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10103564,
+          "offset": 10097137,
           "record_key": 1002638,
           "record_rel_offset": 719,
           "record_name": "mine_rock_02",
@@ -1150,7 +1150,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10103572,
+          "offset": 10097145,
           "record_key": 1002638,
           "record_rel_offset": 727,
           "record_name": "mine_rock_02",
@@ -1159,7 +1159,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10104539,
+          "offset": 10098111,
           "record_key": 1002639,
           "record_rel_offset": 568,
           "record_name": "mine_rock_03",
@@ -1168,7 +1168,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10104547,
+          "offset": 10098119,
           "record_key": 1002639,
           "record_rel_offset": 576,
           "record_name": "mine_rock_03",
@@ -1177,7 +1177,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10104619,
+          "offset": 10098191,
           "record_key": 1002639,
           "record_rel_offset": 648,
           "record_name": "mine_rock_03",
@@ -1186,7 +1186,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10104627,
+          "offset": 10098199,
           "record_key": 1002639,
           "record_rel_offset": 656,
           "record_name": "mine_rock_03",
@@ -1195,7 +1195,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10104690,
+          "offset": 10098262,
           "record_key": 1002639,
           "record_rel_offset": 719,
           "record_name": "mine_rock_03",
@@ -1204,7 +1204,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10104698,
+          "offset": 10098270,
           "record_key": 1002639,
           "record_rel_offset": 727,
           "record_name": "mine_rock_03",
@@ -1213,7 +1213,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10105665,
+          "offset": 10099236,
           "record_key": 1001350,
           "record_rel_offset": 568,
           "record_name": "mine_rock_04",
@@ -1222,7 +1222,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10105673,
+          "offset": 10099244,
           "record_key": 1001350,
           "record_rel_offset": 576,
           "record_name": "mine_rock_04",
@@ -1231,7 +1231,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10105745,
+          "offset": 10099316,
           "record_key": 1001350,
           "record_rel_offset": 648,
           "record_name": "mine_rock_04",
@@ -1240,7 +1240,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10105753,
+          "offset": 10099324,
           "record_key": 1001350,
           "record_rel_offset": 656,
           "record_name": "mine_rock_04",
@@ -1249,7 +1249,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10105816,
+          "offset": 10099387,
           "record_key": 1001350,
           "record_rel_offset": 719,
           "record_name": "mine_rock_04",
@@ -1258,7 +1258,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10105824,
+          "offset": 10099395,
           "record_key": 1001350,
           "record_rel_offset": 727,
           "record_name": "mine_rock_04",
@@ -1267,7 +1267,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10106791,
+          "offset": 10100361,
           "record_key": 1001351,
           "record_rel_offset": 568,
           "record_name": "mine_rock_05",
@@ -1276,7 +1276,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10106799,
+          "offset": 10100369,
           "record_key": 1001351,
           "record_rel_offset": 576,
           "record_name": "mine_rock_05",
@@ -1285,7 +1285,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10106871,
+          "offset": 10100441,
           "record_key": 1001351,
           "record_rel_offset": 648,
           "record_name": "mine_rock_05",
@@ -1294,7 +1294,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10106879,
+          "offset": 10100449,
           "record_key": 1001351,
           "record_rel_offset": 656,
           "record_name": "mine_rock_05",
@@ -1303,7 +1303,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10106942,
+          "offset": 10100512,
           "record_key": 1001351,
           "record_rel_offset": 719,
           "record_name": "mine_rock_05",
@@ -1312,7 +1312,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10106950,
+          "offset": 10100520,
           "record_key": 1001351,
           "record_rel_offset": 727,
           "record_name": "mine_rock_05",
@@ -1321,7 +1321,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10107917,
+          "offset": 10101486,
           "record_key": 1001352,
           "record_rel_offset": 568,
           "record_name": "mine_rock_06",
@@ -1330,7 +1330,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10107925,
+          "offset": 10101494,
           "record_key": 1001352,
           "record_rel_offset": 576,
           "record_name": "mine_rock_06",
@@ -1339,7 +1339,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10107997,
+          "offset": 10101566,
           "record_key": 1001352,
           "record_rel_offset": 648,
           "record_name": "mine_rock_06",
@@ -1348,7 +1348,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10108005,
+          "offset": 10101574,
           "record_key": 1001352,
           "record_rel_offset": 656,
           "record_name": "mine_rock_06",
@@ -1357,7 +1357,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10108068,
+          "offset": 10101637,
           "record_key": 1001352,
           "record_rel_offset": 719,
           "record_name": "mine_rock_06",
@@ -1366,7 +1366,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10108076,
+          "offset": 10101645,
           "record_key": 1001352,
           "record_rel_offset": 727,
           "record_name": "mine_rock_06",
@@ -1375,7 +1375,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10109046,
+          "offset": 10102614,
           "record_key": 1001353,
           "record_rel_offset": 571,
           "record_name": "mine_rock_07",
@@ -1384,7 +1384,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10109054,
+          "offset": 10102622,
           "record_key": 1001353,
           "record_rel_offset": 579,
           "record_name": "mine_rock_07",
@@ -1393,7 +1393,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10109126,
+          "offset": 10102694,
           "record_key": 1001353,
           "record_rel_offset": 651,
           "record_name": "mine_rock_07",
@@ -1402,7 +1402,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10109134,
+          "offset": 10102702,
           "record_key": 1001353,
           "record_rel_offset": 659,
           "record_name": "mine_rock_07",
@@ -1411,7 +1411,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10109197,
+          "offset": 10102765,
           "record_key": 1001353,
           "record_rel_offset": 722,
           "record_name": "mine_rock_07",
@@ -1420,7 +1420,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10109205,
+          "offset": 10102773,
           "record_key": 1001353,
           "record_rel_offset": 730,
           "record_name": "mine_rock_07",
@@ -1429,7 +1429,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10110175,
+          "offset": 10103742,
           "record_key": 1001354,
           "record_rel_offset": 571,
           "record_name": "mine_rock_08",
@@ -1438,7 +1438,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10110183,
+          "offset": 10103750,
           "record_key": 1001354,
           "record_rel_offset": 579,
           "record_name": "mine_rock_08",
@@ -1447,7 +1447,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10110255,
+          "offset": 10103822,
           "record_key": 1001354,
           "record_rel_offset": 651,
           "record_name": "mine_rock_08",
@@ -1456,7 +1456,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10110263,
+          "offset": 10103830,
           "record_key": 1001354,
           "record_rel_offset": 659,
           "record_name": "mine_rock_08",
@@ -1465,7 +1465,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10110326,
+          "offset": 10103893,
           "record_key": 1001354,
           "record_rel_offset": 722,
           "record_name": "mine_rock_08",
@@ -1474,7 +1474,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10110334,
+          "offset": 10103901,
           "record_key": 1001354,
           "record_rel_offset": 730,
           "record_name": "mine_rock_08",
@@ -1483,7 +1483,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10111304,
+          "offset": 10104870,
           "record_key": 1001482,
           "record_rel_offset": 571,
           "record_name": "mine_rock_09",
@@ -1492,7 +1492,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10111312,
+          "offset": 10104878,
           "record_key": 1001482,
           "record_rel_offset": 579,
           "record_name": "mine_rock_09",
@@ -1501,7 +1501,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10111384,
+          "offset": 10104950,
           "record_key": 1001482,
           "record_rel_offset": 651,
           "record_name": "mine_rock_09",
@@ -1510,7 +1510,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10111392,
+          "offset": 10104958,
           "record_key": 1001482,
           "record_rel_offset": 659,
           "record_name": "mine_rock_09",
@@ -1519,7 +1519,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10111455,
+          "offset": 10105021,
           "record_key": 1001482,
           "record_rel_offset": 722,
           "record_name": "mine_rock_09",
@@ -1528,7 +1528,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10111463,
+          "offset": 10105029,
           "record_key": 1001482,
           "record_rel_offset": 730,
           "record_name": "mine_rock_09",
@@ -1537,7 +1537,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10112448,
+          "offset": 10106013,
           "record_key": 1001255,
           "record_rel_offset": 586,
           "record_name": "mine_stone_01",
@@ -1546,7 +1546,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10112456,
+          "offset": 10106021,
           "record_key": 1001255,
           "record_rel_offset": 594,
           "record_name": "mine_stone_01",
@@ -1555,7 +1555,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10112528,
+          "offset": 10106093,
           "record_key": 1001255,
           "record_rel_offset": 666,
           "record_name": "mine_stone_01",
@@ -1564,7 +1564,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10112536,
+          "offset": 10106101,
           "record_key": 1001255,
           "record_rel_offset": 674,
           "record_name": "mine_stone_01",
@@ -1573,7 +1573,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10112599,
+          "offset": 10106164,
           "record_key": 1001255,
           "record_rel_offset": 737,
           "record_name": "mine_stone_01",
@@ -1582,7 +1582,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10112607,
+          "offset": 10106172,
           "record_key": 1001255,
           "record_rel_offset": 745,
           "record_name": "mine_stone_01",
@@ -1591,7 +1591,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10113562,
+          "offset": 10107126,
           "record_key": 17030004,
           "record_rel_offset": 556,
           "record_name": "mine_gold",
@@ -1600,7 +1600,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10113570,
+          "offset": 10107134,
           "record_key": 17030004,
           "record_rel_offset": 564,
           "record_name": "mine_gold",
@@ -1609,7 +1609,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10113642,
+          "offset": 10107206,
           "record_key": 17030004,
           "record_rel_offset": 636,
           "record_name": "mine_gold",
@@ -1618,7 +1618,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10113650,
+          "offset": 10107214,
           "record_key": 17030004,
           "record_rel_offset": 644,
           "record_name": "mine_gold",
@@ -1627,7 +1627,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10113713,
+          "offset": 10107277,
           "record_key": 17030004,
           "record_rel_offset": 707,
           "record_name": "mine_gold",
@@ -1636,7 +1636,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10113721,
+          "offset": 10107285,
           "record_key": 17030004,
           "record_rel_offset": 715,
           "record_name": "mine_gold",
@@ -1645,7 +1645,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10114681,
+          "offset": 10108244,
           "record_key": 17030018,
           "record_rel_offset": 561,
           "record_name": "mine_gold_cave",
@@ -1654,7 +1654,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10114689,
+          "offset": 10108252,
           "record_key": 17030018,
           "record_rel_offset": 569,
           "record_name": "mine_gold_cave",
@@ -1663,7 +1663,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10114761,
+          "offset": 10108324,
           "record_key": 17030018,
           "record_rel_offset": 641,
           "record_name": "mine_gold_cave",
@@ -1672,7 +1672,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10114769,
+          "offset": 10108332,
           "record_key": 17030018,
           "record_rel_offset": 649,
           "record_name": "mine_gold_cave",
@@ -1681,7 +1681,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10114832,
+          "offset": 10108395,
           "record_key": 17030018,
           "record_rel_offset": 712,
           "record_name": "mine_gold_cave",
@@ -1690,7 +1690,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10114840,
+          "offset": 10108403,
           "record_key": 17030018,
           "record_rel_offset": 720,
           "record_name": "mine_gold_cave",
@@ -1699,7 +1699,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10115797,
+          "offset": 10109359,
           "record_key": 17030009,
           "record_rel_offset": 558,
           "record_name": "mine_silver",
@@ -1708,7 +1708,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10115805,
+          "offset": 10109367,
           "record_key": 17030009,
           "record_rel_offset": 566,
           "record_name": "mine_silver",
@@ -1717,7 +1717,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10115877,
+          "offset": 10109439,
           "record_key": 17030009,
           "record_rel_offset": 638,
           "record_name": "mine_silver",
@@ -1726,7 +1726,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10115885,
+          "offset": 10109447,
           "record_key": 17030009,
           "record_rel_offset": 646,
           "record_name": "mine_silver",
@@ -1735,7 +1735,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10115948,
+          "offset": 10109510,
           "record_key": 17030009,
           "record_rel_offset": 709,
           "record_name": "mine_silver",
@@ -1744,7 +1744,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10115956,
+          "offset": 10109518,
           "record_key": 17030009,
           "record_rel_offset": 717,
           "record_name": "mine_silver",
@@ -1753,7 +1753,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10116918,
+          "offset": 10110479,
           "record_key": 17030013,
           "record_rel_offset": 563,
           "record_name": "mine_silver_cave",
@@ -1762,7 +1762,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10116926,
+          "offset": 10110487,
           "record_key": 17030013,
           "record_rel_offset": 571,
           "record_name": "mine_silver_cave",
@@ -1771,7 +1771,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10116998,
+          "offset": 10110559,
           "record_key": 17030013,
           "record_rel_offset": 643,
           "record_name": "mine_silver_cave",
@@ -1780,7 +1780,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10117006,
+          "offset": 10110567,
           "record_key": 17030013,
           "record_rel_offset": 651,
           "record_name": "mine_silver_cave",
@@ -1789,7 +1789,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10117069,
+          "offset": 10110630,
           "record_key": 17030013,
           "record_rel_offset": 714,
           "record_name": "mine_silver_cave",
@@ -1798,7 +1798,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10117077,
+          "offset": 10110638,
           "record_key": 17030013,
           "record_rel_offset": 722,
           "record_name": "mine_silver_cave",
@@ -1807,7 +1807,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10117985,
+          "offset": 10111545,
           "record_key": 2530061,
           "record_rel_offset": 509,
           "record_name": "cave_break_stalac_02",
@@ -1816,7 +1816,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10117993,
+          "offset": 10111553,
           "record_key": 2530061,
           "record_rel_offset": 517,
           "record_name": "cave_break_stalac_02",
@@ -1825,7 +1825,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10118065,
+          "offset": 10111625,
           "record_key": 2530061,
           "record_rel_offset": 589,
           "record_name": "cave_break_stalac_02",
@@ -1834,7 +1834,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10118073,
+          "offset": 10111633,
           "record_key": 2530061,
           "record_rel_offset": 597,
           "record_name": "cave_break_stalac_02",
@@ -1843,7 +1843,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10118136,
+          "offset": 10111696,
           "record_key": 2530061,
           "record_rel_offset": 660,
           "record_name": "cave_break_stalac_02",
@@ -1852,7 +1852,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10118144,
+          "offset": 10111704,
           "record_key": 2530061,
           "record_rel_offset": 668,
           "record_name": "cave_break_stalac_02",
@@ -1861,7 +1861,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10119041,
+          "offset": 10112600,
           "record_key": 1004924,
           "record_rel_offset": 498,
           "record_name": "gimmick_stalactite_0003",
@@ -1870,7 +1870,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10119049,
+          "offset": 10112608,
           "record_key": 1004924,
           "record_rel_offset": 506,
           "record_name": "gimmick_stalactite_0003",
@@ -1879,7 +1879,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10119121,
+          "offset": 10112680,
           "record_key": 1004924,
           "record_rel_offset": 578,
           "record_name": "gimmick_stalactite_0003",
@@ -1888,7 +1888,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10119129,
+          "offset": 10112688,
           "record_key": 1004924,
           "record_rel_offset": 586,
           "record_name": "gimmick_stalactite_0003",
@@ -1897,7 +1897,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10119192,
+          "offset": 10112751,
           "record_key": 1004924,
           "record_rel_offset": 649,
           "record_name": "gimmick_stalactite_0003",
@@ -1906,7 +1906,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10119200,
+          "offset": 10112759,
           "record_key": 1004924,
           "record_rel_offset": 657,
           "record_name": "gimmick_stalactite_0003",
@@ -1915,7 +1915,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10120097,
+          "offset": 10113655,
           "record_key": 1004925,
           "record_rel_offset": 498,
           "record_name": "gimmick_stalactite_0004",
@@ -1924,7 +1924,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10120105,
+          "offset": 10113663,
           "record_key": 1004925,
           "record_rel_offset": 506,
           "record_name": "gimmick_stalactite_0004",
@@ -1933,7 +1933,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10120177,
+          "offset": 10113735,
           "record_key": 1004925,
           "record_rel_offset": 578,
           "record_name": "gimmick_stalactite_0004",
@@ -1942,7 +1942,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10120185,
+          "offset": 10113743,
           "record_key": 1004925,
           "record_rel_offset": 586,
           "record_name": "gimmick_stalactite_0004",
@@ -1951,7 +1951,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10120248,
+          "offset": 10113806,
           "record_key": 1004925,
           "record_rel_offset": 649,
           "record_name": "gimmick_stalactite_0004",
@@ -1960,7 +1960,7 @@
           "patched": "0200000000000000"
         },
         {
-          "offset": 10120256,
+          "offset": 10113814,
           "record_key": 1004925,
           "record_rel_offset": 657,
           "record_name": "gimmick_stalactite_0004",

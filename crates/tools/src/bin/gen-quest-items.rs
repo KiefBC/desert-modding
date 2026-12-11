@@ -263,7 +263,8 @@ fn render(keys: &[u32], counts: &[(&Family, usize)], items_total: usize, build: 
     l("//!");
     l("//! The rule. An item's inventory group path is the longest parent chain of");
     l("//! the itemgroupinfo groups that list it (a group named by two parents takes");
-    l("//! the later one in record order). The item counts when that path, by the");
+    l("//! the later one in record order). Ignore the Keepsake and Document");
+    l("//! CollectionStorage folders when ranking paths. An item counts if the path by");
     l("//! groups' editor names, is one of:");
     l("//!");
     let total: usize = counts.iter().map(|(_, n)| n).sum();
@@ -385,12 +386,19 @@ fn run(cli: &Cli) -> Result<()> {
     let path = |mut g: usize| -> Vec<usize> {
         let mut p = Vec::new();
         while !p.contains(&g) {
+            // 27311695 inserts these storage folders above existing groups.
+            // Exclude them before comparing depths so they cannot win a tie
+            // against the item's actual quest group. Keep them in p until
+            // the walk finishes to preserve cycle detection.
             p.push(g);
             match parent.get(&g) {
                 Some(&up) => g = up,
                 None => break,
             }
         }
+        p.retain(|&i| !matches!(groups[i].name.as_str(),
+            "ItemGroup_ETC_Quest_Memory_CollectionStorage" | "ItemGroup_ETC_Document_CollectionStorage"
+            | "ItemGroup_ETC_Quest_Memory_CollectionStorage_Invisible" | "ItemGroup_ETC_Document_CollectionStorage_Invisible"));
         p.reverse();
         p
     };

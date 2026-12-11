@@ -6,7 +6,7 @@
 //! position-independent prologue, and one static-info access chain laid out
 //! the way the 26949954 codegen lays it out (two callers handing a getter its
 //! manager with `mov rcx,[rip+slot]; call`, the getter's 48-byte-entry lookup
-//! and its call into an accessor function at `+0xCB`, the head `0x69` into
+//! and its call into an accessor function at `+0xCB`, the head `0x9e` into
 //! that function, the `lea rcx,[rbp+0x50]` tail, the one-record stream fill
 //! and the loader call 0x88 past the accessor's call, into a loader opening
 //! with the 12-byte prologue), so every subcommand has something real to find
@@ -32,7 +32,7 @@ const GETTER: u32 = 0x1700;
 /// The getter's `E8` into the accessor function.
 const GETTER_CALL: u32 = GETTER + 0xCB;
 const ACCESSOR_FN: u32 = 0x1800;
-const HEAD: u32 = ACCESSOR_FN + 0x69;
+const HEAD: u32 = ACCESSOR_FN + 0x9e;
 const SLOT: u32 = RDATA + 0x800;
 const NAME: u32 = RDATA + 0x100;
 const ACCESSOR_CALL: u32 = HEAD + 18;
@@ -104,12 +104,16 @@ fn image() -> SynthPe {
     // The accessor function (its start is the getter's call target; no
     // RUNTIME_FUNCTION of its own). The head:
     // mov r9,[r9]; lea r8,[rip+NAME]; mov rdx,[r14+0x10]; lea rcx,[rbp+0x50]; call LOADER
-    pe.code(ACCESSOR_FN, &[0x90; 0x69]);
+    pe.code(ACCESSOR_FN, &[0x90; 0x9e]);
     let mut head = vec![0x4D, 0x8B, 0x09, 0x4C, 0x8D, 0x05];
     head.extend_from_slice(&rel32(HEAD + 10, NAME));
     head.extend_from_slice(&[0x49, 0x8B, 0x56, 0x10, 0x48, 0x8D, 0x4D, 0x50, 0xE8]);
     head.extend_from_slice(&rel32(ACCESSOR_CALL + 5, LOADER));
     pe.code(HEAD, &head);
+    // An eager copy has the very same head in 27311695. Its +0x67
+    // tail must not turn into a second lazy site in the census.
+    head[17] = 0x67;
+    pe.code(0x1B00, &head);
     // lea r9,[rbp-0x30]; movzx r8d,r15w; mov rdx,rsi; mov rcx,r14; call LOADER
     let mut call = vec![0x4C, 0x8D, 0x4D, 0xD0, 0x45, 0x0F, 0xB7, 0xC7, 0x48, 0x8B, 0xD6, 0x49, 0x8B, 0xCE, 0xE8];
     call.extend_from_slice(&rel32(LOADER_CALL + 19, LOADER));
@@ -117,6 +121,7 @@ fn image() -> SynthPe {
     pe.code(LOADER_CALL, &call);
     pe.code(LOADER, &LOADER_PROLOGUE).function(LOADER, LOADER + 0x20);
     pe.data(NAME, b"gimmickinfo\0");
+    pe.data(RDATA + 0x200, b".?AVClientActorManager@pa@@\0");
     pe
 }
 
@@ -272,13 +277,13 @@ fn census_finds_the_planted_site_end_to_end() {
     assert!(s.contains("manager: count +0x20, entries +0x18, stride 48, object +0x20: 1"), "{s}");
     assert!(s.contains("getter start -> accessor call: 0xcb: 1"), "{s}");
     assert!(s.contains("slot vote: 2 `mov rcx,[rip+slot]; call` pair(s) exe-wide"), "{s}");
-    assert!(s.contains("function start from a getter's call at 1, head offset into the function 0x69: 1"), "{s}");
+    assert!(s.contains("function start from a getter's call at 1, head offset into the function 0x9e: 1"), "{s}");
     assert!(s.contains("tails: lea rcx,[rbp+d8]: 1"), "{s}");
     assert!(s.contains("0 accessor(s) without a getter; 0 without a settled slot; 0 with getters disagreeing on the slot; 1 distinct slot(s)"), "{s}");
     assert!(s.contains("loader calls: 1/1 found, 1 open with LOADER_PREFIX, 1 with LOADER_PROLOGUE (12 bytes)"), "{s}");
     assert!(s.contains("distance from the head: 0x9a: 1"), "{s}");
     assert!(s.contains("0x88..0x88"), "{s}");
-    assert!(s.contains(&format!("gimmickinfo: accessor function +{ACCESSOR_FN:#x}, head +{HEAD:#x} (+0x69 in)")), "{s}");
+    assert!(s.contains(&format!("gimmickinfo: accessor function +{ACCESSOR_FN:#x}, head +{HEAD:#x} (+0x9e in)")), "{s}");
     assert!(s.contains(&format!("getter +{GETTER:#x}, slot +{SLOT:#x} (2 vote(s)), call +{GETTER_CALL:#x}")), "{s}");
     assert!(s.contains(&format!("-> loader +{LOADER:#x}, prologue = LOADER_PROLOGUE")), "{s}");
     assert!(s.contains("stream fill: buffer +0x20 size +0x28 cursor +0x2c, cursor from a register (one record) at 1 of 1 sites\n"), "{s}");
@@ -310,19 +315,31 @@ fn pe_prints_the_headers_and_the_exception_directory() {
 }
 
 #[test]
+fn report_flags_a_missing_manager_even_when_the_code_matches() {
+    let f = Fixture::new();
+    let mut pe = image();
+    pe.data(RDATA + 0x200, b"ClientActorManager::onLogoutActor_Detail\0");
+    pe.write(f.dir.path(), "synth.exe");
+    let good = f.file("good.txt", GOOD_SIGS);
+    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&f.names())], "27311695");
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("ClientActorManager RTTI name for auto-loot, found 0"));
+}
+
+#[test]
 fn report_exits_one_when_dirty_and_zero_when_clean() {
     let f = Fixture::new();
     let names = f.names();
     let dirty = f.file("dirty.txt", &format!("{GOOD_SIGS}{DEAD_SIG}"));
-    let o = f.run(&["report", "--sigs", p(&dirty), "--names", p(&names)], "26949954");
+    let o = f.run(&["report", "--sigs", p(&dirty), "--names", p(&names)], "27311695");
     let s = text(&o);
     assert_eq!(o.status.code(), Some(1), "{s}");
-    assert!(s.starts_with("# retarget report: build 26949954"), "{s}");
+    assert!(s.starts_with("# retarget report: build 27311695"), "{s}");
     assert!(s.contains("To re-derive: moved."), "{s}");
     assert!(s.contains("Verdict: work to do"), "{s}");
 
     let good = f.file("good.txt", GOOD_SIGS);
-    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&names)], "26949954");
+    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&names)], "27311695");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(text(&o).contains("Verdict: clean"));
     assert!(
