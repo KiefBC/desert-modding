@@ -48,7 +48,7 @@
 //!
 //! Pure and always compiled, so it is unit tested natively on Linux.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use desert_core::dispatch_walk::{self, DropRow, Mission as WalkedMission};
 
@@ -251,6 +251,7 @@ fn find<S>(slots: &[S], key: u32, key_of: fn(&S) -> &AtomicU32) -> Option<&S> {
 /// tests can drive a fresh, small one.
 pub struct Missions<const N: usize = MAX_MISSIONS> {
     slots: [MissionSlot; N],
+    published: AtomicUsize,
     refused: AtomicU64,
 }
 
@@ -262,7 +263,7 @@ impl<const N: usize> Default for Missions<N> {
 
 impl<const N: usize> Missions<N> {
     pub const fn new() -> Self {
-        Missions { slots: [const { MissionSlot::new() }; N], refused: AtomicU64::new(0) }
+        Missions { slots: [const { MissionSlot::new() }; N], published: AtomicUsize::new(0), refused: AtomicU64::new(0) }
     }
 
     /// Record mission `m` of the `factionnode` record `node_key` (manager
@@ -300,7 +301,11 @@ impl<const N: usize> Missions<N> {
         w(&s.nleaves, n as u32);
         w(&s.leaves_total, m.leaves_total as u32);
         s.repeatable.store(m.repeatable, Ordering::Relaxed);
-        s.ready.store(true, Ordering::Release);
+        // Only the first publisher for this key advances the census, even
+        // when two loader threads finish the same slot concurrently.
+        if !s.ready.swap(true, Ordering::Release) {
+            self.published.fetch_add(1, Ordering::Release);
+        }
         true
     }
 
@@ -325,7 +330,7 @@ impl<const N: usize> Missions<N> {
     }
 
     pub fn len(&self) -> usize {
-        self.slots.iter().filter(|s| s.ready.load(Ordering::Acquire)).count()
+        self.published.load(Ordering::Acquire)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -453,8 +458,12 @@ impl RowSlot {
         }
     }
 
-    fn read(&self) -> Option<RememberedRow> {
+    fn read(&self, include: &impl Fn(RowKind) -> bool) -> Option<RememberedRow> {
         if !self.ready.load(Ordering::Acquire) {
+            return None;
+        }
+        let kind = RowKind::from_code(self.kind.load(Ordering::Relaxed));
+        if !include(kind) {
             return None;
         }
         let n = (self.n.load(Ordering::Relaxed) as usize).min(MAX_ROW_ENTRIES);
@@ -474,7 +483,7 @@ impl RowSlot {
         Some(RememberedRow {
             key: self.key.load(Ordering::Relaxed),
             idx: self.idx.load(Ordering::Relaxed),
-            kind: RowKind::from_code(self.kind.load(Ordering::Relaxed)),
+            kind,
             declared: self.declared.load(Ordering::Relaxed),
             total: self.total.load(Ordering::Relaxed),
             draws: self.draws.load(Ordering::Relaxed),
@@ -489,6 +498,7 @@ impl RowSlot {
 /// behind [`rows`] (about 2.6 MB of atomics, in `.bss`: 64 entries a row).
 pub struct Rows<const N: usize = MAX_ROWS> {
     slots: [RowSlot; N],
+    published: AtomicUsize,
     refused: AtomicU64,
 }
 
@@ -500,7 +510,7 @@ impl<const N: usize> Default for Rows<N> {
 
 impl<const N: usize> Rows<N> {
     pub const fn new() -> Self {
-        Rows { slots: [const { RowSlot::new() }; N], refused: AtomicU64::new(0) }
+        Rows { slots: [const { RowSlot::new() }; N], published: AtomicUsize::new(0), refused: AtomicU64::new(0) }
     }
 
     /// Record row `key` (manager index `idx`) as walked. `false` (and counted)
@@ -530,12 +540,21 @@ impl<const N: usize> Rows<N> {
             dst.max.store(e.max.value, Ordering::Relaxed);
         }
         s.n.store(row.entries.len() as u32, Ordering::Relaxed);
-        s.ready.store(true, Ordering::Release);
+        // Only the first publisher for this key advances the census, even
+        // when two loader threads finish the same slot concurrently.
+        if !s.ready.swap(true, Ordering::Release) {
+            self.published.fetch_add(1, Ordering::Release);
+        }
         true
     }
 
     pub fn snapshot(&self) -> Vec<RememberedRow> {
-        self.slots.iter().filter_map(RowSlot::read).collect()
+        self.snapshot_where(|_| true)
+    }
+
+    /// Filter before allocating and copying each row's entries.
+    pub fn snapshot_where(&self, include: impl Fn(RowKind) -> bool) -> Vec<RememberedRow> {
+        self.slots.iter().filter_map(|s| s.read(&include)).collect()
     }
 
     pub fn mark_logged(&self, key: u32) {
@@ -545,7 +564,7 @@ impl<const N: usize> Rows<N> {
     }
 
     pub fn len(&self) -> usize {
-        self.slots.iter().filter(|s| s.ready.load(Ordering::Acquire)).count()
+        self.published.load(Ordering::Acquire)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -637,6 +656,7 @@ mod tests {
         m.key = 0;
         assert!(!t.remember(1, 0, 1, &m));
         assert_eq!(t.refused(), 2);
+        assert_eq!(t.len(), 64);
         // A key already in the full table still rewrites.
         m.key = 5;
         assert!(t.remember(1, 0, 1, &m));
@@ -649,6 +669,8 @@ mod tests {
         let row = dispatch_walk::dropset(&rec, 400005, 12).unwrap();
         assert!(t.remember(400005, 12, RowKind::Lever(RowGroup::Pouch), &row));
         assert!(t.remember(400005, 12, RowKind::Lever(RowGroup::Pouch), &row), "a reload rewrites");
+        assert_eq!(t.len(), 1);
+        assert!(t.snapshot_where(|kind| kind == RowKind::Reward).is_empty());
         let got = t.snapshot();
         assert_eq!(got.len(), 1);
         let r = &got[0];

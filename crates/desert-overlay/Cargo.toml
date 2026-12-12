@@ -10,8 +10,7 @@ workspace = true
 
 [lib]
 name = "desert_overlay"
-# A library, not a plugin: `desert-tooling` is the only cdylib in the
-# workspace and the only DllMain. This crate is linked into it and exposes
+# Linked into the shipped plugin by desert-tooling. Exposes
 # `start(hmodule, sections)`.
 crate-type = ["rlib"]
 

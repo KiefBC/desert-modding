@@ -89,6 +89,14 @@ tools-check:
 tools-check-game: tools
     CARGO_BUILD_TARGET={{native}} {{nix}} cargo test --manifest-path crates/tools/Cargo.toml -- --ignored
 
+# Replay recorded pickups in a Windows test process. No game, install or save required.
+replay:
+    # Fail if a renamed or missing test would make Cargo report zero tests.
+    {{nix}} cargo test --locked --target x86_64-pc-windows-gnu -p desert-harvest --lib -- --ignored --exact looter::autogather::replay::gameplay --nocapture | grep -F 'test result: ok. 1 passed;'
+
+# All plugin tests plus read-only checks against the installed exe and extracted tables.
+verify: test test-game
+
 # Unit tests on both targets: native Linux, then the Windows binaries via WSL interop.
 test: test-native test-win
 
@@ -97,7 +105,7 @@ test-native:
     {{nix}} cargo test --target {{native}}
 
 # Unit tests built for Windows and run through WSL interop.
-test-win:
+test-win: replay
     {{nix}} cargo test
 
 # The #[ignore]d tests against the real CrimsonDesert.exe: signatures, vtable, record loader. Run after a game update.

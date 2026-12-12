@@ -6,12 +6,20 @@ Every tool here is a Rust binary in `crates/tools/`, built by `just tools`, offl
 
 ## After a game update
 
-Check runtime type information separately from byte signatures. On build 27311695
-all 13 signatures matched and all 141 lazy accessors resolved. The exact
-`ClientActorManager` type name was absent, even though a diagnostic string still
-mentioned the class. The report now checks for the exact name and the installed-game
-test checks the vtable. Run the independent core and dispatch suites even if the
-harvest test stops `just test-game`.
+Build 27311695 removed the actor and event type names. On stripped builds,
+`just retarget report` and the plugin share the checks in `looter/native.rs`.
+The logout diagnostic and player getter must reference one client global.
+The plugin follows its manager field at +0x30 and checks the player ID and
+finite position each time it acquires a world. It rereads the client and
+manager before using a cached world. The coordinate path needs no event API.
+
+For pickups, check the entity lookup and component readers against the
+independent gimmick table slot. Each native builder must match once and use
+the same prepare, mask, lookup, queue, allocator and enqueue as the event API.
+The IDs measured on 27311695 are 2062 for pickups, 2052 for catches and 2026
+for skinning. The live descriptor must also match the expected size and
+dispatch mode. A missing catch or skin builder disables only that mode.
+The report flags any missing builder so partial support is visible.
 
 The plugin finds everything by content, so an update breaks it only where the compiler's output changed under a byte pattern. The game's data comes from the game's own archives (`<install>/<group>/0.pamt` and `<n>.paz`), read offline by `crates/tools/src/paz.rs`; nothing reads from the DMM tool and no step needs a `DumpTable` launch. The DMM pack is still shipped; it is generated, not rebased. The procedure is a checklist:
 

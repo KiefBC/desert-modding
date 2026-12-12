@@ -148,8 +148,8 @@ pub(crate) fn on(tab: Tab, mut field: Field) -> Field {
 /// to the previous field on the same tab, so the order below is what makes the
 /// three tabs come out as:
 ///
-/// - Harvest: `Enabled`, `AutoGather`, four auto-loot rows ("Gather nodes:"
-///   with unarmed, "Loose items:", "Creatures:", "Bodies:"), `Hunting`, "Item log:" `LootLogMinTier`,
+/// - Harvest: `Enabled`, `AutoGather`, four auto-loot rows ("Gather nodes:",
+///   "Loose items:", "Creatures:", "Bodies:"), `Hunting`, "Item log:" `LootLogMinTier`,
 ///   `LootLogMoney`, `LootLogQuest` (each on its own row), `ScanRange`,
 ///   `GatherRange`, `GatherInterval`, `NodeCooldown`, `StackLimit`, then
 ///   "Yield multipliers:" `Foraging` .. `Critters`, then "Pouches and
@@ -415,7 +415,6 @@ Scale=1.5
                 "|GatherMining",
                 "|GatherOre",
                 "|GatherMoney",
-                "|GatherUnarmed",
                 "GatherItems",
                 "|GatherGear",
                 "GatherBugs",
@@ -701,12 +700,28 @@ Scale=1.5
             assert!(c.gather_bugs && c.gather_fish && !c.gather_critters);
         }
 
+        #[test]
+        fn legacy_unarmed_setting_cannot_block_or_enable_marigold_pickup() {
+            let family = desert_core::collect::family_by_name("marigold_01").unwrap();
+            assert_eq!(family, Family::Foraging);
+            for (old, foraging) in [(0, 1), (1, 0)] {
+                let (cfg, warnings) = parse(&sectioned(&format!(
+                    "AutoGather=1\nGatherUnarmed={old}\nGatherForaging={foraging}\n"
+                )));
+                assert!(warnings.is_empty(), "{warnings:?}");
+                assert!(cfg.auto_gather);
+                assert_eq!(cfg.allows_family(family), foraging == 1);
+                assert!(!cfg.summary().contains("GatherUnarmed"));
+            }
+            assert!(schema().field("GatherUnarmed").is_none());
+        }
+
         /// `GatherMoney` is a family switch like the four above - it has an
         /// `allows_family` arm and a `Family::Money` behind it - but it is the one
         /// that starts **off**, so it is held to the opposite default. The coin
         /// props carry neither an interaction object nor an instance object, so
-        /// they classify `Unarmed`, and `GatherUnarmed=1` (the default) plus this
-        /// would forge a pickup at one the same way as at an ore dropping. Nobody
+        /// they classify `Unarmed`. Enabling this switch would forge a pickup
+        /// at one the same way as at an ore dropping. Nobody
         /// has tried that in game yet, and a MINOR may not change behaviour.
         #[test]
         fn gather_money_defaults_off_and_follows_the_family_switch() {

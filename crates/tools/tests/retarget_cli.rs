@@ -323,7 +323,7 @@ fn report_flags_a_missing_manager_even_when_the_code_matches() {
     let good = f.file("good.txt", GOOD_SIGS);
     let o = f.run(&["report", "--sigs", p(&good), "--names", p(&f.names())], "27311695");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
-    assert!(text(&o).contains("ClientActorManager RTTI name for auto-loot, found 0"));
+    assert!(text(&o).contains("no verified client manager and component layout"));
 }
 
 #[test]

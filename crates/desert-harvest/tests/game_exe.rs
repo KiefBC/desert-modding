@@ -6,7 +6,7 @@
 //! which is where the code they test lives; `just test-game` runs both files.
 
 use desert_harvest::pattern::{self, Found, Pattern};
-use desert_harvest::{pe, rtti};
+use desert_harvest::{looter::native, pe, rtti};
 
 fn game_exe() -> std::path::PathBuf {
     if let Some(path) = std::env::var_os("EXE") { return path.into(); }
@@ -155,11 +155,36 @@ fn the_one_pass_scan_agrees_with_one_pattern_at_a_time() {
 // queue, ownership check, catch site or item log.
 #[test]
 #[ignore]
-fn actor_manager_vtable_is_unique() {
+fn actor_manager_and_native_builders_are_unique() {
     let file = std::fs::read(game_exe()).expect("game exe present");
     let h = pe::parse(&file).unwrap();
-    let img = pe::file_to_image(&file).unwrap();
-    let vt = rtti::vtables_for_class(&img, h.image_base, ".?AVClientActorManager@pa@@");
-    println!("ClientActorManager vtables: {vt:x?}");
-    assert_eq!(vt.len(), 1, "auto-loot requires a verified actor manager");
+    let mut img = pe::file_to_image(&file).unwrap();
+    // This build must work without the old RTTI chain.
+    assert!(rtti::vtables_for_class(&img, h.image_base, ".?AVClientActorManager@pa@@").is_empty());
+    let pats: Vec<_> = native::SIGNATURES.iter().map(|(_, p)| Pattern::parse(p).unwrap()).collect();
+    let found = pattern::find_unique_multi(&pats, &img);
+    let mut hits = std::collections::HashMap::new();
+    for ((name, _), result) in native::SIGNATURES.iter().zip(found) {
+        let Found::Unique(rva) = result else { panic!("{name} {result:?}") };
+        println!("{name} +{rva:#x}");
+        hits.insert(*name, rva);
+    }
+    for (name, _, rva) in SIGNATURES {
+        hits.insert(*name, *rva);
+    }
+    let hit = |name: &str| hits.get(name).copied();
+    let slot = native::client_slot(&img, hit).unwrap();
+    assert_eq!(slot, 0x70a64f0);
+    assert!(h.sections.iter().any(|s| s.is_data()
+        && (s.virtual_address..s.virtual_address + s.virtual_size).contains(&(slot as u32))));
+    assert!(native::components(&img, hit, 0x70a70d8));
+    assert!(!native::components(&img, hit, 0x70a70d0));
+    let queue = hits["desc_mask+queue_site"];
+    let ids = native::event_ids(&img, hit, queue);
+    assert_eq!(ids, native::EventIds { pickup: Some(2062), catch: Some(2052), skin: Some(2026) });
+    // Simulate a different client global and a changed enqueue destination.
+    img[hits["client_player"] + 3] ^= 8;
+    assert_eq!(native::client_slot(&img, hit), None);
+    img[hits["pickup_builder"] + 0xeb] ^= 1;
+    assert_eq!(native::event_ids(&img, hit, queue), native::EventIds { pickup: None, ..ids });
 }

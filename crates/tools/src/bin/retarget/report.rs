@@ -13,6 +13,10 @@ use anyhow::Result;
 
 use crate::{census, peinfo, triage, Exe};
 
+// Share the pure operand checks without linking the Windows plugin workspace.
+#[path = "../../../../desert-harvest/src/looter/native.rs"]
+mod native;
+
 /// Returns `true` when every non-optional signature hits once, no accessor
 /// tail was rejected, the `gimmickinfo` accessor is reached by a getter whose
 /// slot vote settled and has a loader call whose target opens with
@@ -21,8 +25,8 @@ use crate::{census, peinfo, triage, Exe};
 /// disagree on a slot and no table name has two, every getter reads the
 /// record count and the entries pointer at the same manager offsets (the entry
 /// stride is per table), every name a site passes is in the list, and the
-/// appmanifest build is the pinned one. Also require the actor manager's
-/// exact type name. The real-exe test separately checks the vtable chain. A loader target without the 12-byte
+/// appmanifest build is the pinned one. Require unique RTTI or the verified
+/// client, components and native event builders. A loader target without the 12-byte
 /// prologue elsewhere is not a failure: most loaders open with a different
 /// spill sequence on 26949954 (and on every build some tables call a loader of
 /// another shape), and the plugin only hooks the `gimmickinfo` one. Nor is a
@@ -171,8 +175,37 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
     let actor_type = desert_tools::pattern::Pattern::literal(b".?AVClientActorManager@pa@@\0");
     let actor_hits = actor_type.find_all_overlapping(&exe.image).len();
     writeln!(out, "| ClientActorManager RTTI | `looter/game.rs`, `game_exe.rs` | {actor_hits} exact type name(s) |")?;
-    if actor_hits != 1 {
-        why.push(format!("expected one ClientActorManager RTTI name for auto-loot, found {actor_hits}"));
+    if actor_hits == 0 {
+        let mut hits = std::collections::HashMap::new();
+        for (name, pattern) in native::SIGNATURES {
+            let matches = desert_tools::pattern::Pattern::parse(pattern)
+                .expect("built-in pattern").find_all_overlapping(&exe.image);
+            match matches.as_slice() {
+                [rva] => { hits.insert(*name, *rva); }
+                _ => why.push(format!("{name} has {} matches", matches.len())),
+            }
+        }
+        for row in &rows {
+            if let [rva] = row.hits.as_slice() {
+                hits.insert(row.sig.name.as_str(), *rva);
+            }
+        }
+        let hit = |name: &str| hits.get(name).copied();
+        let client = native::client_slot(&exe.image, hit);
+        let components = c.site_named("gimmickinfo").and_then(|g| g.slot())
+            .is_some_and(|slot| native::components(&exe.image, hit, slot as usize));
+        let ids = hit("desc_mask+queue").map(|q| native::event_ids(&exe.image, hit, q)).unwrap_or_default();
+        writeln!(out, "| Client and components | `looter/native.rs` | slot {}, components {components} |",
+            client.map_or_else(|| "unresolved".to_owned(), |rva| format!("+{rva:#x}")))?;
+        writeln!(out, "| Pickup, catch and skin | `looter/native.rs` | {ids:?} |")?;
+        if client.is_none() || !components {
+            why.push("no verified client manager and component layout".to_owned());
+        }
+        if ids.pickup.is_none() || ids.catch.is_none() || ids.skin.is_none() {
+            why.push("unverified native event builders".to_owned());
+        }
+    } else if actor_hits != 1 {
+        why.push(format!("ambiguous ClientActorManager RTTI ({actor_hits} names)"));
     }
     if !dead.is_empty() {
         why.push(format!("{} signature(s) not exactly once", dead.len()));

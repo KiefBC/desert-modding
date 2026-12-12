@@ -171,14 +171,15 @@ pub fn start(module: crate::module::ScanImage) {
         anchors.actor_manager_vtables.len(),
         t0.elapsed().as_secs_f64() * 1000.0
     );
-    // Type metadata is fixed for the lifetime of this module. Without a
-    // unique manager vtable no amount of polling globals can find the world.
-    // Keep the independent table hooks, recorder and item log available.
-    let world_supported = anchors.actor_manager_vtables.len() == 1;
+    let world_supported = anchors.actor_manager_vtables.len() == 1 || anchors.client_slot.is_some();
+    let can_send = anchors.actor_manager_vtables.len() == 1
+        || anchors.native_events.is_some_and(|ids| ids.pickup.is_some());
     if !world_supported {
-        crate::log!("[world] No unique ClientActorManager type. Auto-loot, auto-gather and player coordinates unavailable.");
+        crate::log!("[world] No unique actor manager. Auto-loot, auto-gather and coordinates unavailable.");
+    } else if !can_send {
+        crate::log!("[world] Pickup or component checks failed. Only coordinates and survey available.");
     }
-    let hooked = world_supported && install_sweep_hook(&module, &anchors);
+    let hooked = can_send && install_sweep_hook(&module, &anchors);
     let recorder = install_enqueue_hook(&module, &anchors);
     // The Hunting multiplier's hook, installed regardless of what the key is
     // set to: the callback reads the live value on every grant.
@@ -187,7 +188,8 @@ pub fn start(module: crate::module::ScanImage) {
     // `LootLogMinTier`, which the callback reads live; 0 is the vanilla log.
     // Its quest map is built later, by `itemlog::tick` in the loop below.
     itemlog::install(&module, &anchors);
-    let api_ok = world_supported && resolve_event_api(&module, &anchors);
+    let api_ok = can_send && resolve_event_api(&module, &anchors);
+    let cache_header = crate::looter::entry::yield_header(module.bytes());
     let module = module.into_module();
     events::set_module(module.clone());
     if cfg.enabled() {
@@ -197,7 +199,7 @@ pub fn start(module: crate::module::ScanImage) {
     }
 
     let mut auto = Gatherer::new(&cfg.looter);
-    load_yields();
+    if let Some(header) = &cache_header { load_yields(header); }
     // Give the game its loading phase before we start walking heap pointers.
     let mut world: Option<game::World> = None;
     let boot_grace = std::time::Duration::from_secs(20);
@@ -211,6 +213,7 @@ pub fn start(module: crate::module::ScanImage) {
     let mut k_gather = Hotkey::new(cfg.looter.key_gather);
     let mut k_record = Hotkey::new(cfg.looter.key_record);
     let mut descriptor_ok = false;
+    let mut next_descriptor_try = next_world_try;
     let mut hook_reported = false;
     let ini_poll = std::time::Duration::from_secs(RELOAD_POLL_SECS);
     let mut next_ini_poll = std::time::Instant::now() + ini_poll;
@@ -324,6 +327,7 @@ pub fn start(module: crate::module::ScanImage) {
         // same work either way and it is done once.
         if world.as_ref().is_some_and(|w| crate::looter::actors::find_manager_current(w).is_none()) {
             events::cancel_pending();
+            auto.clear_world();
             world = None;
         }
         if world_supported && world.is_none() && std::time::Instant::now() >= next_world_try {
@@ -337,14 +341,13 @@ pub fn start(module: crate::module::ScanImage) {
             std::thread::sleep(std::time::Duration::from_millis(30));
             continue;
         }
-        if world.is_some() && api_ok && !descriptor_ok {
+        if world.is_some() && api_ok && !descriptor_ok && std::time::Instant::now() >= next_descriptor_try {
             // Same cadence as the world retry: the table exists once the game
             // is past loading, which the world being found implies.
             if let Some(api) = events::api() {
                 descriptor_ok = resolve_descriptor(&module, &api);
                 if !descriptor_ok {
-                    next_world_try = std::time::Instant::now() + std::time::Duration::from_secs(3);
-                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    next_descriptor_try = std::time::Instant::now() + std::time::Duration::from_secs(3);
                 }
             }
         }
@@ -386,7 +389,7 @@ pub fn start(module: crate::module::ScanImage) {
             }
         }
         if events::take_yield_dirty() {
-            save_yields();
+            if let Some(header) = &cache_header { save_yields(header); }
         }
         if press_scan {
             beep();
@@ -402,7 +405,7 @@ pub fn start(module: crate::module::ScanImage) {
                     game::survey(&module, w, l.scan_range, l.survey_lines as usize, l.debug);
                     crate::log!("[survey] done in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
                 }
-                None if !world_supported => crate::log!("[survey] unavailable without a unique actor manager type"),
+                None if !world_supported => crate::log!("[survey] unavailable without a unique actor manager"),
                 None => crate::log!("[survey] actor manager not found yet (retrying every 3 s)"),
             }
         }

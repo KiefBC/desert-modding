@@ -93,6 +93,15 @@ pub enum Flushed {
     Failed,
 }
 
+/// Shared only within one frame's read phase. Defer both the stat and
+/// stable read until a clean section needs them. Saves always read afresh.
+#[derive(Default)]
+pub struct FilePoll {
+    path: Option<PathBuf>,
+    stamp: Option<SystemTime>,
+    contents: Option<std::io::Result<(SystemTime, String)>>,
+}
+
 pub struct Store<M: IniModel> {
     path: PathBuf,
     /// The file's own name, taken from the model once so a log line or a
@@ -132,7 +141,7 @@ impl<M: IniModel> Store<M> {
             last_poll: now,
             status: None,
         };
-        s.reload();
+        s.accept(&desert_core::ini::read_stable(&s.path));
         s
     }
 
@@ -164,6 +173,11 @@ impl<M: IniModel> Store<M> {
     /// Returns `true` if the model was replaced from disk, so the caller can
     /// log it.
     pub fn poll(&mut self, now: Instant) -> bool {
+        self.poll_shared(now, &mut FilePoll::default())
+    }
+
+    /// Reuse the same file observation for adjacent sections in this frame.
+    pub fn poll_shared(&mut self, now: Instant, file: &mut FilePoll) -> bool {
         if now.duration_since(self.last_poll) < POLL_INTERVAL {
             return false;
         }
@@ -173,19 +187,23 @@ impl<M: IniModel> Store<M> {
         if self.dirty {
             return false;
         }
-        let seen = file_mtime(&self.path);
-        if seen.is_none() || seen == self.mtime {
+        if file.path.as_deref() != Some(self.path.as_path()) {
+            file.path = Some(self.path.clone());
+            file.stamp = file_mtime(&self.path);
+            file.contents = None;
+        }
+        if file.stamp.is_none() || file.stamp == self.mtime {
             return false;
         }
-        self.reload()
+        let contents = file.contents.get_or_insert_with(|| desert_core::ini::read_stable(&self.path));
+        self.accept(contents)
     }
 
-    /// Read and parse the file, replacing the model. `true` if it worked.
-    fn reload(&mut self) -> bool {
-        match desert_core::ini::read_stable(&self.path) {
+    fn accept(&mut self, contents: &std::io::Result<(SystemTime, String)>) -> bool {
+        match contents {
             Ok((stamp, text)) => {
-                self.mtime = Some(stamp);
-                self.model.parse_ini(&text);
+                self.mtime = Some(*stamp);
+                self.model.parse_ini(text);
                 self.baseline = Self::values(&self.model);
                 self.status = None;
                 self.failed = false;
@@ -542,6 +560,35 @@ mod tests {
         bump_mtime(&path);
         assert!(s.poll(t0 + POLL_INTERVAL));
         assert_eq!(get(&s.model, "Foraging"), "8");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn sections_share_one_revision_per_poll_but_save_against_the_latest_file() {
+        let d = tmpdir();
+        let t = Instant::now();
+        let mut first = Store::new(&d, model(), t);
+        let mut second = Store::new(&d, DynModel::new(section("Other", "Other")), t);
+        let path = d.join(INI);
+        std::fs::write(&path, "[TestMod]\nForaging=4\n[Other]\nOre=7\n").unwrap();
+        let mut poll = FilePoll::default();
+        let now = t + POLL_INTERVAL;
+        assert!(first.poll_shared(now, &mut poll));
+        assert_eq!(get(&first.model, "Foraging"), "4");
+        std::fs::write(&path, "[TestMod]\nForaging=8\n[Other]\nOre=9\n").unwrap();
+        bump_mtime(&path);
+        assert!(second.poll_shared(now, &mut poll));
+        assert_eq!(get(&second.model, "Ore"), "7");
+        set(&mut second.model, "Foraging", "5");
+        second.touch();
+        assert_eq!(second.flush(now, true), Some(Flushed::Wrote));
+        bump_mtime(&path);
+        let next = now + POLL_INTERVAL;
+        assert!(first.poll_shared(next, &mut FilePoll::default()));
+        assert_eq!(get(&first.model, "Foraging"), "8");
+        let saved = Store::new(&d, DynModel::new(section("Other", "Other")), next);
+        assert_eq!(get(&saved.model, "Ore"), "9");
+        assert_eq!(get(&saved.model, "Foraging"), "5");
         std::fs::remove_dir_all(&d).ok();
     }
 

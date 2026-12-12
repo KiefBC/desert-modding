@@ -4,17 +4,48 @@ Sources: `git tag`, `git ls-remote --tags origin`, `gh release list`, `git log` 
 
 ## Game build
 
-**Steam build 27311695, verified to the menu on 2026-12-11.** Desert Tooling 0.17.2
-loaded, the overlay initialized, and the plugin read all 14,222 gathering table
-records. It recognized 294 gather records and patched 197 with Foraging at 1×
-and the other three categories at 10×. Dispatch walked all 1,120 faction nodes
-and 324 targeted drop rows. The existing settings requested no dispatch edits.
+**Steam build 27311695, tested in a loaded save on 2026-12-12.** The player
+confirmed manual foraging, logging, mining, ore, bug and fish yields. The log
+shows the live Foraging change to 31× rewrote 97 records, one bug catch at 36×
+and three fish catches at 10×.
 
-**Auto-loot, auto-gather and player coordinates are unavailable.** The executable
-lacks the actor manager's runtime type information. The plugin skips the world
-scan and pickup hook. The real-game test and retarget report keep flagging this.
-Manual harvesting, catches, payouts, worker requirements and live slider changes
-still need in-world verification. See `docs/findings/2026-12-11-build-27311695-retarget.md`.
+The player also confirmed Dispatch. Changing Speed rewrote 939 mission durations
+and changing Rewards rewrote 693 reward entries. Returning both to 1× restored
+those values, with zero further changes on the second pass. The worker count
+and skill switches stayed off in this session.
+
+**Automatic catches and flower pickups worked on the updated ASI.** The log
+showed the client actor manager after loading the save. With Auto gather and
+Foraging enabled, the old `GatherUnarmed=0` filter skipped four nearby nodes
+during the Marigold test. After the player switched it on, requests 4–12
+collected Marigold (item 757002) and 13–16 collected False Hellebore (756901).
+All thirteen nodes lacked an interaction object. Each request had a matching
+item log entry and the node disappeared.
+
+The next session, with the extra filter removed, confirmed ten Marigold
+and six False Hellebore pickups. Two loose Pink Rosemary drops also worked.
+One other ground item (`B010040D`) stayed in place for three attempts and
+triggered the old global shutoff at 253.144 s. The revised build pauses only
+that target for 30 seconds. It still needs a live retry test.
+Coordinate display and yield learning remain separate checks.
+
+**Inventory and catch checks on 2026-12-12.** The bag already read 146/145 at
+two earlier Marigold sends. The log does not establish what caused the extra
+slot. With the inventory checks installed, automatic catches stopped at
+145/145 and resumed at 144/145. All 294 gather records were patched at boot.
+
+Two Baby Hedgehog catches (`B0100126`, `B0100127`) each showed a 26× grant
+and an item log entry for 1001784. The player had dropped a hedgehog from
+inventory. After eight seconds the first ID became eligible again. The log
+shows no second send to that ID.
+
+**Follow-up with revised catch matching.** All 23 automatic sends had a
+nearby item log entry. Both bugs and the fish matched their grants by entity
+ID and character row despite different client and grant addresses. No target
+was sent twice. The [offline replay](build-and-test.md#test-without-launching-crimson-desert)
+uses those 23 payloads as expected results. It also simulates the lingering
+hedgehog and the 30-second retry pause. Paired write failure recovery has
+offline coverage.
 
 Desert Tooling 0.17.1 targeted Steam build **27031466** (exe dated 2026-11-30). **Launched once, 2026-11-30, to the main menu only** (findings note §8.1): every hook, signature and slot resolved, the boot pass patched 197 gather records (`Foraging=1`) with `stream unread 0`, and dispatch walked 1120/1120 and 324/324 with both verdicts `LOOKS RIGHT`; nothing that needs the world (looting, gathering, catches, `Hunting`, the item-log filter) has run, so `baise.toml` stays `wip`. It is a re-pin of 26949954, recorded in `docs/findings/2026-11-30-build-27031466-retarget.md`: every signature pattern still hits once (twelve of the thirteen 0xF0 to 0x110 lower, `item_log` unmoved), the accessor census is identical in every count, every manager slot is 0x80 lower with every loader unmoved (the gimmickinfo loader still `+0x3E7730`), the `[banking]` gates are `0x738A208` / `0x7361548`, and the exception directory is all of `.data`. Only `characterinfo`, `gimmickgroupinfo`, `iteminfo` and `stringinfo` changed in the archive; `gimmickinfo`, `factionnode` and `dropsetinfo` are byte-identical, no generated table moved a row, and pack 1.9 patches 1.8's offsets. `just retarget report` `Verdict: clean`, `just test-game` green (2/2, 11/11, 4/4, 2/2, 2/2), `just ci` green. Nothing in shipped code changed; 0.17.0 would run on it as it is.
 

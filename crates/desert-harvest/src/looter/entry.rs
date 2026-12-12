@@ -231,30 +231,52 @@ fn yields_path() -> std::path::PathBuf {
     log::exe_dir().join("DesertTooling.yields")
 }
 
-/// v2 stored table indices, which can identify different records after an update.
-const YIELDS_HEADER: &str = "# desert-tooling yields v3 key-based";
-
-pub(crate) fn load_yields() {
-    let Ok(text) = std::fs::read_to_string(yields_path()) else { return };
-    if text.lines().next().map(str::trim) != Some(YIELDS_HEADER) {
-        crate::log!("[yield] ignoring an old-format DesertTooling.yields; it will be rewritten");
-        return;
+/// The same key can change meaning between builds. Scope persisted hints to
+/// both the executable header and the static-info archive index. Without
+/// either input, keep learning in memory for this session only.
+pub(crate) fn yield_header(image: &[u8]) -> Option<String> {
+    use std::hash::{DefaultHasher, Hasher};
+    use std::io::Read;
+    let mut hash = DefaultHasher::new();
+    hash.write(image.get(..4096)?);
+    let mut index = std::fs::File::open(log::exe_dir().join("../0008/0.pamt")).ok()?;
+    let size = index.metadata().ok()?.len();
+    if !(1..=8 * 1024 * 1024).contains(&size) { return None; }
+    let mut remaining = size;
+    let mut buf = [0; 8192];
+    while remaining > 0 {
+        let n = remaining.min(buf.len() as u64) as usize;
+        let chunk = buf.get_mut(..n)?;
+        index.read_exact(chunk).ok()?;
+        hash.write(chunk);
+        remaining -= n as u64;
     }
-    let pairs: Vec<(u32, u32, u32)> = text
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter_map(|l| {
-            let (r, rest) = l.trim().split_once('=')?;
-            let (i, c) = rest.split_once(',')?;
-            Some((r.trim().parse().ok()?, i.trim().parse().ok()?, c.trim().parse().ok()?))
-        })
-        .collect();
+    Some(format!("# desert-tooling yields v4 {:016x}", hash.finish()))
+}
+
+fn cached_yields(text: &str, header: &str) -> Option<Vec<(u32, u32, u32)>> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != header { return None; }
+    Some(lines.filter_map(|line| {
+        let (r, rest) = line.trim().split_once('=')?;
+        let (i, c) = rest.split_once(',')?;
+        let row = (r.trim().parse().ok()?, i.trim().parse().ok()?, c.trim().parse().ok()?);
+        (row.0 != 0 && row.1 != 0 && row.2 != 0).then_some(row)
+    }).collect())
+}
+
+pub(crate) fn load_yields(header: &str) {
+    let Ok(text) = std::fs::read_to_string(yields_path()) else { return };
+    let Some(pairs) = cached_yields(&text, header) else {
+        crate::log!("[yield] ignoring a yield cache from another version or archive");
+        return;
+    };
     crate::log!("[yield] {} learned record->item pairs loaded", pairs.len());
     events::load_yields(pairs);
 }
 
-pub(crate) fn save_yields() {
-    let mut body = format!("{YIELDS_HEADER}\n");
+pub(crate) fn save_yields(header: &str) {
+    let mut body = format!("{header}\n");
     body.extend(events::yields_snapshot().iter().map(|(r, i, c)| format!("{r}={i},{c}\n")));
     // Best effort; the file is a cache and is rebuilt by playing.
     if let Err(e) = desert_core::ini::write_atomically(&yields_path(), &body) {
@@ -279,6 +301,15 @@ pub(crate) fn beep() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yield_hints_require_the_same_archive_and_cache_version() {
+        let header = "# desert-tooling yields v4 1234";
+        let text = format!("{header}\r\n12=757002,31\n13=0,25\n14=1,0\nbad");
+        assert_eq!(cached_yields(&text, header), Some(vec![(12, 757002, 31)]));
+        assert_eq!(cached_yields(&text, "# desert-tooling yields v4 5678"), None);
+        assert_eq!(cached_yields("# desert-tooling yields v2\n12=757002,31", header), None);
+    }
 
     /// The bytes the enqueue hook checks before patching are the head of the
     /// signature that found the function, with no wildcard among them: the

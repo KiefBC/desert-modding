@@ -15,7 +15,7 @@ A change takes effect within about a second, with no restart. The menu writes `D
 The Harvest tab opens with four presets, `Everything`, `Plants only`, `Wood only` and `Rock and ore only`. Each sets the four gather families (`GatherForaging`, `GatherLogging`, `GatherMining`, `GatherOre`) and `GatherItems`, and leaves everything else alone. Below them, top to bottom:
 
 - `Enabled` and `AutoGather`.
-- Four auto-loot rows: "Gather nodes:" (`GatherForaging`, `GatherLogging`, `GatherMining`, `GatherOre`, `GatherMoney`, `GatherUnarmed`), "Loose items:" (`GatherItems`, `GatherGear`), "Creatures:" (`GatherBugs`, `GatherFish`, `GatherCritters`) and "Bodies:" (`GatherCarcass`, `GatherBodies`, `GatherFriendlyBodies`).
+- Four auto-loot rows: "Gather nodes:" (`GatherForaging`, `GatherLogging`, `GatherMining`, `GatherOre`, `GatherMoney`), "Loose items:" (`GatherItems`, `GatherGear`), "Creatures:" (`GatherBugs`, `GatherFish`, `GatherCritters`) and "Bodies:" (`GatherCarcass`, `GatherBodies`, `GatherFriendlyBodies`).
 - `Hunting`.
 - "Item log:" `LootLogMinTier`, then `LootLogMoney` ("Always show money") and `LootLogQuest` ("Always show quest items"), each on its own row.
 - The ranges and pacing: `ScanRange`, `GatherRange`, `GatherInterval`, `NodeCooldown`, `StackLimit`.

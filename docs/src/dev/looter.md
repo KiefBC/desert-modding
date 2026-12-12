@@ -1,8 +1,30 @@
 # Looter internals
 
-Sources: `crates/desert-harvest/src/entry.rs`, `crates/desert-harvest/src/looter/entry.rs`, `game.rs`, `hunting.rs`, `itemlog.rs`, `logfilter.rs`, `CLAUDE.md` (How the looter works). Evidence: `docs/reference-internals.md`, which the source comments cite by section; `docs/reference-ledger.md` for every address and offset.
+The paths below are relative to `crates/desert-harvest/src/looter/`.
+Read `docs/reference-internals.md` before changing game memory access or event
+handling. The address and offset history lives in `docs/reference-ledger.md`.
 
-Read `docs/reference-internals.md` before changing `game.rs`, `events.rs` or `actors.rs`.
+## Where to change pickup behavior
+
+Both F9 and automatic gathering call `Gatherer::pickup` in `autogather.rs`.
+The worker controls timing and connects three layers.
+
+| Layer | Files | Responsibility |
+| --- | --- | --- |
+| Game reads | `actors.rs`, `game.rs`, `game/pickup.rs`, `tables.rs` | Read a scene, resolve actor components and supply details for candidates in range. |
+| Decisions | `classification.rs`, `selection.rs`, `tracking.rs` | Classify observations, choose the nearest eligible action and track each pickup through acknowledgement, cooldown and retry. |
+| Execution | `autogather/inventory.rs`, `autogather.rs`, `events.rs`, `payload.rs` | Check the bag, park one request, recheck it on the game thread and build the event. |
+
+For example, to change how plants without a prompt compete with nearby nodes,
+edit `selection.rs`. The selector receives positions, entity IDs and indices
+into the current scene. It asks the reader for details in distance order and
+stops at the first eligible action. An armed twin within 10 cm takes precedence
+even while that twin is cooling down. A plant with no twin uses its normal
+gathering category.
+
+The three decision modules forbid unsafe code and run in `just test-native`.
+Use `just replay` to exercise the Windows reader, worker and sweep together.
+See [Build and test](build-and-test.md) for the limits of each check.
 
 ## Start-up
 
@@ -18,7 +40,18 @@ The looter is one half of `desert-harvest`. `desert_harvest::start()` runs on th
 
 The game's event allocator and enqueue read thread-local state (`gs:[0x58]`), so the build-and-send sequence must run on the game thread. The plugin thread never sends: it parks a `PickupRequest`, and the `area_sweep` hook, which runs on the game thread every frame, drains it. **Anything new that writes to the game must follow this park-and-drain shape.**
 
-What is sent is the game's own `PickUpItem` event, byte for byte: `payload.rs` builds the 13-byte payload, `events.rs` fills the 0x80-byte event object. No input is faked. `autogather.rs` is pure policy on the plugin thread: pacing, per-node cooldowns, bag-full detection, giving up after repeated failures.
+The selected action determines the event. Plants and ground items use
+13-byte pickup payloads with different mode bytes. Catches use 8 bytes and
+skinning or searching a body uses 7. The sweep rechecks the world, actor
+identity, player route, ownership where applicable, and inventory before
+enqueueing. A failed check cancels the request.
+
+After three timed-out attempts the worker pauses that target for 30 seconds.
+Both F9 and auto-gather respect the pause. Changing worlds clears the list.
+
+Only a successful enqueue starts the cooldown and counts as an attempt. A cancelled request keeps earlier attempts. An actor disappearing ends the wait without proving that an item arrived. For catches, the grant hook can settle the request even while the actor is visible. The grant must follow the send and match the entity ID and character row. The worker compares actor addresses only within the client scene, so a replacement actor can reuse an ID without inheriting a previous catch. A catch grant records the game choosing a quantity. It does not prove the inventory accepted it.
+
+The worker checks the bag for both F9 and automatic pickups. The sweep hook checks the tab and any required stacks again before sending. An over-capacity or unreadable bag blocks pickups. At capacity, the current record must declare all possible outputs, and each must fit an existing stack under both the archive ceiling and `StackLimit`. Cached observations can only raise the estimated yield. The cache is scoped to the executable header and archive index.
 
 ## Containers
 

@@ -13,8 +13,8 @@
 //!
 //! # What this writes
 //!
-//! [`Ctx::put`] is the **only** place this file writes to the game, and the
-//! only place the live path does. It writes into the parsed objects of
+//! [`Ctx::put`] writes mission fields. [`entry`] updates paired reward amounts
+//! through `safe::write_range`. Both paths write into parsed objects of
 //! records that are loaded and pinned (below), at the offsets of
 //! [`crate::node::parsed`], and nothing else:
 //!
@@ -23,7 +23,7 @@
 //! | middle step `+0x08` (`STEP_DURATION`) | `u32` | `Speed` |
 //! | operation `+0xCA` (`OP_SKILL_REQ`) | `u16` | `NoSkillRequirement`: the parsed `0xFFFF`, **never** `0` |
 //! | operation `+0xB8` (`OP_MIN_OPERATORS`) | `u32` | `AnyOperatorCount`: `1`, **never** `0` |
-//! | dropset entry `+0x38` / `+0x40` (`ENTRY_AMOUNT_MIN` / `_MAX`) | `i64` each | `Rewards`, `Pouches`, `Breakables`: both halves, in `node::amount_write_order` |
+//! | dropset entry `+0x38` / `+0x40` (`ENTRY_AMOUNT_MIN` / `_MAX`) | `i64` each | `Rewards`, `Pouches`, `Breakables`: verified together by `desert_core::range` |
 //!
 //! Besides those, the pass stamps the expiry of each candidate entry through
 //! `desert_core::manager::pin` (a write into the manager's permanent entry
@@ -67,7 +67,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::config::{DropLevers, Levers};
+use crate::config::Levers;
 use crate::node::{self, parsed, parsed::dropset, RewardPlan, VanillaEntry};
 use crate::patch::Kinds;
 use crate::remember::{self, RememberedMission, RememberedRow, RowKind, UNKNOWN};
@@ -143,6 +143,8 @@ pub struct Outcome {
     pub shape: usize,
     pub refused: usize,
     pub write_failed: usize,
+    pub restored: usize,
+    pub partial: usize,
     /// Missions whose cleared skill could not be put back: the parsed index is
     /// unknown (see the module docs). Reverted at their next load.
     pub skill_unknown: usize,
@@ -175,6 +177,8 @@ impl Outcome {
             (self.shape, "step list or entry not the remembered shape"),
             (self.refused, "value not one this plugin could have written"),
             (self.write_failed, "write refused"),
+            (self.restored, "range restored"),
+            (self.partial, "range partial or unverified"),
             (self.skill_unknown, "cleared skill whose parsed index is unknown (reverts at its next load)"),
             (self.skill_disagree, "learned skill index disagrees with the Skill table"),
         ] {
@@ -358,23 +362,32 @@ fn mission(
     out.rewritten += 1;
 }
 
-/// The factor and the kinds a remembered row answers to.
-fn lever_of(kind: RowKind, rewards: Option<u32>, drops: Option<&DropLevers>) -> Option<(u32, Kinds)> {
-    match kind {
-        RowKind::Reward => Some((rewards?.max(1), Kinds::AllButNotAnItem)),
-        RowKind::Lever(g) => Some((drops?.factor(g).max(1), Kinds::ItemsOnly)),
+/// Only selected row groups may be pinned or rewritten in this pass.
+/// Some(1) restores vanilla, whereas None leaves even the expiry untouched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RowFactors {
+    pub rewards: Option<u32>,
+    pub pouches: Option<u32>,
+    pub breakables: Option<u32>,
+}
+
+impl RowFactors {
+    fn lever_of(self, kind: RowKind) -> Option<(u32, Kinds)> {
+        use desert_core::dropset_table::RowGroup;
+        match kind {
+            RowKind::Reward => Some((self.rewards?.max(1), Kinds::AllButNotAnItem)),
+            RowKind::Lever(RowGroup::Pouch) => Some((self.pouches?.max(1), Kinds::ItemsOnly)),
+            RowKind::Lever(RowGroup::Breakable) => Some((self.breakables?.max(1), Kinds::ItemsOnly)),
+        }
     }
 }
 
-/// Re-apply `Rewards` and the dropset levers to every remembered row that is
-/// loaded right now. `slot` is the `dropsetinfo` manager slot.
-pub fn rows(slot: usize, rewards: Option<u32>, drops: Option<&DropLevers>) -> Outcome {
+/// Re-apply the selected levers to currently loaded dropset rows.
+pub(crate) fn rows(slot: usize, factors: RowFactors) -> Outcome {
     let mut out = Outcome::default();
     let Some((count, entries)) = manager_at(slot) else { return out };
     out.manager = true;
-    let mut snap = remember::rows().snapshot();
-    // Exclude preview rows before even stamping their expiry.
-    snap.retain(|r| lever_of(r.kind, rewards, drops).is_some());
+    let snap = remember::rows().snapshot_where(|kind| factors.lever_of(kind).is_some());
     out.records = snap.len();
     let by_idx: BTreeMap<u32, &RememberedRow> = snap.iter().map(|r| (r.idx, r)).collect();
     let recs: Vec<(usize, u32)> = snap.iter().map(|r| (r.idx as usize, r.key)).collect();
@@ -401,7 +414,7 @@ pub fn rows(slot: usize, rewards: Option<u32>, drops: Option<&DropLevers>) -> Ou
             continue;
         }
         ctx.pin = Some((entries, idx, obj, r.key));
-        let Some((factor, kinds)) = lever_of(r.kind, rewards, drops) else { continue };
+        let Some((factor, kinds)) = factors.lever_of(r.kind) else { continue };
         for e in r.entries.iter().filter(|e| kinds.takes(e.kind)) {
             entry(&mut ctx, &mut out, arr, e, factor);
         }
@@ -429,12 +442,31 @@ fn entry(ctx: &mut Ctx, out: &mut Outcome, arr: usize, e: &remember::RowEntry, f
     let van = VanillaEntry { kind: e.kind, weight: e.weight, min: e.min, max: e.max };
     match node::plan_entry(van, &cur, factor) {
         RewardPlan::Write { want_min, want_max } => {
-            for (off, v) in node::amount_write_order(cur.amount_max, want_min, want_max) {
-                if !ctx.put(p + off, v) {
-                    return;
+            use desert_core::range::Outcome as Change;
+            let owned = || ctx.pin.is_some_and(|(entries, idx, obj, key)| {
+                manager::key(entries, idx) == Some(key) && manager::still_pinned(entries, idx, obj)
+                    && safe::read_ptr(obj + dropset::ROW_ENTRIES) == Some(arr)
+                    && ptr_at.and_then(safe::read_ptr) == Some(p)
+                    && safe::read::<u8>(p + dropset::ENTRY_KIND) == Some(e.kind)
+                    && safe::read::<i64>(p + dropset::ENTRY_WEIGHT) == Some(e.weight)
+            });
+            // SAFETY: the planner validated these fields. Each access rechecks the pinned
+            // parent, entry pointer and remembered kind and weight.
+            let result = unsafe {
+                safe::write_range(
+                    (p + dropset::ENTRY_AMOUNT_MIN, p + dropset::ENTRY_AMOUNT_MAX),
+                    (cur.amount_min, cur.amount_max), (want_min, want_max), owned,
+                )
+            };
+            match result {
+                Change::Complete => {
+                    ctx.written += usize::from(cur.amount_min != want_min) + usize::from(cur.amount_max != want_max);
+                    out.rewritten += 1;
                 }
+                Change::Refused => ctx.failed += 1,
+                Change::Restored => out.restored += 1,
+                Change::Partial => out.partial += 1,
             }
-            out.rewritten += 1;
         }
         RewardPlan::Unchanged | RewardPlan::NotAnItemDrop => out.unchanged += 1,
         RewardPlan::Mismatch => out.shape += 1,

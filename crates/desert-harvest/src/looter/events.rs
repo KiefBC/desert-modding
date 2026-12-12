@@ -18,7 +18,8 @@
 //! worker thread only parks a request; the hook drains it.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Instant;
 
 use crate::looter::actors;
 use crate::module::MainModule;
@@ -48,6 +49,7 @@ type StealCheckFn = unsafe extern "system" fn(usize, usize, usize, usize, u32) -
 /// Game-side addresses resolved from the signatures (absolute VAs).
 #[derive(Debug, Clone, Copy)]
 pub struct EventApi {
+    native: Option<super::native::EventIds>,
     pub prepare: usize,
     pub desc_by_id: usize,
     pub alloc_event: usize,
@@ -131,6 +133,7 @@ pub fn resolve(m: &crate::module::ScanImage, anchors: &crate::looter::game::Anch
         None => (0, 0),
     };
     Ok(EventApi {
+        native: anchors.native_events,
         prepare: rel(queue_site::PREPARE)?,
         desc_mask: rel(queue_site::DESC_MASK)?,
         desc_by_id: rel(queue_site::DESC_BY_ID)?,
@@ -159,8 +162,8 @@ fn desc_mask(api: &EventApi) -> u32 {
     }
 }
 
-/// Walk descriptor ids 1..=0x1FFF through the game's lookup and return the one
-/// whose RTTI class name is `name`. The lookup (`FUN_1413AB9F0`) is a plain
+/// Probe only the verified builder ID on stripped builds. Older builds
+/// identify a descriptor by walking IDs and matching its RTTI. The lookup (`FUN_1413AB9F0`) is a plain
 /// read-only hash-table probe over globals, so it is safe to call from our
 /// thread once the game has built the table.
 pub fn find_descriptor(m: &MainModule, api: &EventApi, name: &str) -> Result<Descriptor, String> {
@@ -171,6 +174,27 @@ pub fn find_descriptor(m: &MainModule, api: &EventApi, name: &str) -> Result<Des
     // prototype as the call site uses it.
     let f: DescByIdFn = unsafe { core::mem::transmute(api.desc_by_id) };
     let mask = desc_mask(api);
+    if let Some(ids) = api.native {
+        let (id, expected) = match name {
+            PICKUP_DESCRIPTOR => (ids.pickup, PICKUP_PAYLOAD_SIZE),
+            CATCH_DESCRIPTOR => (ids.catch, CATCH_PAYLOAD_SIZE),
+            SKIN_DESCRIPTOR => (ids.skin, SKIN_PAYLOAD_SIZE),
+            _ => return Err(format!("no verified native builder for {name}")),
+        };
+        let id = id.ok_or_else(|| format!("missing or ambiguous builder for {name}"))?;
+        // SAFETY: Same read-only lookup as the RTTI walk below, with one
+        // bounded ID taken from a caller of this exact lookup function.
+        let ptr = unsafe { f(0, u32::from(id), mask) };
+        if !m.contains(ptr) || !safe::read_ptr(ptr).is_some_and(|vt| m.contains(vt)) {
+            return Err(format!("{name} id={id} has no live module descriptor"));
+        }
+        let payload_size: u16 = safe::read(ptr + 0x18).ok_or("descriptor size unreadable")?;
+        let dispatch: u32 = safe::read(ptr + 0x1c).ok_or("descriptor dispatch unreadable")?;
+        if usize::from(payload_size) != expected || dispatch != 1 {
+            return Err(format!("{name} id={id} unexpected payload={payload_size} dispatch={dispatch}"));
+        }
+        return Ok(Descriptor { id, ptr, payload_size, dispatch, name: name.to_owned() });
+    }
     let mut seen = 0u32;
     for id in 1..=MAX_DESCRIPTOR_ID {
         // SAFETY: `FUN_1413AB9F0` is a read-only probe of a global hash table
@@ -195,8 +219,10 @@ pub fn find_descriptor(m: &MainModule, api: &EventApi, name: &str) -> Result<Des
 }
 
 /// What the hotkey parks for the game thread.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct PickupRequest {
+    pub debug: bool,
+    pub bag: actors::BagCheck,
     pub target_eid: u32,
     /// Stable gimmick key for yield learning across table reordering.
     pub record_key: Option<u32>,
@@ -369,7 +395,13 @@ static CATCH_DESCRIPTOR_SLOT: OnceLock<Descriptor> = OnceLock::new();
 /// Resolved separately and optional in exactly the same way: without it
 /// carcasses are simply not skinned and everything else carries on.
 static SKIN_DESCRIPTOR_SLOT: OnceLock<Descriptor> = OnceLock::new();
-static PENDING: Mutex<Option<(PickupRequest, std::time::Instant)>> = Mutex::new(None);
+struct Parked {
+    request: PickupRequest,
+    queued: Instant,
+    ack: mpsc::SyncSender<Instant>,
+}
+
+static PENDING: Mutex<Option<Parked>> = Mutex::new(None);
 static PENDING_FLAG: AtomicBool = AtomicBool::new(false);
 static SWEEP_CALLS: AtomicU64 = AtomicU64::new(0);
 static GAME_TID: AtomicU32 = AtomicU32::new(0);
@@ -524,7 +556,7 @@ pub fn log_recv_counters(last: &mut Option<[u64; 7]>) {
     crate::log!(
         "[recv] stat: enqueue calls {}, handle events seen {seen} (descriptor {}), parsed {parsed}, rejected size {size} / unreadable {unreadable} / tag {zeros} / kind {kind} / range {range}",
         ENQUEUE_CALLS.load(Ordering::Relaxed),
-        if HANDLE_DESC.get().is_some() { "resolved" } else { "NOT resolved" }
+        if HANDLE_DESC.get().is_none() { "unavailable" } else if parsed == 0 { "unverified" } else { "resolved" }
     );
 }
 
@@ -751,43 +783,39 @@ pub fn cancel_pending() {
     PENDING_FLAG.store(false, Ordering::Release);
 }
 
-/// Park one request for the game thread. Returns false if one is already waiting.
-pub fn request(r: PickupRequest) -> bool {
+/// Acknowledgement is per request. Cancellation, timeout and failed preflight
+/// drop the sender, so the worker never charges an unsent pickup as a retry.
+pub fn request(r: PickupRequest) -> Option<mpsc::Receiver<Instant>> {
     let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    if g.is_some() {
-        return false;
-    }
-    *g = Some((r, std::time::Instant::now()));
+    if g.is_some() { return None; }
+    let (ack, receiver) = mpsc::sync_channel(1);
+    *g = Some(Parked { request: r, queued: Instant::now(), ack });
     PENDING_FLAG.store(true, Ordering::Release);
-    true
+    Some(receiver)
 }
 
 pub fn has_pending() -> bool {
     PENDING_FLAG.load(Ordering::Acquire)
 }
 
-/// Take back a request the hook has not drained within `max_age` (the sweep
-/// stopped firing: loading screen, audio off, menu). Returns what was dropped.
-pub fn drop_stale(max_age: std::time::Duration) -> Option<PickupRequest> {
+/// Both the worker and the sweep must expire a parked request at the same age.
+pub(super) const STALE_REQUEST: std::time::Duration = std::time::Duration::from_secs(2);
+
+pub(super) fn drop_stale() -> Option<PickupRequest> {
     let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    match *g {
-        Some((r, t)) if t.elapsed() > max_age => {
-            *g = None;
-            PENDING_FLAG.store(false, Ordering::Release);
-            Some(r)
-        }
-        _ => None,
-    }
+    if g.as_ref()?.queued.elapsed() <= STALE_REQUEST { return None; }
+    PENDING_FLAG.store(false, Ordering::Release);
+    Some(g.take()?.request)
 }
 
-fn take_pending(now: std::time::Instant) -> Option<(PickupRequest, u64)> {
+fn take_pending(now: Instant) -> Option<(Parked, u64)> {
     let mut pending = PENDING.try_lock().ok()?;
     PENDING_FLAG.store(false, Ordering::Release);
-    let (request, queued) = pending.take()?;
-    if now.saturating_duration_since(queued) > super::autogather::STALE_REQUEST {
+    let parked = pending.take()?;
+    if now.saturating_duration_since(parked.queued) > STALE_REQUEST {
         return None;
     }
-    Some((request, GENERATION.load(Ordering::Acquire)))
+    Some((parked, GENERATION.load(Ordering::Acquire)))
 }
 
 /// The sweep hook callback. Runs on the game thread once per audio emitter
@@ -812,7 +840,7 @@ pub unsafe extern "system" fn on_sweep(this: usize, item: usize, _r8: usize, _r9
     if !PENDING_FLAG.load(Ordering::Acquire) {
         return;
     }
-    if let Some((r, generation)) = take_pending(std::time::Instant::now()) {
+    if let Some((Parked { request: r, ack, .. }, generation)) = take_pending(Instant::now()) {
         if r.mode == PickupMode::Skin {
             // **Before** the event goes out, not after. The grant runs on
             // another thread and its items have been seen arriving 1-3 ms after
@@ -839,8 +867,9 @@ pub unsafe extern "system" fn on_sweep(this: usize, item: usize, _r8: usize, _r9
         // exactly where the `area_sweep` trampoline calls this callback from;
         // `r` is plain data the plugin thread parked and we took ownership of.
         match unsafe { send_pickup(&r, generation) } {
-            Ok(ev) => {
+            Ok((ev, sent)) => {
                 SENT.fetch_add(1, Ordering::Relaxed);
+                let _ = ack.try_send(sent);
                 arm_recv_dump();
                 *LAST_SENT.lock().unwrap_or_else(|e| e.into_inner()) = r.record_key
                     .filter(|&key| key != 0 && r.mode == PickupMode::Gather)
@@ -904,7 +933,7 @@ fn current_actors(r: &PickupRequest, generation: u64) -> Result<(usize, usize), 
 }
 
 /// Build and enqueue one gather event. Game thread only.
-unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<usize, String> {
+unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<(usize, Instant), String> {
     let (player, target) = current_actors(r, generation)?;
     let api = API.get().ok_or("event api not resolved")?;
     // Three descriptors, three payload layouts: neither a catch nor a skinning
@@ -1022,10 +1051,12 @@ unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<usize, Strin
     if !safe::readable(desc.ptr, 0x20) {
         return Err("descriptor object vanished".into());
     }
+    // Always validate the route, even when the diagnostic trace is off.
     match route_entry(queue, r.route)? {
-        Some(e) => crate::log!("[event] route 0x{:X} -> entry 0x{e:X}", r.route),
-        None if r.route == 0 => crate::log!("[event] route 0: enqueue skips the route lookup"),
-        None => crate::log!("[event] route 0x{:X} has a NULL entry: the game will reject this event", r.route),
+        Some(e) if r.debug => crate::log!("[event] route 0x{:X} -> entry 0x{e:X}", r.route),
+        None if r.route != 0 => crate::log!("[event] route 0x{:X} has a NULL entry: the game will reject this event", r.route),
+        None if r.debug => crate::log!("[event] route 0: enqueue skips the route lookup"),
+        _ => {}
     }
 
     // SAFETY: `api.prepare` is the `E8` target at `desc_mask+queue_site`+0,
@@ -1041,6 +1072,9 @@ unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<usize, Strin
     // `EnqueueFn` describes.
     let enqueue: EnqueueFn = unsafe { core::mem::transmute(api.enqueue) };
 
+    if !r.bag.current(player) {
+        return Err("inventory changed since selection".into());
+    }
     if GENERATION.load(Ordering::Acquire) != generation { return Err("pickup cancelled".into()); }
     // SAFETY: the game's own static-init guard, argument-less and idempotent.
     // It reads thread-local state at gs:[0x58], so it runs here on the game
@@ -1090,24 +1124,32 @@ unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<usize, Strin
         // beats calling a destructor we have not verified.
         return Err(format!("writing event fields at 0x{ev:X} failed; event leaked"));
     }
-    let mut hdr = [0u8; 0x50];
-    // Sized to this event's payload, not to the 13-byte one: reading 13 bytes
-    // out of an 8-byte buffer would log five bytes of somebody else's heap.
-    let mut back = vec![0u8; size];
-    safe::read_into(ev + 0x30, &mut hdr);
-    safe::read_into(buf, &mut back);
-    crate::log!(
-        "[event] ev=0x{ev:X} desc=0x{:X} id={} mode={:?} player={:08X} route=0x{:X} flag={} queue=0x{queue:X}",
-        desc.ptr, desc.id, r.mode, r.player_eid, r.route, r.flag
-    );
-    crate::log!("[event]   ev+0x30..: {}", hex(&hdr));
-    crate::log!("[event]   payload : {}", hex(&back));
+    if r.debug {
+        let mut hdr = [0u8; 0x50];
+        // Limit readback to the descriptor size. Catch and skin use shorter buffers.
+        let mut storage = [0u8; PICKUP_PAYLOAD_SIZE];
+        crate::log!(
+            "[event] ev=0x{ev:X} desc=0x{:X} id={} mode={:?} player={:08X} route=0x{:X} flag={} queue=0x{queue:X}",
+            desc.ptr, desc.id, r.mode, r.player_eid, r.route, r.flag
+        );
+        if safe::read_into(ev + 0x30, &mut hdr) {
+            crate::log!("[event]   ev+0x30..: {}", hex(&hdr));
+        }
+        if let Some(back) = storage.get_mut(..size) {
+            if safe::read_into(buf, back) {
+                #[cfg(test)]
+                simulated::PAYLOAD_DUMPS.fetch_add(1, Ordering::Relaxed);
+                crate::log!("[event]   payload : {}", hex(back));
+            }
+        }
+    }
+    let sent = Instant::now();
     // SAFETY: `ev` came from the game's own allocator above and every field
     // the game reads was written through `safe::write` and verified; `queue`
     // and `desc.ptr` were both checked readable at their full sizes. This is
     // the call the game's builder makes at this point, on the game thread.
     unsafe { enqueue(queue, ev, desc.ptr, r.flag) };
-    Ok(ev)
+    Ok((ev, sent))
 }
 
 
@@ -1386,6 +1428,41 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn stripped_build_requires_a_matching_live_descriptor() {
+        use std::sync::atomic::AtomicUsize;
+        static PTR: AtomicUsize = AtomicUsize::new(0);
+        extern "system" fn lookup(_: usize, id: u32, mask: u32) -> usize {
+            if id == 123 && mask == 17 { PTR.load(Ordering::Relaxed) } else { 0 }
+        }
+        let mut data = [0usize; 8];
+        let ptr = data.as_ptr() as usize;
+        let mut module = MainModule::locate().unwrap();
+        module.base = ptr;
+        module.size = std::mem::size_of_val(&data);
+        let mask = 17u32;
+        let api = EventApi {
+            native: Some(super::super::native::EventIds { pickup: Some(123), catch: None, skin: None }),
+            desc_by_id: lookup as *const () as usize, desc_mask: (&raw const mask) as usize,
+            prepare: 0, alloc_event: 0, enqueue: 0, queue_slot: 0, steal_check: 0, steal_ctx: 0,
+        };
+        let pickup = || find_descriptor(&module, &api, PICKUP_DESCRIPTOR);
+        assert!(pickup().is_err());
+        PTR.store(ptr, Ordering::Relaxed);
+        data[3] = (1 << 32) | PICKUP_PAYLOAD_SIZE;
+        assert!(pickup().is_err()); // Missing vtable.
+        data[0] = ptr + 32;
+        assert_eq!(pickup().unwrap().id, 123);
+        data[3] = PICKUP_PAYLOAD_SIZE;
+        assert!(pickup().is_err()); // Inline dispatch.
+        data[3] = (1 << 32) | CATCH_PAYLOAD_SIZE;
+        assert!(pickup().is_err());
+        assert!(find_descriptor(&module, &api, CATCH_DESCRIPTOR).is_err());
+        assert!(find_descriptor(&module, &api, HANDLE_GAME_EVENT).is_err());
+        PTR.store(0, Ordering::Relaxed);
+        std::hint::black_box((&data, &mask));
+    }
+
+    #[test]
     fn queued_work_expires_and_requires_the_same_world_and_entities() {
         // Owned buffers stand in for the manager and its one-slot actor map.
         let mut player = [0u32; 64];
@@ -1405,19 +1482,28 @@ mod tests {
         manager[actors::PLAYER_OFF / 8] = player.as_ptr() as usize;
         let mut global = manager.as_ptr() as usize;
         let r = PickupRequest {
-            world: super::super::game::World { manager_slot: (&raw mut global) as usize, manager: global },
+            debug: false,
+            bag: actors::BagCheck {
+                tab: actors::InventoryTab { ptr: 0, id: 1, used: 0, max: 1 },
+                stacks: Vec::new(),
+            },
+            world: super::super::game::World { client_slot: None, manager_slot: (&raw mut global) as usize, manager: global },
             index: 0, player_actor: player.as_ptr() as usize, target_actor: target.as_ptr() as usize,
             player_eid: 0xA000_0001, target_eid: 12, route: 42, mode: PickupMode::Gather,
             record_key: None, cat: 0, flag: 0, body: false,
         };
-        assert!(request(r));
-        assert!(!request(r));
+        let ack = request(r.clone()).unwrap();
+        assert!(request(r.clone()).is_none());
         assert!(take_pending(Instant::now() + Duration::from_secs(3)).is_none());
-        assert!(request(r));
+        assert_eq!(ack.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        let ack = request(r.clone()).unwrap();
         cancel_pending();
         assert!(take_pending(Instant::now()).is_none());
-        assert!(request(r));
-        let (_, generation) = take_pending(Instant::now()).unwrap();
+        assert_eq!(ack.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        let ack = request(r.clone()).unwrap();
+        let (parked, generation) = take_pending(Instant::now()).unwrap();
+        assert_eq!(ack.try_recv(), Err(mpsc::TryRecvError::Empty));
+        drop(parked);
         assert_eq!(current_actors(&r, generation), Ok((r.player_actor, r.target_actor)));
         target[0x60 / 4] = 13;
         assert!(current_actors(&r, generation).is_err());
@@ -1431,3 +1517,6 @@ mod tests {
         std::hint::black_box((&player, &target, &slot, &values, &container, &manager, &global));
     }
 }
+
+#[cfg(test)]
+pub(super) mod simulated;

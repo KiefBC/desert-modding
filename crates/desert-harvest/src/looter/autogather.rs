@@ -2,19 +2,55 @@
 //! whether a node went away after we sent for it. Runs on the plugin thread;
 //! the only thing it hands to the game thread is a `PickupRequest`.
 
+mod inventory;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::looter::config::Config;
 use crate::looter::events;
 use crate::looter::game::{self, Scene, World};
 use crate::module::MainModule;
-use crate::looter::actors;
+use crate::looter::{actors, selection};
+use crate::looter::tracking::{Pickup, Review, MAX_ATTEMPTS, RETRY_PAUSE};
 
-struct Done {
+// The scene and the grant handler can hold different objects for the same
+// entity. Match their entity ID and character row. Compare client addresses
+// only within the scene, where they protect against a reused entity ID.
+#[derive(Clone, Copy)]
+struct CatchGrant {
     eid: u32,
-    name: String,
-    sent: Instant,
+    row: u16,
+    at: Instant,
 }
+
+// One lock per observation. A grant arriving while the worker reads a
+// slot can use the next one without waiting or allocating on the game thread.
+static CATCHES: [Mutex<Option<CatchGrant>>; 64] = [const { Mutex::new(None) }; 64];
+static NEXT_CATCH: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn note_catch(eid: u32, row: u16, at: Instant) {
+    for _ in 0..CATCHES.len() {
+        let index = NEXT_CATCH.fetch_add(1, Ordering::Relaxed) % CATCHES.len();
+        let Some(slot) = CATCHES.get(index) else { return };
+        if let Ok(mut entry) = slot.try_lock() {
+            *entry = Some(CatchGrant { eid, row, at });
+            return;
+        }
+    }
+}
+
+fn catch_granted(eid: u32, row: u16, since: Instant) -> bool {
+    CATCHES.iter().any(|slot| {
+        slot.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|grant| {
+            grant.eid == eid && grant.row == row && grant.at >= since
+        })
+    })
+}
+
+enum Trigger { Manual, Auto }
 
 pub struct Gatherer {
     pub auto: bool,
@@ -22,53 +58,33 @@ pub struct Gatherer {
     /// changes. Every policy value is read from here rather than copied out,
     /// so a reload cannot leave one of them stale.
     cfg: Config,
-    /// item key -> item record index, filled lazily (a table scan each).
-    item_index_cache: Vec<(u32, u16)>,
-    /// Logged once per fill so a full bag does not spam the log.
-    bag_full_reported: bool,
-    /// The last refusal reason logged at a full bag; a different one (a
-    /// different node type in reach) is logged too, a repeat is not.
-    bag_full_reason: String,
-    /// Record indices whose declared outputs have been logged once, so the
-    /// `[yield]` line appears the first time a node type is looked at.
-    yield_logged: Vec<u16>,
-    done: Vec<Done>,
+    inventory: inventory::Inventory,
+    /// One entry per live entity. The actor address guards against reused IDs.
+    pickups: HashMap<u32, Pickup>,
     last_send: Option<Instant>,
     last_review: Option<Instant>,
     last_idle_log: Option<Instant>,
     queued: u32,
     disappeared: u32,
-    /// Sends whose target was still standing when the cooldown ran out.
-    consecutive_failures: u32,
 }
 
-/// A parked request older than this means the sweep hook is not firing.
-pub(super) const STALE_REQUEST: Duration = Duration::from_secs(2);
 /// How often auto mode says "nothing in range" while idle.
 const IDLE_LOG_EVERY: Duration = Duration::from_secs(30);
 /// While nodes are outstanding, check on them this often so the "gone after"
 /// time is a measurement rather than the send interval.
 const REVIEW_EVERY: Duration = Duration::from_millis(100);
-/// This many expired sends in a row means the game is refusing pickups
-/// (a full bag is the usual reason); auto mode stops rather than loop.
-const MAX_CONSECUTIVE_FAILURES: u32 = 3;
-
 impl Gatherer {
     pub fn new(cfg: &Config) -> Self {
         Gatherer {
             auto: cfg.auto_gather,
             cfg: cfg.clone(),
-            item_index_cache: Vec::new(),
-            bag_full_reported: false,
-            bag_full_reason: String::new(),
-            yield_logged: Vec::new(),
-            done: Vec::new(),
+            inventory: inventory::Inventory::default(),
+            pickups: HashMap::new(),
             last_send: None,
             last_review: None,
             last_idle_log: None,
             queued: 0,
             disappeared: 0,
-            consecutive_failures: 0,
         }
     }
 
@@ -78,16 +94,14 @@ impl Gatherer {
     ///
     /// `AutoGather` is followed only when its value actually moved: it is also
     /// the hotkey's state, and a reload that changed some other key must not
-    /// undo a KeyToggle press (or the auto-off that three refused pickups in a
-    /// row causes).
+    /// undo a KeyToggle press.
     pub fn apply(&mut self, cfg: &Config) {
         if cfg.auto_gather != self.cfg.auto_gather {
             self.auto = cfg.auto_gather;
         }
         self.cfg = cfg.clone();
         // The next full bag re-reports under whatever the new rules say.
-        self.bag_full_reported = false;
-        self.bag_full_reason.clear();
+        self.inventory.reset_notice();
     }
 
     fn interval(&self) -> Duration {
@@ -102,154 +116,6 @@ impl Gatherer {
         self.auto = !self.auto;
         if !self.auto { events::cancel_pending(); }
         self.auto
-    }
-
-    fn item_index(&mut self, m: &MainModule, key: u32) -> Option<u16> {
-        if let Some((_, i)) = self.item_index_cache.iter().find(|(k, _)| *k == key) {
-            return Some(*i);
-        }
-        let i = crate::looter::tables::item_index_by_key(m, key)?;
-        self.item_index_cache.push((key, i));
-        Some(i)
-    }
-
-    /// What a node can pay out, as `(item key, count)` per distinct item.
-    ///
-    /// Require the current record when the bag is full. Learned observations
-    /// can increase the margin but cannot establish the complete output set.
-    fn node_yields(&mut self, m: &MainModule, target: &game::GatherTarget) -> Result<Vec<(u32, u32)>, String> {
-        let drops = crate::looter::tables::gimmick_record(m, target.record)
-            .and_then(crate::looter::tables::gimmick_record_drops)
-            .filter(|drops| !drops.is_empty())
-            .ok_or("yield unknown: record outputs unreadable")?;
-        if !self.yield_logged.contains(&target.record) {
-            self.yield_logged.push(target.record);
-            let list: Vec<String> = drops
-                .iter()
-                .map(|d| format!("item {} x{}-{}", d.item, d.min, d.max))
-                .collect();
-            crate::log!(
-                "[yield] record {} {} declares {} outputs: {}",
-                target.record, target.name, drops.len(), list.join(", ")
-            );
-        }
-        let mut out: Vec<(u32, u32)> = Vec::new();
-        for d in &drops {
-            let count = d.max.min(u32::MAX as u64) as u32;
-            match out.iter_mut().find(|(item, _)| *item == d.item) {
-                Some(e) => e.1 = e.1.max(count),
-                None => out.push((d.item, count)),
-            }
-        }
-        // A learned pair refines the margin; one the record does not list is
-        // kept as well, so a disagreement makes the rule stricter, not looser.
-        if let Some((item, count)) = super::tables::gimmick_key(m, target.record).and_then(events::yield_of) {
-            match out.iter_mut().find(|(i, _)| *i == item) {
-                Some(e) => e.1 = e.1.max(count),
-                None => out.push((item, count)),
-            }
-        }
-        if out.is_empty() {
-            return Err("yield unknown: record outputs unreadable and not learned yet".into());
-        }
-        Ok(out)
-    }
-
-    /// The game's own interaction UI refuses when the bag is full, but the
-    /// forged event bypasses that UI and the gather path does not check on
-    /// the server side (133/132 was observed). So we check first. A full bag
-    /// still accepts a pickup that stacks onto an existing stack, which the
-    /// game allows: we take that only when the node's yields are known
-    /// ([`Self::node_yields`]) and *every* item it can pay out is already in
-    /// the bag as a real stack (count >= 2 proves it stacks) whose result
-    /// stays under `StackLimit`.
-    ///
-    /// **`Skin` stays on the free-slot side of that line**, with ground items
-    /// and catches, and it is not a default - it is the only answer the
-    /// stacking test can be given. That test is `Gather`-only because it
-    /// needs [`Self::node_yields`], which reads the *gimmick* record's
-    /// declared output blocks; a carcass has `record: 0xFFFF` and no gimmick
-    /// record at all, because its drops are rows on its `characterinfo`
-    /// record (`docs/findings/2026-09-15-skinning.md` section 4), a different
-    /// table behind a different accessor that nothing here reads. With no
-    /// yields there is no margin to compute and the stacking argument cannot
-    /// even be attempted. It would also be a harder argument than a gather
-    /// node's if it could: a gather pays out **one** output block, while one
-    /// dead-drop grants every row at once - the live capture shows four
-    /// distinct item ids arriving within 3 ms of one event (section 1) - so
-    /// every one of them would have to stack, simultaneously.
-    ///
-    /// A full-bag skinning would in fact be *recoverable* in game: the grant
-    /// puts rows the inventory add refused back on the carcass rather than
-    /// losing them (section 2), so the corpse could be skinned again later.
-    /// That is a reason not to fear the case, not a reason to fire into it -
-    /// when the mod can tell the bag is full it declines, which is the same
-    /// rule every other mode follows and costs the player nothing.
-    fn bag_has_room(&mut self, m: &MainModule, sc: &Scene, target: &game::GatherTarget, why: &str) -> bool {
-        let Some(tabs) = sc.tabs.as_ref() else {
-            if !self.bag_full_reported {
-                crate::log!("[gather] {why}: inventory unreadable; pickup skipped");
-            }
-            self.bag_full_reported = true;
-            return false;
-        };
-        let Some(bag) = actors::bag_tab(tabs, self.cfg.bag_tab) else {
-            if !self.bag_full_reported {
-                crate::log!("[gather] {why}: no bag tab among [{}]; pickup skipped", game::tabs_summary(tabs));
-            }
-            self.bag_full_reported = true;
-            return false;
-        };
-        if bag.free() > 0 {
-            if self.bag_full_reported {
-                crate::log!("[gather] bag has room again ({}/{} in tab {})", bag.used, bag.max, bag.id);
-                self.bag_full_reported = false;
-            }
-            return true;
-        }
-        // Full: can it stack?
-        let verdict: Result<String, String> = (|| {
-            if target.mode != crate::looter::payload::PickupMode::Gather {
-                return Err("ground items, creatures and carcasses need a free slot".into());
-            }
-            let yields = self.node_yields(m, target)?;
-            let slots = actors::tab_slots(&bag).ok_or("bag slots unreadable")?;
-            let mut notes: Vec<String> = Vec::new();
-            for (item, count) in yields {
-                let idx = self.item_index(m, item).ok_or_else(|| format!("item {item} not in the item table"))?;
-                let stack = slots
-                    .iter()
-                    .filter(|s| s.item_index == idx)
-                    .max_by_key(|s| s.count)
-                    .ok_or_else(|| format!("no stack of item {item} in the bag"))?;
-                if stack.count < 2 {
-                    return Err(format!("item {item} is in the bag as a single, not proven stackable"));
-                }
-                let after = stack.count.checked_add(i64::from(count)).ok_or("stack count overflow")?;
-                if after > self.cfg.stack_limit as i64 {
-                    return Err(format!("stack of item {item} is {} and +{count} would pass StackLimit {}", stack.count, self.cfg.stack_limit));
-                }
-                notes.push(format!("stacks onto item {item} ({} -> {after})", stack.count));
-            }
-            Ok(notes.join(", "))
-        })();
-        match verdict {
-            Ok(note) => {
-                crate::log!("[gather] {why}: bag full ({}/{}) but {note}", bag.used, bag.max);
-                true
-            }
-            Err(reason) => {
-                if !self.bag_full_reported || self.bag_full_reason != reason {
-                    self.bag_full_reported = true;
-                    crate::log!(
-                        "[gather] {why}: bag full ({}/{} in tab {}): {} {reason}; not sending",
-                        bag.used, bag.max, bag.id, target.name
-                    );
-                    self.bag_full_reason = reason;
-                }
-                false
-            }
-        }
     }
 
     fn ready_to_send(&self) -> Result<(), &'static str> {
@@ -267,89 +133,120 @@ impl Gatherer {
 
     /// Drop a request the hook never drained, so auto mode does not stall.
     fn reap_stale(&mut self) {
-        if let Some(r) = events::drop_stale(STALE_REQUEST) {
+        if let Some(r) = events::drop_stale() {
             crate::log!(
                 "[gather] request for eid={:08X} dropped: sweep hook did not drain it in {:?} (sweep calls {})",
-                r.target_eid, STALE_REQUEST, events::sweep_calls()
+                r.target_eid, events::STALE_REQUEST, events::sweep_calls()
             );
-            self.done.retain(|d| d.eid != r.target_eid);
+            // Dropping the sender tells review_at to preserve any earlier attempts.
         }
+    }
+
+    pub(crate) fn clear_world(&mut self) {
+        self.pickups.clear();
+    }
+
+    fn skip(&self, eid: u32) -> bool {
+        self.pickups.get(&eid).is_some_and(Pickup::blocks_pickup) || events::is_owned(eid)
+    }
+
+    fn on_cooldown(&self) -> usize {
+        self.pickups.values().filter(|p| p.on_cooldown()).count()
+    }
+
+    fn track(&mut self, eid: u32, actor: usize, name: &str, catch_row: Option<u16>, ack: mpsc::Receiver<Instant>) {
+        self.pickups.entry(eid).or_insert_with(|| Pickup::new(actor, name, catch_row)).queued(ack);
+    }
+
+    fn review(&mut self, m: &MainModule, sc: &Scene) {
+        let corpses = selection::corpse_switches(&self.cfg);
+        self.review_at(Instant::now(), |eid| sc.actor(eid), |actor| {
+            actors::classify(m, actor, sc.player).is_gather_candidate(corpses)
+        });
     }
 
     /// Disappearance is a cooldown signal, never proof of a received item.
-    fn review(&mut self, m: &MainModule, sc: &Scene) {
-        let mut i = 0;
-        while i < self.done.len() {
-            // `i < self.done.len()` holds, but reach for the element rather
-            // than index it: a miss just ends the review pass.
-            let Some(d) = self.done.get(i) else { break };
-            let age = d.sent.elapsed();
-            // Literally the same candidate set `nearest_gather` builds, not a
-            // second copy of it: this used to repeat the `matches!` and the
-            // two had to be kept in step by hand, which is how a skinned
-            // carcass would have gone uncounted forever - a kind aimed at
-            // there and not recognised here is a target that is never done.
-            // `actors::Kind::is_gather_candidate` is the one definition and
-            // takes `GatherCarcass` for the same reason `nearest_gather`
-            // passes it: a caught insect leaves the world (or stops
-            // classifying as `Catchable`), and that going-away is what "gone
-            // after" measures.
-            let still_gather = sc.actor(d.eid).is_some_and(|a| {
-                actors::classify(m, a, sc.player).is_gather_candidate(game::corpse_switches(&self.cfg))
-            });
-            if !still_gather {
-                self.disappeared += 1;
-                self.consecutive_failures = 0;
-                crate::log!(
-                    "[gather] {} eid={:08X} gone after {:.1} s ({} disappeared, {} queued, {} enqueued)",
-                    d.name, d.eid, age.as_secs_f64(), self.disappeared, self.queued, events::sent_count()
-                );
-                self.done.swap_remove(i);
-            } else if events::is_owned(d.eid) {
-                self.done.swap_remove(i);
-            } else if age > self.cooldown() {
-                self.consecutive_failures += 1;
-                crate::log!(
-                    "[gather] {} eid={:08X} still there after {:.1} s; eligible again ({} failed in a row)",
-                    d.name, d.eid, age.as_secs_f64(), self.consecutive_failures
-                );
-                self.done.swap_remove(i);
-                if self.auto && self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
-                    self.auto = false;
-                    events::cancel_pending();
-                    self.consecutive_failures = 0;
-                    crate::log!(
-                        "[gather] {MAX_CONSECUTIVE_FAILURES} pickups in a row were refused: bag full? auto-gather OFF; press KeyToggle to resume"
-                    );
+    /// Review before selecting a target, including on F9. Only pending pickups
+    /// need the expensive classification pass.
+    fn review_at(
+        &mut self,
+        now: Instant,
+        actor_for: impl Fn(u32) -> Option<usize>,
+        candidate: impl Fn(usize) -> bool,
+    ) {
+        let cooldown = self.cooldown();
+        self.pickups.retain(|&eid, p| {
+            let current = actor_for(eid);
+            let outcome = p.review(
+                now, cooldown, current,
+                |row, sent| catch_granted(eid, row, sent),
+                &candidate,
+                || events::is_owned(eid),
+            );
+            match outcome {
+                Review::Keep => {}
+                Review::Forget => return false,
+                Review::Granted => {
+                    crate::log!("[gather] {} eid={eid:08X} catch grant observed", p.name);
+                    return current.is_some();
                 }
-            } else {
-                i += 1;
+                Review::Gone(age) => {
+                    self.disappeared += 1;
+                    crate::log!(
+                        "[gather] {} eid={:08X} gone after {:.1} s ({} disappeared, {} queued, {} enqueued)",
+                        p.name, eid, age.as_secs_f64(), self.disappeared, self.queued, events::sent_count()
+                    );
+                    return false;
+                }
+                Review::Paused => crate::log!(
+                    "[gather] {} eid={eid:08X} still present after {MAX_ATTEMPTS} attempts, skipping this target for {} s",
+                    p.name, RETRY_PAUSE.as_secs()
+                ),
+                Review::Retry(age) => crate::log!(
+                    "[gather] {} eid={eid:08X} still there after {:.1} s, eligible again (attempt {}/{MAX_ATTEMPTS})",
+                    p.name, age.as_secs_f64(), p.attempts()
+                ),
             }
-        }
+            true
+        });
     }
 
-    fn send(&mut self, m: &MainModule, sc: &Scene, target: &game::GatherTarget, why: &str) {
-        let Some(&(index, _, _)) = sc.entries.iter().find(|&&(_, eid, actor)| {
-            eid == target.eid && actor == target.actor
-        }) else { return };
+    fn nearest(&self, m: &MainModule, sc: &Scene) -> Result<game::GatherTarget, game::NoTarget> {
+        let available = selection::Available {
+            catch: events::catch_descriptor().is_some(),
+            skin: events::skin_descriptor().is_some(),
+        };
+        game::nearest_gather(m, sc, &self.cfg, available, |eid| self.skip(eid))
+    }
+
+    fn send(&mut self, sc: &Scene, target: &game::GatherTarget, bag: actors::BagCheck, why: &str) {
         let req = events::PickupRequest {
+            debug: self.cfg.debug,
             world: sc.world,
-            index,
+            bag,
+            index: target.index,
             target_eid: target.eid,
-            record_key: super::tables::gimmick_key(m, target.record),
+            record_key: target.record_key,
             mode: target.mode,
             target_actor: target.actor,
-            player_actor: target.player_actor,
-            player_eid: target.player_eid,
-            route: target.route,
+            player_actor: sc.player,
+            player_eid: sc.player_eid,
+            route: sc.route,
             flag: 0,
             cat: target.cat,
             body: target.body,
         };
-        if events::request(req) {
+        if let Some(ack) = events::request(req) {
             self.queued += 1;
-            self.last_send = Some(Instant::now());
-            self.done.push(Done { eid: target.eid, name: target.name.clone(), sent: Instant::now() });
+            let now = Instant::now();
+            self.last_send = Some(now);
+            if self.cfg.debug && target.mode == crate::looter::payload::PickupMode::Catch {
+                crate::log!(
+                    "[gather] catch request #{} eid={:08X} client=0x{:X} chr={:?}",
+                    self.queued, target.eid, target.actor, target.catch_row
+                );
+            }
+            self.track(target.eid, target.actor, &target.name, target.catch_row, ack);
             crate::log!(
                 "[gather] {why}: {} ({}{}) eid={:08X} at {:.1} m -> request #{} parked",
                 target.name, target.family, if target.armed { "" } else { ", UNARMED" }, target.eid, target.dist, self.queued
@@ -375,15 +272,7 @@ impl Gatherer {
             crate::log!("[gather] manual: {e}; not sending");
             return;
         }
-        let skip = |eid: u32| self.done.iter().any(|d| d.eid == eid) || events::is_owned(eid);
-        match game::nearest_gather(m, &sc, &self.cfg, &skip) {
-            Ok(t) => {
-                if self.bag_has_room(m, &sc, &t, "manual") {
-                    self.send(m, &sc, &t, "manual");
-                }
-            }
-            Err(e) => crate::log!("[gather] manual: {e} (excluding {} on cooldown)", self.done.len()),
-        }
+        self.pickup(m, &sc, Trigger::Manual);
     }
 
     /// Called every loop iteration; does nothing unless auto mode is on and
@@ -394,7 +283,8 @@ impl Gatherer {
         // carcass's window has closed and its line is still unprinted.
         events::flush_skin_yield();
         let send_due = self.auto && !self.last_send.is_some_and(|t| t.elapsed() < self.interval());
-        let review_due = !self.done.is_empty() && !self.last_review.is_some_and(|t| t.elapsed() < REVIEW_EVERY);
+        let review_due = !self.last_review.is_some_and(|t| t.elapsed() < REVIEW_EVERY)
+            && self.pickups.values().any(Pickup::needs_review);
         if !send_due && !review_due {
             return;
         }
@@ -420,15 +310,26 @@ impl Gatherer {
         if !self.auto || !send_due || self.ready_to_send().is_err() {
             return;
         }
-        let skip = |eid: u32| self.done.iter().any(|d| d.eid == eid) || events::is_owned(eid);
-        match game::nearest_gather(m, &sc, &self.cfg, &skip) {
+        self.pickup(m, &sc, Trigger::Auto);
+    }
+
+    /// Both triggers use the same selection, inventory check and event queue.
+    /// Only automatic attempts consume the interval on a miss or a full bag.
+    fn pickup(&mut self, m: &MainModule, sc: &Scene, trigger: Trigger) {
+        let why = match trigger {
+            Trigger::Manual => "manual",
+            Trigger::Auto => "auto",
+        };
+        match self.nearest(m, sc) {
             Ok(t) => {
-                if self.bag_has_room(m, &sc, &t, "auto") {
-                    self.send(m, &sc, &t, "auto");
-                } else {
-                    // Keep the cadence; the "room again" line shows when it clears.
+                if let Some(bag) = self.inventory.check(m, sc, &t, &self.cfg, why) {
+                    self.send(sc, &t, bag, why);
+                } else if matches!(trigger, Trigger::Auto) {
                     self.last_send = Some(Instant::now());
                 }
+            }
+            Err(e) if matches!(trigger, Trigger::Manual) => {
+                crate::log!("[gather] manual: {e} (excluding {} on cooldown)", self.on_cooldown());
             }
             Err(e) => {
                 // Nothing eligible: keep the cadence but stay quiet - unless
@@ -438,16 +339,16 @@ impl Gatherer {
                 // cooldown too.
                 self.last_send = Some(Instant::now());
                 if self.last_idle_log.is_none_or(|t| t.elapsed() > IDLE_LOG_EVERY)
-                    && (!self.done.is_empty() || e.unreadable > 0 || self.cfg.debug)
+                    && (self.on_cooldown() > 0 || e.unreadable > 0 || self.cfg.debug)
                 {
                     self.last_idle_log = Some(Instant::now());
                     if e.unreadable > 0 {
-                        crate::log!("[gather] auto: {e} ({} on cooldown)", self.done.len());
+                        crate::log!("[gather] auto: {e} ({} on cooldown)", self.on_cooldown());
                     } else {
                         crate::log!(
                             "[gather] auto: nothing eligible in {:.1} m ({} on cooldown): {e}; {} actors in the scene",
                             self.cfg.gather_range,
-                            self.done.len(),
+                            self.on_cooldown(),
                             sc.entries.len()
                         );
                     }
@@ -456,3 +357,160 @@ impl Gatherer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent(at: Instant) -> mpsc::Receiver<Instant> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.try_send(at).unwrap();
+        rx
+    }
+
+    #[test]
+    fn a_grant_can_use_a_different_object_from_the_client_scene() {
+        let mut g = automatic();
+        let now = Instant::now();
+        let eid = 0xB0100126;
+        let mut status = [0u8; 0x60];
+        status[0x30..0x32].copy_from_slice(&3897u16.to_le_bytes());
+        status[0x5a] = 0x80;
+        let mut sub = [0usize; 5];
+        sub[4] = status.as_ptr() as usize;
+        let ty = [0u8, 6];
+        let mut grant = [0usize; 18];
+        grant[0x60 / 8] = eid as usize;
+        grant[0x68 / 8] = sub.as_ptr() as usize;
+        grant[0x88 / 8] = ty.as_ptr() as usize;
+        let client = grant;
+        let actor = client.as_ptr() as usize;
+        assert_ne!(actor, grant.as_ptr() as usize);
+        g.track(eid, actor, "bug", Some(3897), sent(now));
+        // SAFETY: the synthetic actor and its complete component chain live through the call.
+        unsafe { crate::gatherer::catch::on_catch_count(grant.as_ptr() as usize) };
+        g.review_at(now + g.cooldown(), |_| Some(actor), |_| true);
+        assert!(g.pickups[&eid].granted());
+        std::hint::black_box((&ty, &sub, &status, &grant, &client));
+    }
+
+    #[test]
+    fn a_granted_critter_that_remains_visible_is_never_retried() {
+        let mut g = automatic();
+        let now = Instant::now();
+        g.track(101, 121, "critter", Some(3850), sent(now));
+        g.track(102, 122, "critter", Some(3850), sent(now));
+        note_catch(101, 3850, now);
+        note_catch(102, 999, now);
+        let actors = |id: u32| Some(id as usize + 20);
+        g.review_at(now + g.cooldown(), actors, |_| true);
+        assert!(g.pickups[&101].granted());
+        assert!(!g.skip(102));
+        g.review_at(now + Duration::from_secs(60), actors, |_| true);
+        assert!(g.skip(101));
+        g.review_at(now + Duration::from_secs(61), |_| None, |_| true);
+        assert!(!g.skip(101));
+    }
+
+    #[test]
+    fn a_second_hedgehog_or_an_older_grant_cannot_settle_the_first_request() {
+        let mut g = automatic();
+        let now = Instant::now();
+        let first = 0xB0100126;
+        let second = 0xB0100127;
+        g.track(first, 11, "hedgehog", Some(3850), sent(now));
+        g.track(second, 12, "hedgehog", Some(3850), sent(now));
+        note_catch(first, 3850, now - Duration::from_millis(1));
+        note_catch(second, 3850, now);
+        g.review_at(now + g.cooldown(), |id| Some(if id == first { 11 } else { 12 }), |_| true);
+        assert!(!g.skip(first));
+        assert!(g.pickups[&second].granted());
+        // Reusing the ID on a different client actor releases the old suppression.
+        g.review_at(now + g.cooldown(), |_| Some(13), |_| true);
+        assert!(!g.skip(second));
+    }
+
+    #[test]
+    fn a_busy_observation_slot_does_not_drop_a_grant() {
+        let now = Instant::now();
+        let busy = CATCHES[NEXT_CATCH.load(Ordering::Relaxed) % CATCHES.len()].lock().unwrap();
+        note_catch(555, 3850, now);
+        drop(busy);
+        assert!(catch_granted(555, 3850, now));
+    }
+
+    #[test]
+    fn undrained_and_cancelled_requests_never_count_as_timeouts() {
+        let mut g = automatic();
+        let (tx, rx) = mpsc::sync_channel(1);
+        g.track(1, 11, "drop", None, rx);
+        let now = Instant::now() + g.cooldown();
+        g.review_at(now, |_| Some(11), |_| true);
+        assert_eq!(g.pickups[&1].attempts(), 0);
+        drop(tx);
+        g.review_at(now, |_| Some(11), |_| true);
+        assert!(g.pickups.is_empty());
+    }
+
+    fn automatic() -> Gatherer {
+        Gatherer::new(&Config { auto_gather: true, ..Config::default() })
+    }
+
+    #[test]
+    fn stubborn_item_pauses_only_itself_and_retries_fresh_after_thirty_seconds() {
+        let mut g = automatic();
+        let mut now = Instant::now();
+        // Two nearby drops of the same kind. Success on the second does not
+        // erase the first one's timeouts or inherit its pause.
+        for attempt in 1..=3 {
+            assert!(!g.skip(1));
+            g.track(1, 11, "item_basic_onehand_quickpickup", None, sent(now));
+            g.track(2, 22, "item_basic_onehand_quickpickup", None, sent(now));
+            g.review_at(now + REVIEW_EVERY, |id| (id == 1).then_some(11), |_| true);
+            assert!(g.skip(1));
+            assert!(!g.skip(2));
+            now += g.cooldown();
+            g.review_at(now, |_| Some(11), |_| true);
+            assert_eq!(g.skip(1), attempt == 3);
+            assert!(!g.skip(2));
+            assert!(g.auto);
+        }
+        assert_eq!(g.on_cooldown(), 1);
+        g.apply(&g.cfg.clone());
+        g.review_at(now + Duration::from_millis(29_999), |_| Some(11), |_| panic!("paused"));
+        assert!(g.skip(1));
+        g.review_at(now + Duration::from_secs(30), |_| Some(11), |_| panic!("paused"));
+        assert!(!g.skip(1));
+        now += Duration::from_secs(30);
+        g.track(1, 11, "drop", None, sent(now));
+        g.review_at(now + g.cooldown(), |_| Some(11), |_| true);
+        assert!(!g.skip(1));
+        assert_eq!(g.on_cooldown(), 0);
+    }
+
+    #[test]
+    fn different_items_do_not_pool_failures_and_reused_ids_start_clean() {
+        let mut g = automatic();
+        let now = Instant::now();
+        for eid in 1..=3 {
+            g.track(eid, eid as usize, "drop", None, sent(now));
+        }
+        g.review_at(now + g.cooldown(), |eid| Some(eid as usize), |_| true);
+        assert!(g.auto);
+        assert!((1..=3).all(|eid| !g.skip(eid)));
+        // One disappears, one ID is reused, and the third stops being lootable.
+        g.track(3, 3, "drop", None, sent(now + g.cooldown()));
+        g.review_at(now + g.cooldown() + REVIEW_EVERY, |eid| match eid {
+            1 => None,
+            2 => Some(20),
+            _ => Some(3),
+        }, |_| false);
+        assert!(g.pickups.is_empty());
+        g.track(2, 20, "drop", None, sent(now));
+        g.clear_world();
+        assert!(!g.skip(2));
+    }
+}
+
+#[cfg(test)]
+mod replay;

@@ -828,19 +828,24 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     }
 
     let mut applied = 0usize;
+    let mut written = 0u64;
     for [min, max] in edits.as_chunks::<2>().0 {
-        applied += gimmick::write_range(*min, *max, |e| {
-            let Some(dest) = at.checked_add(e.offset) else { return false };
-            if safe::read::<u64>(dest) != Some(e.old) { return false; }
-            // SAFETY: this loader owns the stream and the bounded parser
-            // identified this scalar in the record just copied from it.
-            unsafe { safe::write(dest, e.new) }
-        });
+        let (Some(lo), Some(hi)) = (at.checked_add(min.offset), at.checked_add(max.offset)) else { break };
+        // SAFETY: the loader owns this stream. Both fields came from the same bounded block.
+        let result = unsafe {
+            safe::write_range((lo, hi), (min.old, max.old), (min.new, max.new), || true)
+        };
+        if result != desert_core::range::Outcome::Complete {
+            crate::log!("[gimmick] key={} range at +{}: {result:?}", header.key, min.offset);
+            break;
+        }
+        written += u64::from(min.new != min.old) + u64::from(max.new != max.old);
+        applied += 2;
     }
     if applied == edits.len() {
         RECORDS_PATCHED.fetch_add(1, Ordering::Relaxed);
     }
-    EDITS_WRITTEN.fetch_add(applied as u64, Ordering::Relaxed);
+    EDITS_WRITTEN.fetch_add(written, Ordering::Relaxed);
     if say || applied != edits.len() {
         crate::log!(
             "[gimmick] {name} key={} {family:?} x{mult} blocks={blocks} applied {applied}/{}: {detail}",
@@ -1149,6 +1154,8 @@ pub struct Outcome {
     pub block_value: usize,
     /// The write itself failed, having read the same address a moment earlier.
     pub block_write: usize,
+    pub block_restored: usize,
+    pub block_partial: usize,
 }
 
 impl Outcome {
@@ -1179,6 +1186,8 @@ impl Outcome {
             block_read: 0,
             block_value: 0,
             block_write: 0,
+            block_restored: 0,
+            block_partial: 0,
         }
     }
 
@@ -1225,6 +1234,8 @@ impl Outcome {
             (self.block_read, "unreadable block"),
             (self.block_value, "yield not a multiple of vanilla"),
             (self.block_write, "write refused"),
+            (self.block_restored, "range restored"),
+            (self.block_partial, "range partial or unverified"),
         ] {
             if n > 0 {
                 why.push(format!("{what} {n}"));
@@ -1415,6 +1426,7 @@ pub fn reapply() -> Outcome {
         }
 
         let (family, mult) = wanted_multiplier(rec.key, &cfg);
+        let skipped_before = out.blocks_skipped;
         let mut wrote = 0usize;
         let mut detail = String::new();
         let mut shown = 0usize;
@@ -1492,27 +1504,35 @@ pub fn reapply() -> Outcome {
                 out.skip_moved += 1;
                 break;
             }
+            let changed = usize::from(cur_min != want_min) + usize::from(cur_max != want_max);
             if !dry {
-                let min = gimmick::Edit { offset: layout.block_min, old: cur_min, new: want_min };
-                let max = gimmick::Edit { offset: layout.block_max, old: cur_max, new: want_max };
-                let ok = gimmick::write_range(min, max, |e| {
-                    let Some(dest) = block.checked_add(e.offset) else { return false };
-                    if safe::read::<u64>(dest) != Some(e.old)
-                        || manager::key(entries, idx) != Some(rec.key)
-                        || !manager::still_pinned(entries, idx, obj) { return false; }
-                    // SAFETY: checked layout, item, value and pinned owner above.
-                    unsafe { safe::write(dest, e.new) }
-                });
-                if ok < 2 {
-                    out.blocks_skipped += 1;
-                    out.block_write += 1;
-                    out.scalars += ok;
-                    EDITS_WRITTEN.fetch_add(ok as u64, Ordering::Relaxed);
-                    continue;
+                use desert_core::range::Outcome;
+                let owned = || manager::key(entries, idx) == Some(rec.key)
+                    && manager::still_pinned(entries, idx, obj)
+                    && list_of(obj, &layout) == Some((n, data))
+                    && safe::read_ptr(entry) == Some(block)
+                    && safe::read::<u32>(block + layout.block_item) == Some(item);
+                // SAFETY: each store rechecks the pinned object, list, block and item.
+                let result = unsafe {
+                    safe::write_range(
+                        (block + layout.block_min, block + layout.block_max),
+                        (cur_min, cur_max), (want_min, want_max), owned,
+                    )
+                };
+                match result {
+                    Outcome::Complete => wrote += changed,
+                    other => {
+                        match other {
+                            Outcome::Restored => out.block_restored += 1,
+                            Outcome::Partial => out.block_partial += 1,
+                            _ => out.block_write += 1,
+                        }
+                        out.blocks_skipped += 1;
+                        break;
+                    }
                 }
-                wrote += ok;
             } else {
-                wrote += 2;
+                wrote += changed;
             }
             if shown < DETAIL_BLOCKS {
                 if shown > 0 {
@@ -1523,11 +1543,14 @@ pub fn reapply() -> Outcome {
             shown += 1;
         }
 
-        if wrote == 0 {
+        if out.blocks_skipped > skipped_before {
+            out.skipped += 1;
+        } else if wrote > 0 {
+            out.rewritten += 1;
+        } else {
             out.unchanged += 1;
-            continue;
         }
-        out.rewritten += 1;
+        if wrote == 0 { continue; }
         out.scalars += wrote;
         if !dry {
             EDITS_WRITTEN.fetch_add(wrote as u64, Ordering::Relaxed);

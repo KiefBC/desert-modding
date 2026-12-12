@@ -303,26 +303,31 @@ impl Counters {
     }
 }
 
-/// The only game write on the load path: `e.new` at `buf + e.at`, the stream
-/// buffer of the record this call was handed. `dry` writes nothing and
-/// answers `true`, so a dry plan is counted exactly as a real one.
-fn put(dry: bool, buf: usize, e: &Edit) -> bool {
-    if dry {
-        return true;
-    }
-    let Some(at) = buf.checked_add(e.at) else { return false };
-    let current = match e.old {
-        Value::U32(_) => safe::read(at).map(Value::U32),
-        Value::I64(_) => safe::read(at).map(Value::I64),
-    };
-    if current != Some(e.old) { return false; }
-    // SAFETY: the loader owns this stream during the callback and the
-    // planner decoded the same scalar at this offset in the bounded record.
-    unsafe {
-        match e.new {
-            Value::U32(v) => safe::write(at, v),
-            Value::I64(v) => safe::write(at, v),
+/// Mission fields are single u32s. A reward plan stores each maximum
+/// immediately before its minimum. Never issue half a malformed pair.
+fn put(buf: usize, edit: &Edit, edits: &mut std::slice::Iter<'_, Edit>) -> Option<u64> {
+    let at = buf.checked_add(edit.at)?;
+    match (edit.old, edit.new) {
+        (Value::U32(old), Value::U32(new)) => {
+            if safe::read(at) != Some(old) { return None; }
+            // SAFETY: the owned stream and scalar were validated by the record walk.
+            (unsafe { safe::write(at, new) } && safe::read(at) == Some(new)).then_some(1)
         }
+        (Value::I64(hi), Value::I64(new_hi)) => {
+            let low = edits.next()?;
+            let (Value::I64(lo), Value::I64(new_lo)) = (low.old, low.new) else { return None };
+            let min_at = buf.checked_add(low.at)?;
+            if min_at.checked_add(8) != Some(at) { return None; }
+            // SAFETY: the loader owns the stream and both adjacent fields
+            // are in the same entry of the fully walked record.
+            let result = unsafe { safe::write_range((min_at, at), (lo, hi), (new_lo, new_hi), || true) };
+            if result != desert_core::range::Outcome::Complete {
+                crate::log!("[hook] reward range at +{}: {result:?}", low.at);
+                return None;
+            }
+            Some(u64::from(lo != new_lo) + u64::from(hi != new_hi))
+        }
+        _ => None,
     }
 }
 
@@ -503,13 +508,14 @@ fn carry_out(s: &Stats, dry: bool, buf: usize, plan: &patch::Plan) -> bool {
         return true;
     }
     let mut n = 0u64;
-    for e in &plan.edits {
-        if !put(dry, buf, e) {
+    let mut edits = plan.edits.iter();
+    while let Some(e) = edits.next() {
+        let Some(written) = put(buf, e, &mut edits) else {
             s.written.fetch_add(n, Ordering::Relaxed);
             bump(&s.refused);
             return false;
-        }
-        n += 1;
+        };
+        n += written;
     }
     s.touched.fetch_add(plan.touched as u64, Ordering::Relaxed);
     bump(&s.edited);
@@ -714,5 +720,35 @@ pub fn install_loader(module: &crate::module::ScanImage, sites: &gimmick::Access
             crate::log!("[hook] {} record loader install FAILED: {e}", t.name());
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loader_validates_the_whole_pair_before_writing() {
+        let mut pair = [2i64, 5];
+        let at = pair.as_mut_ptr() as usize;
+        let max = Edit { at: 8, old: Value::I64(5), new: Value::I64(10) };
+        let min = Edit { at: 0, old: Value::I64(2), new: Value::I64(4) };
+        assert_eq!(put(at, &max, &mut [].iter()), None);
+        assert_eq!(put(at, &max, &mut [max].iter()), None);
+        let stale = Edit { old: Value::I64(1), ..min };
+        assert_eq!(put(at, &max, &mut [stale].iter()), None);
+        assert_eq!(pair, [2, 5]);
+        assert_eq!(put(at, &max, &mut [min].iter()), Some(2));
+        assert_eq!(pair, [4, 10]);
+    }
+
+    #[test]
+    fn mission_fields_refuse_stale_values() {
+        let mut word = 8u32;
+        let at = (&raw mut word) as usize;
+        let edit = Edit { at: 0, old: Value::U32(8), new: Value::U32(1) };
+        assert_eq!(put(at, &edit, &mut [].iter()), Some(1));
+        assert_eq!(put(at, &edit, &mut [].iter()), None);
+        assert_eq!(word, 1);
     }
 }

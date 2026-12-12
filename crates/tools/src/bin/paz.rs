@@ -98,6 +98,11 @@ fn main() -> Result<()> {
             eprintln!("{path}: {} bytes -> {}", bytes.len(), out.display());
         }
         Cmd::ExtractTables { out } => {
+            // An alternate archive must not inherit the installed game's build.
+            let installed = game_dir.canonicalize().ok().is_some_and(|dir| {
+                paths::bin64().join("..").canonicalize().ok().as_ref() == Some(&dir)
+            });
+            let build = installed.then(paths::build_id).flatten();
             let out = match out {
                 Some(o) => o,
                 None => paths::repo_root()?.join("analysis/tables"),
@@ -105,6 +110,8 @@ fn main() -> Result<()> {
             std::fs::create_dir_all(&out).with_context(|| format!("cannot create {}", out.display()))?;
             let started = Instant::now();
             let g = archive.group(DEFAULT_GROUP)?;
+            let marker = out.join("build-id.txt");
+            std::fs::write(&marker, "incomplete\n")?;
             let mut count = 0usize;
             let mut bytes = 0usize;
             for e in g.entries() {
@@ -117,6 +124,10 @@ fn main() -> Result<()> {
                 count += 1;
                 bytes += data.len();
             }
+            if installed && paths::build_id() != build {
+                anyhow::bail!("Steam build changed during extraction");
+            }
+            std::fs::write(marker, format!("{}\n", build.as_deref().unwrap_or("unknown")))?;
             println!(
                 "extracted {count} static-info files ({bytes} bytes) from group {DEFAULT_GROUP} into {} in {:.2}s",
                 out.display(),

@@ -10,8 +10,7 @@ workspace = true
 
 [lib]
 name = "desert_tooling"
-# The workspace's only cdylib, and the only thing with a DllMain: this is what
-# ships, as DesertTooling.asi. The three subsystems are rlibs linked in here.
+# The shipped cdylib, installed as DesertTooling.asi.
 crate-type = ["cdylib"]
 
 [dependencies]

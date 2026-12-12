@@ -22,8 +22,7 @@
 //!
 //! # What it writes, and where
 //!
-//! Exactly two places in this crate write to the game, and each is one
-//! function:
+//! Two paths edit game records.
 //!
 //! * **The load path, [`hook`]'s `put`**: into the raw stream buffer the
 //!   hooked loader was handed, inside the one record it is about to parse
@@ -34,7 +33,7 @@
 //!   (`u32`), `needSkillInfo` (`u32`, the raw `0` that means none),
 //!   `needOperatorMinCount` (`u32`, `1`), and both `i64` halves of a dropset
 //!   entry's min/max pair. Nothing under `DryRun=1`.
-//! * **The live path, [`apply`]'s `Ctx::put`**: into the parsed objects of
+//! * **The live path, [`apply`]'s `Ctx::put` and `entry`**: into the parsed objects of
 //!   records loaded right now, when a lever moves mid-session - the same
 //!   fields at their parsed offsets (`node::parsed`), from the vanilla the
 //!   hooks remembered ([`remember`]). Preview skips live writes. Outside

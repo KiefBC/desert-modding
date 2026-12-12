@@ -1,15 +1,16 @@
 //! Resolution of game-side anchors (byte signatures, RTTI vtables) and the
 //! read-only survey. Nothing here touches game state.
 
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+mod pickup;
+pub use pickup::{nearest_gather, GatherTarget, NoTarget};
 
-use desert_core::creature::{self, CatchClass};
+use desert_core::creature;
 
-use crate::looter::actors::{self, Catchable, Vec3};
-use crate::looter::config::Config;
+use crate::looter::actors::{self, Vec3};
 use crate::module::MainModule;
 use crate::pattern::{self, Found, Pattern};
 use crate::rtti;
+use super::native;
 
 /// The name [`SIGNATURES`] gives the loot grant (`FUN_142ab6f20` on build
 /// 25246367), so [`crate::looter::hunting`] and the table cannot come to spell
@@ -173,6 +174,8 @@ pub struct Anchors {
     pub hits: Vec<(&'static str, usize)>,
     pub missing: Vec<&'static str>,
     pub actor_manager_vtables: Vec<u64>,
+    pub client_slot: Option<usize>,
+    pub native_events: Option<native::EventIds>,
 }
 
 impl Anchors {
@@ -187,8 +190,9 @@ pub fn resolve(m: &crate::module::ScanImage) -> Anchors {
     let mut a = Anchors::default();
     // The signatures above are built in and all parse; a typo in one is a
     // skipped anchor, never a panic in the game process.
-    let parsed: Vec<Option<Pattern>> = SIGNATURES.iter().map(|(_, t)| Pattern::parse(t)).collect();
-    // One walk of the image for all ten, not one each: eight passes
+    let signatures = SIGNATURES.iter().chain(native::SIGNATURES);
+    let parsed: Vec<Option<Pattern>> = signatures.clone().map(|(_, t)| Pattern::parse(t)).collect();
+    // One walk of the image for all signatures, not one each: eight passes
     // measured 1.49 s in game, some 80% of this subsystem's startup, and the
     // inline hooks installed right after it can only go in while the game is
     // still loading.
@@ -198,7 +202,7 @@ pub fn resolve(m: &crate::module::ScanImage) -> Anchors {
     // no result and the rest stay aligned with `SIGNATURES`.
     let found: Vec<Option<Found>> =
         parsed.iter().map(|p| p.as_ref().and_then(|_| scanned.next())).collect();
-    for ((name, _), found) in SIGNATURES.iter().zip(found) {
+    for ((name, _), found) in signatures.zip(found) {
         match found {
             Some(Found::Unique(off)) => {
                 crate::log!("[sig] {name:<22} = +0x{off:X}");
@@ -230,20 +234,55 @@ pub fn resolve(m: &crate::module::ScanImage) -> Anchors {
     // The two info-manager global slots, resolved by content the same way and
     // at the same moment as the signatures above.
     crate::looter::tables::resolve_slots(m);
+    // Never resolve ambiguous RTTI by taking the first match. On stripped
+    // builds the client slot is enough for coordinates. Event sends also
+    // require the component layout and independent queue evidence.
+    if a.actor_manager_vtables.is_empty() {
+        let hit = |name: &str| a.get(name).map(|va| m.rva(va));
+        let client = native::client_slot(img, hit).filter(|&slot| {
+            m.headers.sections.iter().any(|s| {
+                let start = s.virtual_address as usize;
+                s.is_data() && slot >= start && slot + 8 <= start + s.virtual_size as usize
+            })
+        });
+        let components = super::tables::gimmick_slot()
+            .is_some_and(|slot| native::components(img, hit, slot));
+        let ids = hit("desc_mask+queue_site").map(|q| native::event_ids(img, hit, q));
+        if let Some(slot) = client {
+            crate::log!("[world] client slot +0x{slot:X}, components={components}, events={ids:?}");
+            a.client_slot = Some(m.base + slot);
+            if components {
+                actors::use_native_components();
+                a.native_events = ids;
+            }
+        }
+    }
     a
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct World {
+    /// On stripped builds re-resolve the parent before reading its manager field.
+    pub client_slot: Option<usize>,
     pub manager_slot: usize,
     pub manager: usize,
 }
 
 /// Find the actor manager through its global pointer. Retried by the caller.
 pub fn find_world(m: &MainModule, a: &Anchors) -> Option<World> {
+    if let Some(client_slot) = a.client_slot {
+        let manager_slot = actors::client_manager_slot(client_slot)?;
+        let manager = crate::safe::read_ptr(manager_slot)?;
+        let world = World { client_slot: Some(client_slot), manager_slot, manager };
+        actors::find_manager_current(&world)?;
+        let player = actors::player_actor(manager)?;
+        actors::actor_position(player)?;
+        crate::log!("[world] client actor manager at 0x{manager:X}, player at 0x{player:X}");
+        return Some(world);
+    }
     let (slot, obj) = actors::find_manager(m, &a.actor_manager_vtables)?;
     crate::log!("[world] actor manager at 0x{obj:X} via global +0x{:X}", m.rva(slot));
-    Some(World { manager_slot: slot, manager: obj })
+    Some(World { client_slot: None, manager_slot: slot, manager: obj })
 }
 
 fn class_of(m: &MainModule, obj: usize) -> String {
@@ -1041,34 +1080,6 @@ pub fn hunt_keys(m: &MainModule, actor: usize, keys: &std::collections::HashMap<
     }
 }
 
-/// What the gather hotkey found: the nearest `Gather` node in range plus the
-/// two player values the event carries.
-#[derive(Debug, Clone)]
-pub struct GatherTarget {
-    pub eid: u32,
-    pub record: u16,
-    pub actor: usize,
-    pub player_actor: usize,
-    pub dist: f32,
-    pub name: String,
-    /// Gather family, or "Item" for a ground item.
-    pub family: String,
-    /// `actors::interaction_category`, the species class byte, for a carcass;
-    /// 0 for everything else. Carried so the skin/`[recv]` pairing can say
-    /// which species a drop came from without re-reading the actor, which by
-    /// then may be gone.
-    pub cat: u8,
-    pub mode: crate::looter::payload::PickupMode,
-    /// Carries the game's interaction object (`Gather`) rather than `Unarmed`.
-    pub armed: bool,
-    /// A dead person or monster (`Kind::Body`/`FriendlyBody`) rather than
-    /// an animal carcass: the send re-checks the owner gate, and the `[skin]`
-    /// line says "body".
-    pub body: bool,
-    pub player_eid: u32,
-    pub route: u32,
-}
-
 /// The game's own event builder (`FUN_1426B21A0`) fills `ev+0x50` with
 /// `actor+0x60` (the eid) and `ev+0x58` ("route") with `actor+0x58` of the
 /// actor it is given. The reference mod, built for an older build, read the
@@ -1115,476 +1126,6 @@ pub fn scene(m: &MainModule, w: &World) -> Result<Scene, String> {
     Ok(Scene { player, player_eid, route, ppos, world: *w, entries: map.indexed().collect(), tabs })
 }
 
-/// One bit per [`actors::interaction_category`] value (256 of them in four
-/// words), set the first time a catchable creature of that class is passed
-/// over as unknown. A catch candidate is looked at every gather tick, so
-/// without this the log would carry the same line several times a second;
-/// with it each unrecognised class says its piece once per session. Four
-/// atomics, no allocation and no lock on the path that reads it.
-static UNKNOWN_CATCH_CATEGORIES: [AtomicU64; 4] =
-    [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
-
-/// Claim the right to log category `c`: true exactly once per value per
-/// session. `c >> 6` is 0..=3 for any `u8`, so the `get` never misses; it is
-/// a `get` rather than an index because indexing is denied in shipped code.
-/// Eids already reported by [`note_passed_catchable`], and the cap on them.
-static PASSED_CATCHABLE: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-const PASSED_CATCHABLE_CAP: usize = 40;
-
-/// A creature in range whose category byte is a known bug or fish class but
-/// which `classify` did not make a candidate: say so, once per eid, with what
-/// decided it. 26361232 showed bugs the player walked up to and caught by
-/// hand while auto-gather, on and in range, never aimed at them; a line
-/// written after the catch is useless (the actor has left the map by then),
-/// so this is written while the creature is still being passed over. The
-/// suspects it separates: `catch_class`'s status-kind test (a startled or
-/// fleeing bug may not read 0), the attached-to-player test that answers
-/// `Equipment`, and a dead flag. Plugin thread only.
-fn note_passed_catchable(m: &MainModule, a: usize, eid: u32, kind: actors::Kind, d: f32) {
-    let Some(ty) = creature::type_byte(a) else { return };
-    if !creature::CATCHABLE_TYPES.contains(&ty) {
-        return;
-    }
-    let Some(cat) = actors::interaction_category(m, a) else { return };
-    // The species decides when it is known: a raccoon on the insects' 0x80
-    // is passed over on purpose and says nothing, and a critter, which no
-    // class byte names, is reported like a bug.
-    let species = actors::species_class(m, a);
-    let known = match species {
-        s if creature::is_never_a_catch(s) => false,
-        Some(_) => true,
-        None => creature::is_catch_class(cat),
-    };
-    if !known {
-        return;
-    }
-    {
-        let mut seen = PASSED_CATCHABLE.lock().unwrap_or_else(|e| e.into_inner());
-        if seen.len() >= PASSED_CATCHABLE_CAP || seen.contains(&eid) {
-            return;
-        }
-        seen.push(eid);
-    }
-    let st = actors::status_bytes(m, a);
-    crate::log!(
-        "[gather] known-class creature passed over: eid={eid:08X} type={ty:02X} cat={cat:02X} species={} at {d:.1} m kind={kind:?} status kind={} flag={} catch_class={:?}",
-        crate::species::class_name(species),
-        st.map_or_else(|| "?".to_string(), |s| format!("{:02X}", s.kind)),
-        st.map_or_else(|| "?".to_string(), |s| format!("{:02X}", s.flag)),
-        actors::catch_class(m, a)
-    );
-}
-
-fn first_sighting_of(c: u8) -> bool {
-    let bit = 1u64 << (c & 63);
-    match UNKNOWN_CATCH_CATEGORIES.get(usize::from(c >> 6)) {
-        Some(word) => word.fetch_or(bit, Ordering::Relaxed) & bit == 0,
-        None => false,
-    }
-}
-
-/// Set the first time a skinnable carcass is passed over only because
-/// `GatherCarcass=0`, so the log says once per session that there is a switch
-/// for what the player just walked past.
-///
-/// One line, not one per tick: a corpse stays in the world for a while, the
-/// gather tick looks at it several times a second, and `GatherCarcass` is off
-/// by default - so anything chattier would be noise in every log of every
-/// player who has never asked for skinning. This is the same argument
-/// `UNKNOWN_CATCH_CATEGORIES` makes, and it needs no table behind it because
-/// there is nothing to say per carcass: the switch is the whole reason.
-static CARCASS_PASSED_WITH_SWITCH_OFF: AtomicBool = AtomicBool::new(false);
-/// [`CARCASS_PASSED_WITH_SWITCH_OFF`] for a body passed over only because
-/// `GatherBodies=0`.
-static BODY_PASSED_WITH_SWITCH_OFF: AtomicBool = AtomicBool::new(false);
-/// The same, for a friendly body passed over only because
-/// `GatherFriendlyBodies=0` while `GatherBodies=1`.
-static FRIENDLY_BODY_PASSED_WITH_SWITCH_OFF: AtomicBool = AtomicBool::new(false);
-
-/// Bodies refused by the owner gate (`actors::corpse_owner`), each logged
-/// once. Capped like `PASSED_CATCHABLE`: past the cap a refusal is still a
-/// refusal, it just is not logged again.
-static BODY_OWNED_LOGGED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-const BODY_OWNED_LOGGED_CAP: usize = 200;
-
-/// Log a body the owner gate refused, once per eid.
-fn note_owned_body(eid: u32, owner: actors::Owner) {
-    {
-        let mut seen = BODY_OWNED_LOGGED.lock().unwrap_or_else(|e| e.into_inner());
-        if seen.len() >= BODY_OWNED_LOGGED_CAP || seen.contains(&eid) {
-            return;
-        }
-        seen.push(eid);
-    }
-    crate::log!("[gather] body eid={eid:08X} has an owner/trigger (id={}); skipped", owner_text(owner));
-}
-
-/// The corpse switches out of the live config, for
-/// `actors::Kind::is_gather_candidate`: here and in `autogather::review`, the
-/// two places that must agree.
-pub fn corpse_switches(cfg: &Config) -> actors::CorpseSwitches {
-    actors::CorpseSwitches {
-        carcass: cfg.gather_carcass,
-        bodies: cfg.gather_bodies,
-        friendly_bodies: cfg.gather_friendly_bodies,
-    }
-}
-
-/// Nearest node within `GatherRange` metres that classifies as `Gather`
-/// (interaction object present and the gimmick record is a
-/// Foraging/Logging/Mining/Ore record), skipping eids for which `skip` is
-/// true. Ground items (`GatherItems`) and catchable creatures (`GatherBugs`
-/// for insects, `GatherFish` for fish, `GatherCritters` for the small animals
-/// the species table files as bag catches) are candidates too; a creature comes
-/// back with `mode: Catch`, which is a different game event entirely (see
-/// `payload::catch_payload`). So are animal carcasses when `GatherCarcass=1`,
-/// with `mode: Skin` and a third event again (`payload::skin_payload`), and
-/// dead people and monsters when `GatherBodies=1` (friendly ones only with
-/// `GatherFriendlyBodies=1` too), the same event, after the owner gate.
-/// `cfg` is the live config, so what counts as a candidate follows the ini
-/// without this having to be told twice - `actors::Kind::is_gather_candidate`
-/// is where that set is defined, once, for here and for
-/// `autogather::Gatherer::review`. Read-only.
-pub fn nearest_gather(
-    m: &MainModule,
-    sc: &Scene,
-    cfg: &Config,
-    skip: &dyn Fn(u32) -> bool,
-) -> Result<GatherTarget, NoTarget> {
-    let range = cfg.gather_range;
-    // Nodes and ground items passed over because their gimmick record would
-    // not read: no record index, no key or name through the latched layout,
-    // or (for an interactable that is not a candidate) no name at all. On a
-    // build whose parsed layout moved under the looter this is every node in
-    // range, and it is what the "nothing to gather" line has to say, or the
-    // failure is silent.
-    let mut unreadable = 0usize;
-    let unarmed = cfg.gather_unarmed;
-    let corpses = corpse_switches(cfg);
-    // Nodes passed over only because their family is switched off. Creatures
-    // skipped by `GatherBugs=0`, `GatherFish=0` or `GatherCritters=0` are counted here too: to the
-    // player it is the same kind of "you switched that off", and the summary
-    // reads the same. A creature of an unknown class is *not* counted, because
-    // nothing the player can set would have taken it. Bodies passed over by
-    // `GatherBodies=0` or `GatherFriendlyBodies=0` count too.
-    let mut family_off_seen = 0usize;
-    // (dist, eid, actor, pos, kind) for every gather-record node in range.
-    let mut nodes: Vec<(f32, u32, usize, Vec3, actors::Kind)> = Vec::new();
-    for &(_, eid, a) in &sc.entries {
-        if a == sc.player {
-            continue;
-        }
-        let Some(pos) = actors::actor_position(a) else { continue };
-        let d = pos.dist(&sc.ppos);
-        if d > range {
-            continue;
-        }
-        let kind = actors::classify(m, a, sc.player);
-        if !kind.is_gather_candidate(corpses) {
-            note_passed_catchable(m, a, eid, kind, d);
-        }
-        // One shared definition of the candidate set, `actors::Kind`'s own,
-        // so this and `autogather::Gatherer::review` cannot come to disagree
-        // about what the gatherer aims at - see `Kind::is_gather_candidate`.
-        if !kind.is_gather_candidate(corpses) {
-            // An interactable gimmick whose record names nothing: a gather
-            // node `classify` could not give a family because the record did
-            // not read, which is the shape of a moved layout.
-            if kind == actors::Kind::Interactable
-                && actors::node_identity(m, a).is_none_or(|id| id.key.is_none() || id.name.is_none())
-            {
-                unreadable += 1;
-            }
-            // A carcass in reach with the switch off is the one non-candidate
-            // worth a word, and it gets exactly one per session.
-            if kind == actors::Kind::Carcass && !CARCASS_PASSED_WITH_SWITCH_OFF.swap(true, Ordering::Relaxed) {
-                crate::log!(
-                    "[gather] a skinnable carcass is {d:.0} m away and GatherCarcass=0, so it is not a target; set [Harvest] GatherCarcass=1 to skin carcasses (said once per session)"
-                );
-            }
-            // The same once-per-session word for a body, and a separate one
-            // for a friendly body passed over only by its own switch.
-            if matches!(kind, actors::Kind::Body | actors::Kind::FriendlyBody) {
-                family_off_seen += 1;
-                if !cfg.gather_bodies {
-                    if !BODY_PASSED_WITH_SWITCH_OFF.swap(true, Ordering::Relaxed) {
-                        crate::log!(
-                            "[gather] a body with loot is {d:.0} m away and GatherBodies=0, so it is not a target; set [Harvest] GatherBodies=1 to search bodies (said once per session)"
-                        );
-                    }
-                } else if kind == actors::Kind::FriendlyBody
-                    && !FRIENDLY_BODY_PASSED_WITH_SWITCH_OFF.swap(true, Ordering::Relaxed)
-                {
-                    crate::log!(
-                        "[gather] a friendly body (citizen, trader, mercenary) with loot is {d:.0} m away and GatherFriendlyBodies=0, so it is not a target; set [Harvest] GatherFriendlyBodies=1 to search those too (said once per session)"
-                    );
-                }
-            }
-            continue;
-        }
-        // Shop goods, quest items, decoration: the reference mod's first
-        // rejection, and the difference between an ore chunk and a cup on a
-        // merchant's table (both are `item_basic_*`). Unreadable status
-        // counts as owned for items; nodes have no owner.
-        if kind == actors::Kind::Item {
-            match actors::status_bytes(m, a) {
-                Some(st) if !actors::is_owned_or_special(st) => {}
-                _ => continue,
-            }
-        }
-        nodes.push((d, eid, a, pos, kind));
-    }
-    nodes.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut unarmed_seen = 0usize;
-    let mut refused_seen = 0usize;
-    for &(d, eid, a, pos, kind) in &nodes {
-        // Catchable creatures carry no gimmick record, so they are decided
-        // before `node_identity` (which returns None for them) rather than
-        // after. `Kind::Catchable` only says the actor is shaped like a
-        // creature the game lets you catch; the class byte says whether it is
-        // one we have ever actually caught, and birds in flight and several
-        // unidentified species pass the first test but fail the second.
-        if kind == actors::Kind::Catchable {
-            let (what, family) = match actors::catch_class(m, a) {
-                Some(Catchable::Known(CatchClass::Bug)) if !cfg.gather_bugs => {
-                    family_off_seen += 1;
-                    continue;
-                }
-                Some(Catchable::Known(CatchClass::Fish)) if !cfg.gather_fish => {
-                    family_off_seen += 1;
-                    continue;
-                }
-                Some(Catchable::Known(CatchClass::Critter)) if !cfg.gather_critters => {
-                    family_off_seen += 1;
-                    continue;
-                }
-                Some(Catchable::Known(CatchClass::Bug)) => ("bug", "Bug"),
-                Some(Catchable::Known(CatchClass::Fish)) => ("fish", "Fish"),
-                Some(Catchable::Known(CatchClass::Critter)) => ("critter", "Critter"),
-                Some(Catchable::Unknown(c)) => {
-                    if first_sighting_of(c) {
-                        crate::log!(
-                            "[gather] catchable creature cat={c:02X} type={} at {d:.0} m is not a known bug/fish class on this type; skipped (catch one by hand with F7 recording to add it)",
-                            type_text(a)
-                        );
-                    }
-                    continue;
-                }
-                // Classified `Catchable` a moment ago and unreadable now: the
-                // actor went away mid-pass. Nothing to say about it.
-                None => continue,
-            };
-            if skip(eid) {
-                continue;
-            }
-            return Ok(GatherTarget {
-                eid,
-                // No gimmick record: 0xFFFF is the same "none" the game's own
-                // record index uses, and nothing downstream looks it up
-                // (yield learning is Gather-only).
-                record: 0xFFFF,
-                actor: a,
-                player_actor: sc.player,
-                dist: d,
-                // The type is in the name because a class alone does not say
-                // what a creature is (`creature::FISH_TYPES`).
-                name: format!("{what} cat={} type={}", category_text(m, a), type_text(a)),
-                family: family.to_string(),
-                cat: 0,
-                mode: crate::looter::payload::PickupMode::Catch,
-                armed: true,
-                body: false,
-                player_eid: sc.player_eid,
-                route: sc.route,
-            });
-        }
-        // A carcass carries no gimmick record either, so like a catch it is
-        // decided before `node_identity` rather than after. Everything that
-        // decides *whether* has already been decided: `Kind::Carcass` means
-        // the type byte is an animal's and the dead flag is set
-        // (`actors::is_skinnable_carcass`), and `GatherCarcass` was consulted
-        // in the candidate filter above, so reaching here means the switch is
-        // on. There is deliberately no class table to consult and no
-        // `UNKNOWN_CATCH_CATEGORIES` equivalent: a `Catchable` needs its
-        // category byte to be one a recorded catch has shown, because that
-        // list is how birds in flight are kept out, but a corpse's category
-        // byte says nothing a dead-drop event cares about - the carcasses
-        // surveyed live read `cat=D9`, `82`, `13`, `44` and `23`, five values
-        // of which four are `Catchable::Unknown`, and all eight were skinned
-        // by hand with the same event
-        // (`docs/findings/2026-09-15-skinning.md` section 7). The byte is
-        // logged in the target name so a log can still say what species it
-        // was, and it gates nothing.
-        if kind == actors::Kind::Carcass {
-            if skip(eid) {
-                continue;
-            }
-            return Ok(GatherTarget {
-                eid,
-                // No gimmick record, the same as a catch, and for a stronger
-                // reason: a carcass's drops are rows on its `characterinfo`
-                // record (section 4), a different table this mod does not
-                // read. 0xFFFF is the game's own "none".
-                record: 0xFFFF,
-                actor: a,
-                player_actor: sc.player,
-                dist: d,
-                name: format!("carcass cat={} type={}", category_text(m, a), type_text(a)),
-                cat: actors::interaction_category(m, a).unwrap_or(0),
-                family: "Carcass".to_string(),
-                mode: crate::looter::payload::PickupMode::Skin,
-                // A carcass has no interaction object to be armed with; the
-                // word means "not an `Unarmed` twin" here, and nothing
-                // downstream reads it except the log's UNARMED note.
-                armed: true,
-                body: false,
-                player_eid: sc.player_eid,
-                route: sc.route,
-            });
-        }
-        // A body: the carcass branch above, plus the owner gate. The game's
-        // own corpse-loot interaction refuses a corpse whose owner id is not
-        // -1 (`actors::owner_verdict`, read on 26361232), which is what keeps
-        // a body with a quest trigger out of reach; the forged event skips
-        // that interaction, so the gate is asked here instead, and refuses an
-        // unreadable id too. `events::send_pickup` asks it again on the game
-        // thread. Carcasses are not held to it: that path is verified in game
-        // and stays as it was.
-        if matches!(kind, actors::Kind::Body | actors::Kind::FriendlyBody) {
-            if skip(eid) {
-                continue;
-            }
-            let owner = actors::corpse_owner(a);
-            if owner != actors::Owner::Unowned {
-                note_owned_body(eid, owner);
-                continue;
-            }
-            let friendly = kind == actors::Kind::FriendlyBody;
-            return Ok(GatherTarget {
-                eid,
-                // No gimmick record, as for a carcass: a body's drops are its
-                // `characterinfo` record's reward dropsets.
-                record: 0xFFFF,
-                actor: a,
-                player_actor: sc.player,
-                dist: d,
-                name: format!(
-                    "{} cat={} type={}",
-                    if friendly { "friendly body" } else { "body" },
-                    category_text(m, a),
-                    type_text(a)
-                ),
-                cat: actors::interaction_category(m, a).unwrap_or(0),
-                family: if friendly { "FriendlyBody" } else { "Body" }.to_string(),
-                mode: crate::looter::payload::PickupMode::Skin,
-                armed: true,
-                body: true,
-                player_eid: sc.player_eid,
-                route: sc.route,
-            });
-        }
-        if kind == actors::Kind::Unarmed {
-            unarmed_seen += 1;
-            if !unarmed {
-                continue;
-            }
-            // An armed node at the same spot means this is its twin: use the armed one.
-            if nodes.iter().any(|n| n.4 == actors::Kind::Gather && n.3.dist(&pos) < 0.1) {
-                continue;
-            }
-        }
-        if skip(eid) {
-            continue;
-        }
-        let Some(id) = actors::node_identity(m, a) else {
-            unreadable += 1;
-            continue;
-        };
-        let name = id.name.clone().unwrap_or_else(|| format!("rec{}", id.index));
-        let (family, mode) = if kind == actors::Kind::Item {
-            if id.name.is_none() {
-                unreadable += 1;
-                continue;
-            }
-            if !cfg.gather_items || !actors::is_basic_item_record(&name) {
-                continue;
-            }
-            if !cfg.gather_gear && actors::is_gear_item_record(&name) {
-                continue;
-            }
-            ("Item".to_string(), crate::looter::payload::PickupMode::Item)
-        } else {
-            let Some(f) = id.family else {
-                if id.key.is_none() || id.name.is_none() {
-                    unreadable += 1;
-                }
-                continue;
-            };
-            // The water well's bucket is refused by record key, before its
-            // family is even consulted: a forged pickup there leaves the well
-            // permanently empty (`config::WELL_BUCKET_RECORD_KEY`). Counted so
-            // the "nothing to gather" line can say that is what it walked past.
-            if crate::looter::config::never_forge_pickup(id.key, id.name.as_deref()) {
-                refused_seen += 1;
-                continue;
-            }
-            // Filtered on the typed family, before it becomes a string.
-            if !cfg.allows_family(f) {
-                family_off_seen += 1;
-                continue;
-            }
-            (format!("{f:?}"), crate::looter::payload::PickupMode::Gather)
-        };
-        return Ok(GatherTarget {
-            eid,
-            record: id.index,
-            actor: a,
-            player_actor: sc.player,
-            dist: d,
-            name,
-            family,
-            // Not a carcass: this branch is the gimmick/ground-item path.
-            cat: 0,
-            mode,
-            armed: kind == actors::Kind::Gather,
-            body: false,
-            player_eid: sc.player_eid,
-            route: sc.route,
-        });
-    }
-    let why = if unarmed_seen > 0 && !unarmed {
-        format!("no armed Gather node within {range:.1} m ({unarmed_seen} unarmed; GatherUnarmed=1 to try them)")
-    } else if family_off_seen > 0 {
-        format!("no Gather node within {range:.1} m ({family_off_seen} skipped by the Gather<Family>/GatherBugs/GatherFish/GatherCritters/GatherBodies/GatherFriendlyBodies switches)")
-    } else if refused_seen > 0 {
-        format!("no Gather node within {range:.1} m ({refused_seen} water well bucket refused: the plugin never takes it, crank and take it yourself)")
-    } else {
-        format!("no Gather node within {range:.1} m")
-    };
-    Err(NoTarget { why, unreadable })
-}
-
-/// Why [`nearest_gather`] found nothing: the line to log, and how many nodes
-/// or ground items in range were passed over because their gimmick record
-/// would not read. A nonzero `unreadable` is a fault rather than an empty
-/// field, and `autogather::Gatherer::tick` says so even with nothing on
-/// cooldown.
-#[derive(Debug, Clone)]
-pub struct NoTarget {
-    pub why: String,
-    pub unreadable: usize,
-}
-
-impl std::fmt::Display for NoTarget {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.why)?;
-        if self.unreadable > 0 {
-            write!(f, " ({} with an unreadable gimmick record)", self.unreadable)?;
-        }
-        Ok(())
-    }
-}
-
 /// Debug: raw item records for a few bag stacks and a few equipment-tab
 /// entries, to locate the stack-limit field by comparison (a material should
 /// show a large limit where gear shows 1).
@@ -1625,13 +1166,45 @@ mod tests {
         assert_eq!(&toks[..OWN_CHECK_LAYOUT.call_at], &["48", "8B", "89", "20", "01", "00", "00"]);
     }
 
+    #[test]
+    fn native_world_tracks_the_client_and_publishes_only_valid_positions() {
+        let module = MainModule::locate().unwrap();
+        let mut tf = [0u32; 64];
+        tf[0xb4 / 4] = 12.5f32.to_bits();
+        let mut sub = [0usize; 54];
+        sub[0x1a0 / 8] = tf.as_ptr() as usize;
+        let mut player = [0usize; 32];
+        player[0x60 / 8] = 0xa000_0011;
+        player[0x68 / 8] = sub.as_ptr() as usize;
+        let mut manager = [0usize; actors::MANAGER_SIZE / 8];
+        manager[actors::PLAYER_OFF / 8] = player.as_ptr() as usize;
+        let mut client = [0usize; 7];
+        client[6] = manager.as_ptr() as usize;
+        let mut global = client.as_ptr() as usize;
+        let a = Anchors { client_slot: Some((&raw mut global) as usize), ..Default::default() };
+        let world = find_world(&module, &a).unwrap();
+        crate::looter::entry::publish_position(Some(&world));
+        assert_eq!(crate::telemetry::read().unwrap().x, 12.5);
+        tf[0xb4 / 4] = f32::NAN.to_bits();
+        assert!(find_world(&module, &a).is_none());
+        tf[0xb4 / 4] = 0;
+        player[0x60 / 8] = 0xb000_0011;
+        assert!(find_world(&module, &a).is_none());
+        player[0x60 / 8] = 0xa000_0011;
+        // The old client and manager are still readable after a world switch.
+        global = 0;
+        crate::looter::entry::publish_position(Some(&world));
+        assert!(crate::telemetry::read().is_none());
+        std::hint::black_box((&global, &client, &manager, &player, &sub, &tf));
+    }
+
     /// Every signature parses, and the table carries each name once.
     #[test]
     fn every_signature_parses_and_is_named_once() {
-        assert_eq!(SIGNATURES.len(), 10);
-        for (name, text) in SIGNATURES {
+        let all = SIGNATURES.iter().chain(native::SIGNATURES);
+        for (name, text) in all.clone() {
             assert!(Pattern::parse(text).is_some(), "{name}");
-            assert_eq!(SIGNATURES.iter().filter(|(n, _)| n == name).count(), 1, "{name}");
+            assert_eq!(all.clone().filter(|(n, _)| n == name).count(), 1, "{name}");
         }
     }
 }

@@ -8,6 +8,35 @@ Sources: `justfile`, `flake.nix`, `.cargo/config.toml`, `.github/workflows/ci.ym
 
 `.cargo/config.toml` makes `x86_64-pc-windows-gnu` the default target and holds the `[env]` block that keeps libstdc++ out of the plugin (`CXXSTDLIB=""`, `-fno-threadsafe-statics`). The linker and the `+crt-static` rustflags live in `flake.nix`, not in `.cargo/config.toml`: the `CARGO_TARGET_..._RUSTFLAGS` variable replaces any `target.<triple>.rustflags`, so every flag for that target must be in the flake.
 
+## Test without launching Crimson Desert
+
+Use `just replay` for a quick pickup regression check. Use `just verify`
+before handing off a gameplay change. Both run the code in the working tree
+and leave the running game, its settings and the installed ASI alone.
+
+The Windows replay runs in a separate process so the game's one-time API
+slots can point at test functions. It uses the real settings parser, scene
+reader, target selection, inventory checks, sweep callback, event builder
+and catch-count callback. A simulated queue records the payloads. The
+expected bytes come from 23 pickups in a build 27311695 play session in
+`crates/desert-harvest/tests/fixtures/pickups-27311695.tsv`. The recorded
+distances are rounded. Each row gets a simulated scene containing that target.
+The fixture contains no addresses or save data. The replay checks all 23
+payloads twice. With Harvest debugging off it expects zero diagnostic payload
+reads. With debugging on it expects one per request and identical queued bytes.
+
+Additional scenarios cover two distinct hedgehogs, a lingering catch, an
+inventory that fills after selection, a refusal by the ownership check,
+a replaced actor, cancelling a queued request, coordinates and losing the
+world. The retry test advances the clock directly to either side of 30 seconds.
+A missing or renamed replay test fails the recipe.
+
+The replay checks what the plugin sends and how it responds to simulated
+observations. It cannot show that the game accepted an event, credited a
+stack, or drew the overlay. Reserve a loaded-save check for changed game
+interfaces, rendering, release validation or a specific behavior that the
+fixtures cannot reproduce. Capture several such checks in one session.
+
 ## Recipes
 
 `just` with no argument lists them.
@@ -19,7 +48,9 @@ Sources: `justfile`, `flake.nix`, `.cargo/config.toml`, `.github/workflows/ci.ym
 | | `dist [packages]` | Release zips and `SHA256SUMS` into `dist/` |
 | | `install` | Copy `desert_tooling.dll` into `bin64` as `DesertTooling.asi`; refuses while the game runs, warns about pre-merge `.asi` files; `CD_BIN64` overrides the path |
 | | `clean` | Remove build output and `dist/` |
-| Test | `test` | `test-native` then `test-win` (Windows binaries through WSL interop) |
+| Test | `replay` | Isolated Windows pickup scenarios using the checked-in fixture |
+| | `verify` | Run `test` and `test-game` without installing or launching the game |
+| | `test` | `test-native` then `test-win` (Windows binaries through WSL interop) |
 | | `test-game` | The `#[ignore]`d tests against the real exe and tables (`game_exe`; every ignored `desert-core` test, which is `gimmick_real` and `dispatch_walk_real`; `banking_real`; `patch_real`) |
 | | `tools-check` | Tools clippy and unit tests |
 | | `tools-check-game` | The tools' `#[ignore]`d tests (exe, table or a built plugin) |
@@ -52,18 +83,18 @@ nix develop --command cargo test --target x86_64-unknown-linux-gnu -p desert-cor
 - **Property tests**, `crates/desert-core/tests/props.rs`: proptest over the byte parsers (`gimmick`, `pe`, `rtti`, `pattern`, `ini`, the manager-slot resolver and, since 26949954, the `dispatch_walk` record walks). Arbitrary input never panics and the output is self-consistent. They stand in for fuzzing on stable. Add one for any new parser of game bytes.
 - **Shipped-ini tests**, `crates/desert-tooling/src/lib.rs`: every subsystem parses `DesertTooling.ini` back to its own defaults with no warning, every key of every section is present, and the sections are in menu order. They compare keys and defaults only, not comment or help text.
 - **Game tests**, `#[ignore]`d:
-  - `crates/desert-harvest/tests/game_exe.rs` (2): the ten looter signatures, `loot_grant` and `item_log` among them, resolve uniquely with the actor-manager vtable, and the one-pass scan agrees with one pattern at a time.
-  - `crates/desert-core/tests/gimmick_real.rs` (11): record loader, manager slots, catch site (and the actor register read off it), the shared accessor scan, `gimmick::multiply` doubling every `collect.rs` row against the archive table, the DMM pack oracle (every `*2X.json` edit equals what `gimmick::multiply` writes), output-block item ids, the `KeyOnly` record prefix (`the_table_body_is_key_only_with_one_header_per_record`), indirect-template tables, the 139-getter / 139-accessor census with its slot vote, every named table's slot and loader.
+  - `crates/desert-harvest/tests/game_exe.rs` checks signature uniqueness, the actor manager, native event builders and agreement between the two scan methods.
+  - `crates/desert-core/tests/gimmick_real.rs` checks the full-bag stack ceilings, record loader, manager slots, catch site (and the actor register read off it), the shared accessor scan, `gimmick::multiply` doubling every `collect.rs` row against the archive table, the DMM pack oracle (every `*2X.json` edit equals what `gimmick::multiply` writes), output-block item ids, the `KeyOnly` record prefix (`the_table_body_is_key_only_with_one_header_per_record`), indirect-template tables, the accessor census with its slot vote, every named table's slot and loader.
   - `crates/desert-core/tests/dispatch_walk_real.rs` (4): every `factionnode` and every `dropsetinfo` record of the extracted tables walks to exactly its last byte through `desert_core::dispatch_walk` (939 missions; 149 skill requirements over 13 keys; 693 with a minimum of one; 221 reward rows), the generated `dropset_table` matches the walks, and the raw "no skill" value is no `Skill` key. It is the oracle that keeps `desert_core::walk` in step with its offline twin, `crates/tools/src/gimmick_walk.rs`.
   - `crates/desert-dispatch/tests/banking_real.rs` (2): both `[banking]` gate signatures resolve exactly once to zero-initialised data, and both dispatch record loaders resolve with the 16-byte prologue the hooks check.
   - `crates/desert-dispatch/tests/patch_real.rs` (2): the load-time patch over every mission and every lever row of the archive tables changes exactly the bytes it says, to exactly the wanted values (939 + 149 + 246 mission edits; 103 lever rows and 221 reward rows).
 
-  The table tests read `analysis/tables/` (`just extract-tables`, or `CD_TABLES`) and pass by skipping, with a banner, when it is absent. `just test-game` runs all 21.
+  The table tests read `analysis/tables/` (from `just extract-tables`) or `CD_TABLES`. Both `just verify` and `just test-game` require the fixtures. A missing fixture fails the run.
 - **Tool game tests**, `just tools-check-game`: the tools' `#[ignore]`d tests, among them `crates/tools/src/bin/retarget/expect.rs`, which pins `retarget census` and `triage` to the supported build. `crates/tools/tests/retarget_cli.rs` runs every `retarget` subcommand against a synthetic PE under plain `just tools-check`.
 
 ## CI and release
 
-`ci.yml` runs on pull requests, pushes to `main` and Mondays 06:00 UTC: `just tools-check`, `just check-versions`, `just clippy`, `just test-native`, `cargo test --no-run` (Windows tests compile, not run), `just check-imports`. `just audit` is a separate job so an advisory does not redden a PR. Nothing that needs the game runs in CI.
+`ci.yml` runs on pull requests, pushes to `main` and Mondays at 06:00 UTC. A Windows job runs the isolated pickup replay. The Linux job checks the tools, versions, Clippy, native tests, Windows compilation and DLL imports. Dependency auditing runs separately. The installed game and extracted tables are only needed locally.
 
 `release.yml` runs on a `desert-tooling-v*` or `desert-gatherer-dmm-v*` tag. It checks that the tagged commit is on `main` and the tag matches the source version, reruns `check-versions`, `clippy` and `test-native`, builds only the tagged package, verifies `SHA256SUMS`, publishes the GitHub release, then a second job uploads the same zip to Nexus Mods per `crates/tools/nexus-targets.json`. Launching the game with the build is a manual step before the tag; see [Versioning and releases](../repo/VERSIONING.md).
 

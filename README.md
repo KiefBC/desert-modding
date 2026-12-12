@@ -4,8 +4,9 @@
 
 Cargo workspace for my [Crimson Desert
 Enhanced](https://store.steampowered.com/) mods (Steam build 27311695,
-test build dated 2026-12-11). **Auto-loot, auto-gather and coordinates are unavailable
-on this build.** The gathering and dispatch tables have been retargeted. The mods
+test build dated 2026-12-11). In a loaded save, we verified gathering yields,
+Dispatch, automatic catches and flower pickups. The 30-second retry pause
+and the coordinate display still need an in-game check. The mods
 load as one `.asi` plugin through [Ultimate ASI
 Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) (`winmm.dll` in the
 game's `bin64`).
@@ -118,12 +119,23 @@ nix develop
 cargo build --release
 ```
 
-Outputs `desert_tooling.dll` under `target/x86_64-pc-windows-gnu/release/`,
-the only cdylib in the workspace. The game loads it as `DesertTooling.asi`;
-`just install` copies it into `bin64` under that name, and `just dist` packs it
-into the release zip.
+The workspace builds two DLLs under `target/x86_64-pc-windows-gnu/release/`.
+Only `desert_tooling.dll` ships. `just install` copies it to `bin64` as
+`DesertTooling.asi`, and `just dist` packages that plugin. The separate
+`desert_pazdump.dll` is a developer diagnostic with its own entry point.
+Leave it out of game installations.
 
-The `justfile` wraps the common tasks; run `just` to list them.
+### Test without restarting the game
+
+Run `just replay` after pickup changes. It runs the Windows pickup code in a
+test process, checks the 23 recorded pickup payloads and simulates inventory,
+catch, retry and world changes. It needs no installed game.
+
+Run `just verify` for the replay, the Linux and Windows plugin tests and
+read-only checks against the installed executable and extracted tables. Both
+commands work while the game is running. Neither installs a plugin or loads
+a save. The [testing guide](docs/src/dev/build-and-test.md) explains when
+a live check adds evidence.
 
 ## Rules the plugin follows
 

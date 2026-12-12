@@ -1085,3 +1085,33 @@ fn every_named_table_resolves_to_its_documented_slot_and_loader() {
     assert_eq!(gimmick::resolve_manager_slot(&img, gimmick::DROPSET_TABLE), Ok(DROPSET_SLOT));
     assert_eq!(gimmick::resolve_manager_slot(&img, gimmick::CHARACTER_TABLE), Ok(CHARACTER_SLOT));
 }
+
+#[test]
+#[ignore]
+fn full_bag_limits_match_every_gather_output() {
+    let read = |name| std::fs::read(tables_dir().join(name)).ok();
+    let (Some(items), Some(index), Some(table), Some(header)) = (
+        read("iteminfo.staticinfobody"), read("iteminfo.staticinfoheader"),
+        read("gimmickinfo.staticinfobody"), read("gimmickinfo.staticinfoheader"),
+    ) else {
+        skipped("THE FULL-BAG STACK LIMIT CHECK");
+        return;
+    };
+    let records = record_ranges(&index, items.len()).unwrap();
+    let ranges = record_ranges(&header, table.len()).unwrap();
+    let mut seen = BTreeSet::new();
+    for &(key, _, _, _) in desert_core::collect::COLLECT_RECORDS {
+        let row = &ranges[&key];
+        for b in gimmick::output_blocks(&table[row.start..row.end]) {
+            let rec = &records[&b.item];
+            let data = &items[rec.start..rec.end];
+            // Key, row index, blocked flag, u16 endurance, u64 maxStackCount.
+            assert_eq!(u32_at(data, 0), Some(b.item));
+            let limit = u64::from_le_bytes(data[11..19].try_into().unwrap());
+            assert_eq!(desert_core::inventory::stack_ceiling(b.item).map(u64::from), Some(limit), "item {}", b.item);
+            seen.insert(b.item);
+        }
+    }
+    assert_eq!(seen.len(), 107);
+    assert_eq!(desert_core::inventory::stack_ceiling(0), None);
+}

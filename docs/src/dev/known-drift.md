@@ -21,11 +21,13 @@ records. It recognized 294 gather records and patched 197 with Foraging at 1×
 and the other three categories at 10×. Dispatch walked all 1,120 faction nodes
 and 324 targeted drop rows. The existing settings requested no dispatch edits.
 
-**Auto-loot, auto-gather and player coordinates are unavailable.** The executable
-lacks the actor manager's runtime type information. The plugin skips the world
-scan and pickup hook. The real-game test and retarget report keep flagging this.
-Manual harvesting, catches, payouts, worker requirements and live slider changes
-still need in-world verification. See `docs/findings/2026-12-11-build-27311695-retarget.md`.
+**Auto-loot, auto-gather and player coordinates pass offline checks.** The
+updated plugin identifies the client through the logout and player routines,
+checks component access against the gimmick table and reads event IDs from
+the native builders. A subsequent loaded save confirmed automatic catches
+and flower pickups. The coordinate display still needs a live check.
+Yield learning remains unavailable without a verified receive descriptor.
+See [Current state](current-state.md#game-build) for the in-game results.
 
 ## Measured on an older build
 

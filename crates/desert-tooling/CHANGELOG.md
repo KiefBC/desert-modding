@@ -13,14 +13,25 @@ still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
 Steam build **27311695**. Test build with desert-core 0.15.2 and desert-harvest 0.11.1.
 Reached the menu on 2026-12-11. The log confirmed 197 gather records patched, 939 missions
-read and 324 drop rows remembered. No dispatch settings were changed.
+read and 324 drop rows remembered. In a loaded save on 2026-12-12, the player verified
+gathering yields, Dispatch speed and rewards, automatic catches and flower pickups.
+The retry pause, inventory recheck and paired write recovery were tested offline.
 
 - Recognize all 141 lazy table accessors and distinguish whole-table reads in the tools.
 - Decode the revised condition IDs and random-box conditions. Regenerate reward row
   indices and preserve all 1,194 quest item keys across the new storage folders.
-- Skip the world scan and pickup hook when the actor manager cannot be identified
-  uniquely. This build lacks its type descriptor. Auto-loot, auto-gather and the
-  coordinate readout are unavailable. The log reports this once at startup.
+- Restore player coordinates, auto-loot and auto-gather on builds without actor
+  type names. Verify the client, actor components and event builders independently.
+  Coordinates keep updating if pickup checks fail.
+- Remove the **Unarmed nodes** checkbox. Each gathering category now includes
+  nodes without an interaction prompt. Old `GatherUnarmed` values are ignored.
+- Keep auto-gather running when a pickup gets stuck. After three attempts,
+  auto-gather and F9 skip that individual target for 30 seconds. Only sent
+  events count. A matching catch grant stops retries while the actor lingers.
+- Recheck inventory before sending. Stop above capacity and enforce item
+  limits on existing stacks when full. Scope learned yields to the game build.
+- Verify paired harvest and dispatch amounts after writing. If the second
+  write fails, restore the first when the same record still holds our change.
 
 ## [0.17.1] - 2026-11-30
 

@@ -3,12 +3,9 @@
 **Version 0.17.2**, for Crimson Desert Enhanced, Steam build **27311695**.
 [Changelog](CHANGELOG.md) · [versioning](../VERSIONING.md).
 
-> **Build 27311695 is a test build.** Auto-loot, auto-gather and the player
-> coordinate readout are unavailable. The game no longer exposes the type
-> information used to identify the actor manager. The gathering yield and
-> dispatch table readers have been updated. On 2026-12-11 the game reached
-> its menu, 197 gather records were patched under the installed settings
-> and all 939 missions passed the layout checks. Gameplay is unverified.
+> **Build 27311695 is a test build.** In-game tests confirmed gathering
+> yields, Dispatch, automatic catches and flower pickups. The 30-second
+> retry pause and the coordinate display still need an in-game check.
 >
 > **0.17.0 was seen working in game on 2026-11-29, in part.** It was
 > re-targeted to build 26949954 offline, against the new exe and the new
@@ -239,9 +236,13 @@ from the menu: Insert is `KeyMenu` under `[Overlay]`, the other four are
   stealing, and skips it if so. The fruit trees and food plants inside a
   settlement, which the game offers as "Steal" rather than "Gather", are left
   alone; the same plants out in the wild are gathered as usual.
-- **Respects the bag.** Nothing is sent when the bag is full unless every item
-  the node can give would stack onto a stack you already carry, read from the
-  node's own record. Repeated refusals switch auto mode off.
+- **Respects the bag.** Pickups stop if the bag is unreadable or over capacity.
+  At capacity, each possible drop must fit an existing stack within both
+  `StackLimit` and the item's archive limit. Large multipliers may need a
+  free slot even if the game sometimes allows bigger stacks.
+- **Skips stuck pickups for 30 seconds.** If the same target is still there
+  after three attempts, auto-gather and F9 skip it for 30 seconds. Other
+  nearby items remain eligible, even if they are the same kind.
 - **Leaves alone**: standing trees, log chunks, animals and NPCs, furniture,
   breakable pots, market-stall goods and, by default, dropped weapons and
   armour.
@@ -398,7 +399,12 @@ and `DryRun` exists under `[Harvest]` and `[Dispatch]`.
 
 Auto-loot and the yield multipliers, one section since 0.10.0 (it was `[Looter]`
 and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
-`Enabled` and `Debug` are read by both halves; every other key belongs to one.
+`Enabled` and `Debug` are read by both halves. Every other key belongs to one.
+
+For automatic flower pickups, turn on **Auto gather** and **Foraging**.
+Each resource category includes nearby nodes even without an interaction
+prompt. F9 uses the same categories for a single pickup. Older INI files
+can keep `GatherUnarmed`. The plugin ignores it.
 
 | key | default | meaning |
 |---|---|---|
@@ -408,7 +414,6 @@ and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
 | `AutoGather` | 0 | 1 = auto mode on from the start (F10 flips it) |
 | `GatherInterval` | 500 | milliseconds between automatic pickups |
 | `NodeCooldown` | 8000 | milliseconds before a node is tried again |
-| `GatherUnarmed` | 1 | also take nodes the game has not "armed" yet (this is what mines whole veins) |
 | `GatherItems` | 1 | pick up plain ground items such as ore chunks |
 | `GatherGear` | 0 | also pick up dropped weapons and armour |
 | `GatherForaging` | 1 | 0 = pass over plants, fruit, berries, mushrooms, crops |
@@ -427,7 +432,7 @@ and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
 | `LootLogMoney` | 1 | with `LootLogMinTier` above 0, coins and camp funds still get their line |
 | `LootLogQuest` | 1 | with `LootLogMinTier` above 0, quest and key items still get their line: everything the game files under Key Item in the inventory (books, documents, contracts, posters, bounty notices, memory fragments, abyss artifacts), quest keepsakes and quest rewards, and keys. The list is the game's own inventory groups, read at build time; the log's `[itemlog] quest items:` line says it is in use. Not yet seen in game |
 | `BagTab` | 1 | which inventory tab is the bag for the full check |
-| `StackLimit` | 999 | at a full bag, do not grow a stack past this |
+| `StackLimit` | 999 | additional ceiling for existing stacks when the bag is full |
 | `ScanRange` | 40 | radius of the F11 survey |
 | `SurveyLines` | 200 | how many actor lines one F11 prints; gather nodes and items come first, and the survey says how many it cut |
 | `LogReceived` | 0 | 1 = log every item the game hands you as `[recv] item <key> x<count>`, plugin-caused or not (capped at 500 a session); for measuring yields. Coin props are not logged: measure money with the bag line of two F11 surveys |
@@ -760,7 +765,7 @@ Everything the plugin touches lives in `bin64` next to the exe:
 | `DesertTooling.asi` | the plugin | yes, that uninstalls it |
 | `DesertTooling.ini` | your settings, read at game start and re-read while it runs | yes, the plugin recreates a bare one at every key's default on the next launch, which means vanilla `1x` for every multiplier (the seven yield multipliers and `Hunting` under `[Harvest]`, `Speed` and `Rewards` under `[Dispatch]`), so deleting it turns them off |
 | `DesertTooling.log` | append-only log of what the plugin did; grows every session | yes, any time |
-| `DesertTooling.yields` | a small cache of "this node gave this item, this many", learned while you play; refines the stacking rule at a full bag | yes, it relearns itself |
+| `DesertTooling.yields` | observed yields for this game build, used only to tighten full-bag checks | yes, it relearns itself |
 | `DesertTooling.ini.tmp` | transient: the menu writes the new ini here and renames it over `DesertTooling.ini`, so it is normally gone a moment later | yes |
 | `DesertTooling.gimmickinfo.bin` | the game's vanilla `gimmickinfo` table body, about 22 MB, a diagnostic copy written under `[Harvest] DumpTable=1` and `DryRun=1` (not tried on build 26949954, see the setting's row) | yes |
 
@@ -860,7 +865,9 @@ just test-game
 
 ### How it works, briefly
 
-`desert-tooling` is the only `cdylib` and the only `DllMain`. It gates on the
+`desert-tooling` builds the shipped ASI. The separate `desert-pazdump`
+diagnostic DLL has its own `DllMain` and stays out of the release.
+The ASI gates on the
 host exe (the ASI loader also injects into `crashpad_handler.exe`), hands off to
 a thread immediately because the loader lock is held, opens `DesertTooling.log`,
 seeds `DesertTooling.ini` from all three subsystems' schemas if it is missing,
@@ -871,12 +878,12 @@ anything else, because the record-loader hook has to go in before the game
 reads the gather table and must not queue behind the auto-loot's signature scan
 or its 20-second boot grace.
 
-`desert-harvest` has two halves. The looter resolves ten byte signatures,
+`desert-harvest` has two halves. The looter resolves byte signatures,
 hooks four functions with inline trampolines (a per-frame job, for a callback on
 a game thread; the event queue's push, for observation; the loot grant, for
 `Hunting`; and the side item log's line builder, which the item-log filter can
 skip for a line it hides), finds the actor
-manager through its RTTI vtable, and builds pickups exactly as the game's own
+manager through its RTTI vtable or the validated client slot, and builds pickups exactly as the game's own
 event builder builds them, queued from inside the hook.
 
 The gatherer hooks the gimmickinfo record loader, which is entered on
@@ -885,8 +892,7 @@ it, and rewrites the yield scalars in the raw bytes; a second hook replaces the
 hard-coded catch count. `desert-dispatch` hooks the `FactionNode` and
 `dropsetinfo` record loaders the same way, since 0.17.0. `desert-overlay` draws the menu with Dear ImGui inside
 the game's DirectX 12 frame and writes the ini. All of them read game memory
-through `ReadProcessMemory` on their own process, so a vanished page can never
-crash the game.
+through guarded copies. A failed read skips the affected operation.
 
 The signature scanning, the trampolines, the guarded reads, the ini and schema
 handling and the logger all live in `desert-core`.

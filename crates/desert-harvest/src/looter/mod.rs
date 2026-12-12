@@ -1,23 +1,22 @@
-//! The auto-loot half of Desert Harvest: what used to be the `desert-looter`
-//! crate.
+//! Auto-loot and manual pickups share one worker and game-thread queue.
 //!
-//! [`crate::start`] resolves the game-side anchors (byte signatures, RTTI)
-//! through [`entry`], hooks the per-frame sweep function to get a callback on
-//! the game thread, and resolves the PickUpItem event descriptor. The gather
-//! hotkey forges one PickUpItem event for the nearest gather node and enqueues
-//! it from inside the sweep hook.
-//!
-//! The shared plumbing (`crate::log!`, `crate::safe`, `crate::module`, ...) is
-//! re-exported at the crate root, so every module here keeps naming it the way
-//! it always did. Only this half's own modules moved, to `crate::looter::`.
+//! * `actors` and `game::pickup` read the scene and resolve the winning slot.
+//! * [`classification`], [`selection`] and [`tracking`] implement the rules
+//!   using plain values, without Windows APIs or direct game access.
+//! * `autogather` coordinates the inventory check and parks the request.
+//!   `events` revalidates it and enqueues it on the game thread.
 
 // Same split as desert-core: anything that talks to the game or to Win32 is
 // #[cfg(windows)], the rest links natively on Linux so `cargo test` runs there.
+pub mod classification;
 pub mod config;
 /// The item-log filter's policy and live settings; the hook is [`itemlog`].
 pub mod logfilter;
+pub mod native;
 pub mod payload;
 pub mod recorder;
+pub mod selection;
+pub mod tracking;
 
 #[cfg(windows)]
 pub mod actors;

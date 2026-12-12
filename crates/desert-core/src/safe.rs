@@ -179,9 +179,54 @@ pub unsafe fn write<T: Scalar>(addr: usize, v: T) -> bool {
     unsafe { write_into(addr, v.encode().as_ref()) }
 }
 
+/// Guard a related pair of numeric fields through both stores and recovery.
+///
+/// # Safety
+/// The caller must identify both fields and supply a current owner check.
+/// A loader with exclusive access to the source stream can use `|| true`.
+pub unsafe fn write_range<T: Scalar + Ord>(
+    addresses: (usize, usize),
+    old: (T, T),
+    new: (T, T),
+    owned: impl Fn() -> bool,
+) -> crate::range::Outcome {
+    let (lo, hi) = addresses;
+    if lo.checked_add(size_of::<T>()).is_none_or(|end| end > hi) {
+        return crate::range::Outcome::Refused;
+    }
+    crate::range::update(old, new, || {
+        if !owned() { return None; }
+        Some((read(lo)?, read(hi)?))
+    }, |bound, value| {
+        if !owned() { return false; }
+        let at = match bound {
+            crate::range::Bound::Min => lo,
+            crate::range::Bound::Max => hi,
+        };
+        // SAFETY: the caller identified both fields and ownership still holds.
+        unsafe { write(at, value) }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarded_range_rejects_lost_ownership_and_stale_pairs() {
+        use crate::range::Outcome;
+        let mut pair = [2u64, 3];
+        let lo = pair.as_mut_ptr() as usize;
+        let update = |old, owned| {
+            // SAFETY: both fields are in the same live array for this test.
+            unsafe { write_range((lo, lo + 8), old, (2u64, 6), || owned) }
+        };
+        assert_eq!(update((2, 3), false), Outcome::Refused);
+        assert_eq!(update((1, 3), true), Outcome::Refused);
+        assert_eq!(pair, [2, 3]);
+        assert_eq!(update((2, 3), true), Outcome::Complete);
+        assert_eq!(pair, [2, 6]);
+    }
 
     #[test]
     fn guarded_scalar_round_trip() {

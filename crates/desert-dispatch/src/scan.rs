@@ -26,7 +26,7 @@
 //! [`STAT_SECS`], and only when they moved.
 
 use crate::census;
-use crate::config::{self, Config, DropLevers, Levers};
+use crate::config::{self, Config, Levers};
 use crate::hook::{self, Table};
 use crate::module::MainModule;
 use crate::node::{self, Cond, DropsetEntry, DropsetRow, Operation, RewardSummary, Summary};
@@ -165,15 +165,15 @@ pub fn start(module: crate::module::ScanImage) {
     config::LIVE.publish(&cfg);
     // One accessor scan for every table (with the image base: `FactionNode`
     // is named through a pointer cell). The hooks go in right after it.
-    let sites = match gimmick::AccessorSites::scan(module.bytes(), Some(module.base)) {
+    let sites = match module.all_accessors() {
         Ok(s) => s,
         Err(e) => {
             crate::log!("the accessor template could not be scanned: {e}; no hook, nothing to do");
             return;
         }
     };
-    let fn_hooked = hook::install_loader(&module, &sites, Table::FactionNode);
-    let ds_hooked = hook::install_loader(&module, &sites, Table::Dropset);
+    let fn_hooked = hook::install_loader(&module, sites, Table::FactionNode);
+    let ds_hooked = hook::install_loader(&module, sites, Table::Dropset);
     crate::log!(
         "the loader hooks patch {} as the game loads them; the game re-reads every table from disk \
          every launch, so nothing outlives the plugin",
@@ -194,16 +194,16 @@ pub fn start(module: crate::module::ScanImage) {
         crate::log!("[ini] DryRun=1: the log shows what would change, nothing is written");
     }
 
-    let fn_slot = slot_of(&module, &sites, gimmick::FACTION_NODE_TABLE, "loaded missions are not re-applied live");
-    let ds_slot = slot_of(&module, &sites, gimmick::DROPSET_TABLE, "loaded dropset rows are not re-applied live");
+    let fn_slot = slot_of(&module, sites, gimmick::FACTION_NODE_TABLE, "loaded missions are not re-applied live");
+    let ds_slot = slot_of(&module, sites, gimmick::DROPSET_TABLE, "loaded dropset rows are not re-applied live");
     let skill_slot = slot_of(
         &module,
-        &sites,
+        sites,
         b"Skill",
         "a cleared skill requirement is put back live only where its index was seen",
     );
-    let buff_slot = slot_of(&module, &sites, gimmick::BUFF_TABLE, "the buff half of DumpBuffs cannot run");
-    let status_slot = slot_of(&module, &sites, gimmick::STATUS_TABLE, "the stat half of DumpBuffs cannot run");
+    let buff_slot = slot_of(&module, sites, gimmick::BUFF_TABLE, "the buff half of DumpBuffs cannot run");
+    let status_slot = slot_of(&module, sites, gimmick::STATUS_TABLE, "the stat half of DumpBuffs cannot run");
 
     // The two bytes that decide whether anything this subsystem writes can be
     // banked into the save, read once and only read (`node::globals`).
@@ -241,19 +241,51 @@ struct Slots {
     skill_slot: Option<usize>,
 }
 
-/// What the live passes last ran with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// None leaves the record and its expiry untouched, including during preview.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct LiveKey {
     missions: Option<Levers>,
-    drops: Option<DropLevers>,
+    rows: apply::RowFactors,
 }
 
-/// None means preview. Leave existing records and their expiry untouched.
 fn live_key(cfg: &Config) -> LiveKey {
     let (drops, dry) = cfg.drop_levers(desert_core::drop_levers::load());
+    let missions = (!cfg.dry_run).then(|| cfg.levers());
     LiveKey {
-        missions: (!cfg.dry_run).then(|| cfg.levers()),
-        drops: (!dry).then_some(drops),
+        missions,
+        rows: apply::RowFactors {
+            rewards: missions.map(|m| m.rewards),
+            pouches: (!dry).then_some(drops.pouches),
+            breakables: (!dry).then_some(drops.breakables),
+        },
+    }
+}
+
+impl LiveKey {
+    /// Select only changed groups. Rewards belong exclusively to dropset rows.
+    fn changes(self, old: Self) -> Self {
+        let mission_fields = |m: Levers| Levers { rewards: 1, ..m };
+        Self {
+            missions: self.missions.filter(|_| self.missions.map(mission_fields) != old.missions.map(mission_fields)),
+            rows: apply::RowFactors {
+                rewards: self.rows.rewards.filter(|_| self.rows.rewards != old.rows.rewards),
+                pouches: self.rows.pouches.filter(|_| self.rows.pouches != old.rows.pouches),
+                breakables: self.rows.breakables.filter(|_| self.rows.breakables != old.rows.breakables),
+            },
+        }
+    }
+
+    /// Keep outstanding second passes across rapid edits, always using the
+    /// latest values. Switching to preview cancels pending work for that group.
+    fn pending(self, changed: Self, previous: Self) -> Self {
+        Self {
+            missions: changed.missions.or(previous.missions.and(self.missions)),
+            rows: apply::RowFactors {
+                rewards: changed.rows.rewards.or(previous.rows.rewards.and(self.rows.rewards)),
+                pouches: changed.rows.pouches.or(previous.rows.pouches.and(self.rows.pouches)),
+                breakables: changed.rows.breakables.or(previous.rows.breakables.and(self.rows.breakables)),
+            },
+        }
     }
 }
 
@@ -267,8 +299,8 @@ fn live_pass(slots: Slots, key: &LiveKey, why: &str) {
             }
         }
     }
-    if let Some(slot) = slots.ds_slot {
-        let o = apply::rows(slot, key.missions.map(|m| m.rewards), key.drops.as_ref());
+    if let Some(slot) = slots.ds_slot.filter(|_| key.rows != apply::RowFactors::default()) {
+        let o = apply::rows(slot, key.rows);
         if o.records > 0 {
             crate::log!("[live] dropset rows ({why}): {}", o.summary());
             if let Some(w) = o.warning() {
@@ -286,9 +318,16 @@ struct Settle {
     last: usize,
     stable: u32,
     said: usize,
+    /// Total slots in the last snapshot whose detail lines fully drained.
+    printed: usize,
 }
 
 impl Settle {
+    // Row snapshots include lever rows, but only rewards need to settle.
+    fn needs_snapshot(&self, total: usize, other: usize, details: bool) -> bool {
+        self.last != self.said || self.last + other != total || (details && self.printed != total)
+    }
+
     fn due(&mut self, n: usize) -> bool {
         if n != self.last {
             self.last = n;
@@ -354,8 +393,8 @@ impl Census {
 
     fn tick(&mut self, cfg: &Config) {
         let mut budget = Budget::new(cfg.max_lines);
-        self.missions_tick(cfg, &mut budget);
-        self.rows_tick(cfg, &mut budget);
+        self.missions_tick(cfg, &mut budget, remember::missions());
+        self.rows_tick(cfg, &mut budget, remember::rows());
         if cfg.max_lines > 0 && budget.capped() {
             crate::log!(
                 "[cap] {} lines this pass (MaxLines={}); the rest print on later passes",
@@ -369,17 +408,25 @@ impl Census {
     /// One line per mission the first time it is seen (the disk's values,
     /// and what the levers make of them), then the cumulative summary once
     /// the count has settled.
-    fn missions_tick(&mut self, cfg: &Config, budget: &mut Budget) {
-        let mut all = remember::missions().snapshot();
-        all.sort_by_key(|m| (m.node_idx, m.index));
-        let lev = cfg.levers();
-        if cfg.log_records {
+    fn missions_tick<const N: usize>(&mut self, cfg: &Config, budget: &mut Budget, table: &remember::Missions<N>) {
+        let count = table.len();
+        let details = cfg.log_records && cfg.max_lines > 0;
+        if !self.missions.needs_snapshot(count, 0, details) {
+            return;
+        }
+        let mut all = table.snapshot();
+        if details && self.missions.printed != all.len() {
+            all.sort_by_key(|m| (m.node_idx, m.index));
+            let lev = cfg.levers();
             for m in all.iter().filter(|m| !m.logged) {
                 if !budget.take() {
                     break;
                 }
                 crate::log!("{}{}", operation(m).log_line(), lever_suffix(m, &lev, cfg.dry_run));
-                remember::missions().mark_logged(m.key);
+                table.mark_logged(m.key);
+            }
+            if !budget.capped() {
+                self.missions.printed = all.len();
             }
         }
         if !self.missions.due(all.len()) {
@@ -401,10 +448,14 @@ impl Census {
         crate::log!("[census] {}", sum.verdict());
     }
 
-    fn rows_tick(&mut self, cfg: &Config, budget: &mut Budget) {
-        let all = remember::rows().snapshot();
+    fn rows_tick<const N: usize>(&mut self, cfg: &Config, budget: &mut Budget, table: &remember::Rows<N>) {
+        let details = cfg.dump_rewards && cfg.max_lines > 0;
+        if !self.rewards.needs_snapshot(table.len(), self.levers, details) {
+            return;
+        }
+        let all = table.snapshot();
         let (rewards, levers): (Vec<_>, Vec<_>) = all.iter().partition(|r| r.kind == RowKind::Reward);
-        if cfg.dump_rewards && cfg.max_lines > 0 {
+        if details && self.rewards.printed != all.len() {
             for r in rewards.iter().filter(|r| !r.logged) {
                 let row = dropset_row(r);
                 let start = match self.row_progress.get(&r.key) {
@@ -426,7 +477,10 @@ impl Census {
                     break;
                 }
                 self.row_progress.remove(&r.key);
-                remember::rows().mark_logged(r.key);
+                table.mark_logged(r.key);
+            }
+            if !budget.capped() {
+                self.rewards.printed = all.len();
             }
         }
         if self.rewards.due(rewards.len()) {
@@ -554,8 +608,7 @@ fn watch(
     // A changed lever is re-applied twice, one watch interval apart: a record
     // the game loaded with the old levers in the instant between the change
     // and the first pass is caught by the second.
-    let mut mission_passes = 0u8;
-    let mut drop_passes = 0u8;
+    let mut repeat = LiveKey::default();
     loop {
         std::thread::sleep(std::time::Duration::from_millis(RELOAD_POLL_MS));
 
@@ -594,25 +647,17 @@ fn watch(
 
         let want = live_key(&live);
         let changed = want != applied;
-        if want.missions != applied.missions {
-            mission_passes = if want.missions.is_some() { 2 } else { 0 };
-        }
-        if want.drops != applied.drops {
-            drop_passes = if want.drops.is_some() { 2 } else { 0 };
-        }
-        applied = want;
         if !changed && last_watch.elapsed() < std::time::Duration::from_millis(WATCH_MS) {
             continue;
         }
         last_watch = std::time::Instant::now();
-        if mission_passes > 0 || drop_passes > 0 {
-            let pass = LiveKey {
-                missions: applied.missions.filter(|_| mission_passes > 0),
-                drops: applied.drops.filter(|_| drop_passes > 0),
-            };
-            live_pass(slots, &pass, if changed { "levers changed" } else { "second pass" });
-            mission_passes = mission_passes.saturating_sub(1);
-            drop_passes = drop_passes.saturating_sub(1);
+        let first = want.changes(applied);
+        applied = want;
+        if changed {
+            repeat = want.pending(first, repeat);
+            live_pass(slots, &first, "levers changed");
+        } else {
+            live_pass(slots, &std::mem::take(&mut repeat), "second pass");
         }
         census.tick(&live);
         if live.dump_buffs {
@@ -624,6 +669,99 @@ fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slider_changes_select_only_affected_records_and_keep_pending_retries() {
+        let base = LiveKey {
+            missions: Some(Levers::VANILLA),
+            rows: apply::RowFactors { rewards: Some(1), pouches: Some(1), breakables: Some(1) },
+        };
+        let mut speed = base;
+        speed.missions = Some(Levers { speed: 4, ..Levers::VANILLA });
+        let first = speed.changes(base);
+        assert_eq!(first, LiveKey { missions: speed.missions, ..LiveKey::default() });
+
+        let mut reward = speed;
+        reward.missions.as_mut().unwrap().rewards = 3;
+        reward.rows.rewards = Some(3);
+        let second = reward.changes(speed);
+        assert_eq!(second.missions, None);
+        assert_eq!(second.rows, apply::RowFactors { rewards: Some(3), ..Default::default() });
+        let pending = reward.pending(second, first);
+        assert_eq!(pending.missions, reward.missions);
+        assert_eq!(pending.rows, second.rows);
+
+        let mut pouch = reward;
+        pouch.rows.pouches = Some(5);
+        let third = pouch.changes(reward);
+        assert_eq!(third.rows, apply::RowFactors { pouches: Some(5), ..Default::default() });
+        let mut preview = pouch;
+        preview.missions = None;
+        preview.rows.rewards = None;
+        assert_eq!(preview.pending(preview.changes(pouch), pouch.pending(third, pending)), third);
+        assert_eq!(reward.changes(pouch).rows.pouches, Some(1));
+        assert_eq!(pouch.changes(pouch), LiveKey::default());
+    }
+
+    #[test]
+    fn idle_census_wakes_for_new_keys_and_resumes_capped_details() {
+        use desert_core::dispatch_walk::{self, fixture};
+        use desert_core::dropset_table::RowGroup;
+        crate::log::disable();
+        let missions = remember::Missions::<8>::new();
+        let rows = remember::Rows::<8>::new();
+        let spec = |key| fixture::MissionSpec {
+            key, duration: 160, min_operators: 3, skill_req: 66036, reward: 1015055, condition: true,
+        };
+        let rec = fixture::faction_node(77, 3, &[spec(51), spec(52)]);
+        let node = dispatch_walk::faction_node(&rec, 77, 3).unwrap();
+        for m in &node.missions {
+            assert!(missions.remember(77, 3, 2, m));
+        }
+        let rec = fixture::dropset(5, 0, &[(true, 0, 600, 2, 5), (true, 6, 400, 100, 500)]);
+        let row = dispatch_walk::dropset(&rec, 5, 0).unwrap();
+        assert!(rows.remember(5, 0, RowKind::Reward, &row));
+        let tick = |c: &mut Census, cfg: &Config| {
+            let mut budget = Budget::new(cfg.max_lines);
+            c.missions_tick(cfg, &mut budget, &missions);
+            c.rows_tick(cfg, &mut budget, &rows);
+            budget.used()
+        };
+        let mut c = Census::new();
+        let mut cfg = Config { max_lines: 0, ..Config::default() };
+        for _ in 0..=STABLE_POLLS {
+            assert_eq!(tick(&mut c, &cfg), 0);
+        }
+        assert_eq!((c.missions.said, c.rewards.said), (2, 1));
+        cfg.max_lines = 1;
+        assert_eq!(tick(&mut c, &cfg), 1);
+        assert_eq!(tick(&mut c, &cfg), 1);
+        assert_eq!(tick(&mut c, &cfg), 1); // row header
+        assert_eq!(c.row_progress.get(&5), Some(&0));
+        cfg.dump_rewards = false;
+        assert_eq!(tick(&mut c, &cfg), 0);
+        cfg.dump_rewards = true;
+        assert_eq!(tick(&mut c, &cfg), 1);
+        assert_eq!(c.row_progress.get(&5), Some(&1));
+        assert_eq!(tick(&mut c, &cfg), 1);
+        assert!(c.row_progress.is_empty());
+        assert_eq!((c.missions.printed, c.rewards.printed), (2, 1));
+
+        let stable = (c.missions.stable, c.rewards.stable);
+        for _ in 0..1000 {
+            assert!(!c.missions.needs_snapshot(missions.len(), 0, true));
+            assert!(!c.rewards.needs_snapshot(rows.len(), c.levers, true));
+            assert_eq!(tick(&mut c, &cfg), 0);
+        }
+        assert_eq!((c.missions.stable, c.rewards.stable), stable);
+        assert!(rows.remember(6, 1, RowKind::Lever(RowGroup::Pouch), &row));
+        assert_eq!(tick(&mut c, &cfg), 0);
+        assert_eq!(c.levers, 1);
+        assert!(!c.rewards.needs_snapshot(rows.len(), c.levers, true));
+        assert!(rows.remember(7, 2, RowKind::Reward, &row));
+        assert_eq!(tick(&mut c, &cfg), 1);
+        assert_eq!(c.row_progress.get(&7), Some(&0));
+    }
 
     #[test]
     fn preview_skips_reapplication_including_restore() {

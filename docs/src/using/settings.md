@@ -19,7 +19,6 @@ Auto-loot and the yield multipliers in one section. It used to be two, `[Looter]
 | `GatherMoney` | 0 | 0/1 | Harvest | also pick up coin props lying in the world (untested in game); the amount is the `Money` multiplier below |
 | `GatherItems` | 1 | 0/1 | Harvest | also pick up basic items on the ground (`item_basic_*`) |
 | `GatherGear` | 0 | 0/1 | Harvest | also pick up dropped weapons and armour |
-| `GatherUnarmed` | 1 | 0/1 | Harvest | also target nodes the game has not armed with interaction data |
 | `GatherBugs` | 1 | 0/1 | Harvest | catch insects within `GatherRange` |
 | `GatherFish` | 1 | 0/1 | Harvest | catch fish within `GatherRange` by hand |
 | `GatherCritters` | 1 | 0/1 | Harvest | catch critters (small lizards, small birds, rats, frogs, toads) within `GatherRange`; never ducks or raccoons |
@@ -33,8 +32,8 @@ Auto-loot and the yield multipliers in one section. It used to be two, `[Looter]
 | `ScanRange` | 40 | 1..200 | Harvest | survey radius in game metres |
 | `GatherRange` | 6 | 1..50 | Harvest | the gather key and auto mode pick the nearest node within this many metres |
 | `GatherInterval` | 500 | 100..60000 | Harvest | milliseconds between two automatic sends |
-| `NodeCooldown` | 8000 | 100..60000 | Harvest | milliseconds to leave a node alone after sending for it |
-| `StackLimit` | 999 | 10..1000000 | Harvest | with a full bag, still gather onto a stack unless it would pass this |
+| `NodeCooldown` | 8000 | 100..60000 | Harvest | milliseconds between attempts on one target. After three failed attempts, skip that target for 30 seconds |
+| `StackLimit` | 999 | 10..1000000 | Harvest | with a full bag, every possible drop must fit an existing stack under both this ceiling and the item limit |
 | `Foraging` | 1 | 1..100 | Harvest | yield of plants, fruit, berries, mushrooms, crops, and the water well |
 | `Logging` | 1 | 1..100 | Harvest | yield of firewood |
 | `Mining` | 1 | 1..100 | Harvest | yield of the `collect_mine` family |

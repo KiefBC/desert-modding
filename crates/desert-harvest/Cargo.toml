@@ -10,8 +10,7 @@ workspace = true
 
 [lib]
 name = "desert_harvest"
-# rlib only. `desert-tooling` is the single cdylib and the only DllMain; it
-# links this in as the harvest subsystem. rlib alone still lets
+# Linked into the shipped plugin by desert-tooling. An rlib lets
 # `cargo test --target x86_64-unknown-linux-gnu` link and run the
 # platform-independent unit tests natively on Linux.
 crate-type = ["rlib"]

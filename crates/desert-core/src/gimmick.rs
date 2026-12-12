@@ -1276,14 +1276,6 @@ pub fn edits_for_blocks(blocks: &[OutputBlock], mult: u32) -> Vec<Edit> {
     edits
 }
 
-/// Widen before narrowing. A refused write stops the pair immediately.
-/// Returns the actual number written, including a possible partial update.
-pub fn write_range(min: Edit, max: Edit, mut put: impl FnMut(Edit) -> bool) -> usize {
-    if min.old > max.old || min.new > max.new { return 0; }
-    let ordered = if min.new > max.old { [max, min] } else { [min, max] };
-    ordered.into_iter().take_while(|&e| put(e)).count()
-}
-
 /// Write `edits` into `rec`, bounds-checked. Edits whose `u64` does not fit are
 /// skipped rather than panicking. Returns the number applied; anything skipped
 /// is the difference from `edits.len()`.
@@ -5003,30 +4995,5 @@ mod tests {
         assert!(ItemLayout { key: 0x10, name: n(8) }.consistent());
         assert!(is_identifier("Money_Copper") && is_identifier("abc"));
         assert!(!is_identifier("ab") && !is_identifier("UI/Icon/x") && !is_identifier("a b c"));
-    }
-}
-
-#[cfg(test)]
-mod range_tests {
-    use super::*;
-
-    #[test]
-    fn refusal_never_inverts_a_range() {
-        for (old, new) in [(2, 10), (10, 2)] {
-            for limit in 0..=2 {
-                let edit = |offset| Edit { offset, old, new };
-                let mut values = [old; 2];
-                let mut calls = 0;
-                let count = write_range(edit(0), edit(1), |e| {
-                    calls += 1;
-                    if calls > limit { return false; }
-                    values[e.offset] = e.new;
-                    assert!(values[0] <= values[1]);
-                    true
-                });
-                assert_eq!(count, limit);
-                assert_eq!(calls, (limit + 1).min(2));
-            }
-        }
     }
 }

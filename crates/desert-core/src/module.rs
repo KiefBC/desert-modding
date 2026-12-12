@@ -1,7 +1,9 @@
 //! The game's main module metadata and a temporary, owned scan image.
 
+use std::sync::{Arc, OnceLock};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 
+use crate::gimmick::AccessorSites;
 use crate::pe::{self, Headers};
 
 #[derive(Clone)]
@@ -43,7 +45,15 @@ impl MainModule {
 #[derive(Clone)]
 pub struct ScanImage {
     module: MainModule,
-    image: std::sync::Arc<Vec<u8>>,
+    image: Arc<StartupImage>,
+}
+
+// Keep the scan results tied to the exact bytes they were derived from.
+// The two modes admit different accessor encodings and must stay separate.
+struct StartupImage {
+    bytes: Vec<u8>,
+    direct: OnceLock<Result<AccessorSites, String>>,
+    all: OnceLock<Result<AccessorSites, String>>,
 }
 
 impl std::ops::Deref for ScanImage {
@@ -70,10 +80,22 @@ impl ScanImage {
             let buf = image.get_mut(start..end)?;
             crate::safe::read_into(module.base.checked_add(start)?, buf).then_some(())?;
         }
-        Some(Self { module, image: std::sync::Arc::new(image) })
+        let image = Arc::new(StartupImage { bytes: image, direct: OnceLock::new(), all: OnceLock::new() });
+        Some(Self { module, image })
     }
 
-    pub fn bytes(&self) -> &[u8] { &self.image }
+    pub fn bytes(&self) -> &[u8] { &self.image.bytes }
+
+    /// Harvest's loader and table lookups both use the direct encoding.
+    pub fn direct_accessors(&self) -> Result<&AccessorSites, String> {
+        self.image.direct.get_or_init(|| AccessorSites::scan(self.bytes(), None)).as_ref().map_err(Clone::clone)
+    }
+
+    /// Dispatch and Harvest's fallback also accept names behind pointer cells.
+    pub fn all_accessors(&self) -> Result<&AccessorSites, String> {
+        self.image.all.get_or_init(|| AccessorSites::scan(self.bytes(), Some(self.base))).as_ref().map_err(Clone::clone)
+    }
+
     pub fn into_module(self) -> MainModule { self.module }
 }
 
@@ -86,7 +108,16 @@ mod tests {
         let image = ScanImage::capture().expect("mapped test executable");
         assert!(image.bytes().starts_with(b"MZ"));
         assert_eq!(image.bytes().len(), image.size);
-        let module = image.clone().into_module();
+        let other = image.clone();
+        let weak = Arc::downgrade(&image.image);
+        let direct = image.direct_accessors().unwrap();
+        assert!(std::ptr::eq(direct, other.direct_accessors().unwrap()));
+        let all = other.all_accessors().unwrap();
+        assert!(std::ptr::eq(all, image.all_accessors().unwrap()));
+        assert!(!std::ptr::eq(direct, all));
+        drop(other);
+        let module = image.into_module();
+        assert!(weak.upgrade().is_none(), "startup bytes and scans must be released");
         assert!(module.contains(module.base));
         assert!(!module.contains(module.base + module.size));
     }

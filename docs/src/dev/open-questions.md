@@ -6,10 +6,12 @@ The findings notes cited below live in `docs/findings/`, which is gitignored and
 
 ## Build 27311695
 
-The actor manager, components and pickup events lost their type names. Which game-owned
-identifiers can establish their identity independently? Keep the unique-manager test
-and fail closed when the mapping is missing or ambiguous. An old event number or
-a plausible payload length alone cannot establish the event's identity.
+In a loaded save, verify that coordinates follow movement and clear across a
+reload. Verify that three timeouts on one item let other items through
+during its 30-second pause. Check a carcass against
+the inventory and the event log. Verify that owned goods stay put. The native
+builders cover outgoing events only. Yield learning still needs an independently
+identified receive descriptor on builds without type names.
 
 ## Build 26949954 in game
 
