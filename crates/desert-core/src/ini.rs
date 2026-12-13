@@ -201,6 +201,17 @@ pub fn write_atomically(path: &Path, contents: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Pair settings with the timestamp of the bytes actually read. An empty
+/// file or a concurrent edit is transient. Keep the previous revision.
+pub fn read_stable(path: &std::path::Path) -> std::io::Result<(std::time::SystemTime, String)> {
+    let before = std::fs::metadata(path)?.modified()?;
+    let text = std::fs::read_to_string(path)?;
+    if text.trim().is_empty() || std::fs::metadata(path)?.modified()? != before {
+        return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "settings file changing"));
+    }
+    Ok((before, text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

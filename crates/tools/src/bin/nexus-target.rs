@@ -1,7 +1,7 @@
 //! Turn a release tag into the Nexus Mods file it publishes to.
 //!
 //! ```text
-//! nexus-target desert-looter-v0.1.2
+//! nexus-target desert-tooling-v0.19.2
 //! ```
 //!
 //! Prints `key=value` lines for `$GITHUB_OUTPUT`; the `nexus` job in
@@ -11,8 +11,8 @@
 //! ```text
 //! publish         "true" or "false" - false means this package has no Nexus
 //!                 target configured, and the job skips the rest of its steps
-//! version         0.1.2, from the tag
-//! zip             DesertLooter-0.1.2.zip, the release's one package zip
+//! version         0.19.2, from the tag
+//! zip             DesertTooling-0.19.2.zip
 //! display_name    what the file is called on the Nexus page
 //! category        main / optional / miscellaneous, where the file sits
 //! update_mod_version  whether this file's version becomes the page's version
@@ -122,9 +122,7 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-/// `desert-gatherer-dmm-v1.1` -> ("desert-gatherer-dmm", "1.1"). Longest prefix
-/// wins, or `desert-gatherer-dmm-v1.1` would be read as the gatherer's tag with
-/// a version of `dmm-v1.1`.
+/// Match the longest configured release prefix before reading the version.
 fn parse_tag<'a>(tag: &str, prefixes: &[&'a str]) -> (&'a str, String) {
     let mut by_length = prefixes.to_vec();
     by_length.sort_by_key(|p| std::cmp::Reverse(p.len()));
@@ -255,10 +253,10 @@ mod tests {
 
     #[test]
     fn the_longest_prefix_wins() {
-        let prefixes = ["desert-tooling", "desert-gatherer", "desert-gatherer-dmm"];
+        let prefixes = ["desert-tooling", "example", "example-addon"];
         assert_eq!(
-            parse_tag("desert-gatherer-dmm-v1.1", &prefixes),
-            ("desert-gatherer-dmm", "1.1".to_string())
+            parse_tag("example-addon-v1.1", &prefixes),
+            ("example-addon", "1.1".to_string())
         );
         assert_eq!(
             parse_tag("desert-tooling-v0.6.0", &prefixes),

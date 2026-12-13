@@ -65,13 +65,13 @@ where
 ///     try_out_ptr(|v| unsafe { D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, v) })
 ///         .expect("D3D12CreateDevice failed");
 /// ```
-pub fn try_out_ptr<T, F, E, O>(mut f: F) -> Result<T, E>
+pub fn try_out_ptr<T, F, O>(mut f: F) -> windows::core::Result<T>
 where
-    F: FnMut(&mut Option<T>) -> Result<O, E>,
+    F: FnMut(&mut Option<T>) -> windows::core::Result<O>,
 {
     let mut t: Option<T> = None;
     match f(&mut t) {
-        Ok(_) => Ok(t.unwrap()),
+        Ok(_) => t.ok_or_else(|| windows::Win32::Foundation::E_POINTER.into()),
         Err(e) => Err(e),
     }
 }
@@ -92,15 +92,15 @@ where
 /// })
 /// .map_err(print_err_blob("Compiling vertex shader"))?;
 /// ```
-pub fn try_out_err_blob<T1, T2, F, E, O>(mut f: F) -> Result<T1, (E, T2)>
+pub fn try_out_err_blob<T1, T2, F, O>(mut f: F) -> Result<T1, (windows::core::Error, Option<T2>)>
 where
-    F: FnMut(&mut Option<T1>, &mut Option<T2>) -> Result<O, E>,
+    F: FnMut(&mut Option<T1>, &mut Option<T2>) -> windows::core::Result<O>,
 {
     let mut t1: Option<T1> = None;
     let mut t2: Option<T2> = None;
     match f(&mut t1, &mut t2) {
-        Ok(_) => Ok(t1.unwrap()),
-        Err(e) => Err((e, t2.unwrap())),
+        Ok(_) => t1.ok_or_else(|| (windows::Win32::Foundation::E_POINTER.into(), t2)),
+        Err(e) => Err((e, t2)),
     }
 }
 
@@ -121,12 +121,18 @@ where
 }
 
 /// Use together with [`try_out_err_blob`] for printing Direct3D error blobs.
-pub fn print_error_blob<D: Display, E>(msg: D) -> impl Fn((E, ID3DBlob)) -> E {
-    move |(e, err_blob): (E, ID3DBlob)| {
-        let buf_ptr = unsafe { err_blob.GetBufferPointer() } as *mut u8;
-        let buf_size = unsafe { err_blob.GetBufferSize() };
-        let s = unsafe { String::from_raw_parts(buf_ptr, buf_size, buf_size + 1) };
-        error!("{msg}: {s}");
+pub fn print_error_blob<D: Display, E>(msg: D) -> impl Fn((E, Option<ID3DBlob>)) -> E {
+    move |(e, blob)| {
+        if let Some(blob) = blob {
+            // SAFETY: the COM blob owns the buffer for the duration of this
+            // borrow. Never pass its allocation to Rust's deallocator.
+            let ptr = unsafe { blob.GetBufferPointer() }.cast::<u8>();
+            let len = unsafe { blob.GetBufferSize() };
+            if !ptr.is_null() && len <= isize::MAX as usize {
+                let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+                error!("{msg}: {}", String::from_utf8_lossy(bytes));
+            }
+        }
         e
     }
 }
@@ -160,17 +166,29 @@ pub fn print_dxgi_debug_messages() {
     let n = unsafe { diq.GetNumStoredMessages(DXGI_DEBUG_ALL) };
     for i in 0..n {
         let mut msg_len: usize = 0;
-        unsafe { diq.GetMessage(DXGI_DEBUG_ALL, i, None, &mut msg_len as _).unwrap() };
-        let diqm = vec![0u8; msg_len];
-        let pdiqm = diqm.as_ptr() as *mut DXGI_INFO_QUEUE_MESSAGE;
-        unsafe { diq.GetMessage(DXGI_DEBUG_ALL, i, Some(pdiqm), &mut msg_len as _).unwrap() };
-        let diqm = unsafe { pdiqm.as_ref().unwrap() };
-        debug!(
-            "[DIQ] {}",
-            String::from_utf8_lossy(unsafe {
-                std::slice::from_raw_parts(diqm.pDescription, diqm.DescriptionByteLength - 1)
-            })
-        );
+        if unsafe { diq.GetMessage(DXGI_DEBUG_ALL, i, None, &mut msg_len) }.is_err()
+            || msg_len < size_of::<DXGI_INFO_QUEUE_MESSAGE>()
+        {
+            continue;
+        }
+        // The queue may change between the size query and the actual copy.
+        // Keep the destination aligned, mutable and owned for both reads.
+        let words = msg_len.div_ceil(size_of::<usize>());
+        let mut storage = Vec::<usize>::new();
+        if storage.try_reserve_exact(words).is_err() { continue; }
+        storage.resize(words, 0);
+        let ptr = storage.as_mut_ptr().cast::<DXGI_INFO_QUEUE_MESSAGE>();
+        if unsafe { diq.GetMessage(DXGI_DEBUG_ALL, i, Some(ptr), &mut msg_len) }.is_err() {
+            continue;
+        }
+        // SAFETY: the successful call populated the header in this allocation.
+        let message = unsafe { ptr.read_unaligned() };
+        let Some(start) = (message.pDescription as usize).checked_sub(ptr as usize) else { continue };
+        let Some(end) = start.checked_add(message.DescriptionByteLength) else { continue };
+        if end > msg_len || end > storage.len() * size_of::<usize>() { continue; }
+        // SAFETY: the validated description range lies within our buffer.
+        let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>().add(start), end - start) };
+        debug!("[DIQ] {}", String::from_utf8_lossy(bytes).trim_end_matches('\0'));
     }
     unsafe { diq.ClearStoredMessages(DXGI_DEBUG_ALL) };
 }
@@ -179,7 +197,7 @@ pub fn print_dxgi_debug_messages() {
 /// [`windows::Win32::Foundation::HWND`].
 pub fn win_size(hwnd: HWND) -> (i32, i32) {
     let mut rect = RECT::default();
-    unsafe { GetClientRect(hwnd, &mut rect).unwrap() };
+    if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() { return (0, 0); }
     (rect.right - rect.left, rect.bottom - rect.top)
 }
 

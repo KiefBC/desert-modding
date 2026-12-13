@@ -47,11 +47,8 @@ pub struct Position {
 
 /// How long a published position is worth drawing.
 ///
-/// Generous against the publisher's 30 ms cadence on purpose: its loop has a
-/// three-second sleep in the branch that waits for the pickup descriptor, and a
-/// readout that blinks out during it would be reporting on the looter's
-/// internals rather than on the player. Anything past this is a publisher that
-/// has stopped - a subsystem that never started, or a world that went away.
+/// Allow a brief worker stall. A lost world clears the sample immediately,
+/// and descriptor retries run independently of the 30 ms position updates.
 pub const FRESH: Duration = Duration::from_secs(4);
 
 /// [`FRESH`] in the units [`AT_MS`] is kept in.

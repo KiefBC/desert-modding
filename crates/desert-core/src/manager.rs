@@ -310,36 +310,62 @@ pub const PIN_SETTLE_MS: u64 = 50;
 /// 3. re-read each object pointer and keep only the candidates whose entry
 ///    still holds the same non-null pointer.
 ///
-/// What is returned can be written into until the game next accesses the
-/// record (which re-stamps 30 s) plus 30 s: a write pass has far more time
-/// than it needs. A pointer that was freed and handed back by the allocator
-/// for the same record inside the wait reads as unchanged; that object is the
-/// same record freshly parsed, which every caller validates (key, counts,
-/// values) before it writes anyway.
+/// This is a best-effort guard against eviction, not a game-side lock.
+/// Callers must recheck the slot, stamp and key immediately before writing.
+/// A normal access may replace the stamp, in which case we skip this pass.
 ///
 /// Blocks the calling thread for [`PIN_SETTLE_MS`] when there is anything to
 /// pin, so it is for the plugin's own threads, never a game thread.
+///
+/// # Safety
+/// The caller must supply a live permanent entry array and indices checked
+/// against its count. The game must permit updating these expiry fields.
 #[cfg(windows)]
-pub fn pin(entries: usize, candidates: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    if candidates.is_empty() {
-        return Vec::new();
+pub unsafe fn pin(entries: usize, candidates: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut stamped: Vec<_> = candidates.iter().copied().filter(|&(idx, obj)| {
+        let Some(at) = entry_at(entries, idx).and_then(|e| e.checked_add(ENTRY_EXPIRY)) else { return false };
+        if !plausible(obj) || record(entries, idx) != Some(obj) { return false; }
+        // SAFETY: callers pass indices bounded by the table count. This is
+        // the expiry field of the permanent entry, not of the evictable object.
+        unsafe { crate::safe::write(at, PINNED) }
+    }).collect();
+    if !stamped.is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(PIN_SETTLE_MS));
+        stamped.retain(|&(idx, obj)| still_pinned(entries, idx, obj));
     }
-    for &(idx, _) in candidates {
-        if let Some(at) = entry_at(entries, idx).and_then(|e| e.checked_add(ENTRY_EXPIRY)) {
-            crate::safe::write::<u64>(at, PINNED);
-        }
-    }
-    std::thread::sleep(std::time::Duration::from_millis(PIN_SETTLE_MS));
-    candidates
-        .iter()
-        .copied()
-        .filter(|&(idx, obj)| obj != 0 && record(entries, idx) == Some(obj))
-        .collect()
+    stamped
+}
+
+#[cfg(windows)]
+pub fn still_pinned(entries: usize, idx: usize, obj: usize) -> bool {
+    entry_at(entries, idx).and_then(|e| e.checked_add(ENTRY_EXPIRY))
+        .and_then(crate::safe::read::<u64>) == Some(PINNED)
+        && record(entries, idx) == Some(obj)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn pin_requires_a_live_entry_and_the_same_stamp_and_object() {
+        let mut entry = [0usize; ENTRY_STRIDE / 8];
+        let obj = entry.as_ptr() as usize;
+        entry[ENTRY_OBJECT / 8] = obj;
+        let base = entry.as_mut_ptr() as usize;
+        // SAFETY: this test owns the one-entry array and only passes index 0.
+        assert!(unsafe { pin(base, &[(0, obj + 1)]) }.is_empty());
+        assert_eq!(entry[ENTRY_EXPIRY / 8], 0);
+        // SAFETY: same single-entry test allocation.
+        assert_eq!(unsafe { pin(base, &[(0, obj)]) }, vec![(0, obj)]);
+        entry[ENTRY_EXPIRY / 8] = 0;
+        assert!(!still_pinned(base, 0, obj));
+        entry[ENTRY_EXPIRY / 8] = PINNED as usize;
+        entry[ENTRY_OBJECT / 8] = obj + 1;
+        assert!(!still_pinned(base, 0, obj));
+        std::hint::black_box(entry);
+    }
 
     /// The band, at both ends. A null is not a pointer, the kernel half is not
     /// ours, and the top of the range is low enough that adding a struct offset

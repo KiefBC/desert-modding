@@ -89,6 +89,14 @@ tools-check:
 tools-check-game: tools
     CARGO_BUILD_TARGET={{native}} {{nix}} cargo test --manifest-path crates/tools/Cargo.toml -- --ignored
 
+# Replay recorded pickups in a Windows test process. No game, install or save required.
+replay:
+    # Fail if a renamed or missing test would make Cargo report zero tests.
+    {{nix}} cargo test --locked --target x86_64-pc-windows-gnu -p desert-harvest --lib -- --ignored --exact looter::autogather::replay::gameplay --nocapture | grep -F 'test result: ok. 1 passed;'
+
+# All plugin tests plus read-only checks against the installed exe and extracted tables.
+verify: test test-game
+
 # Unit tests on both targets: native Linux, then the Windows binaries via WSL interop.
 test: test-native test-win
 
@@ -97,24 +105,27 @@ test-native:
     {{nix}} cargo test --target {{native}}
 
 # Unit tests built for Windows and run through WSL interop.
-test-win:
+test-win: replay
     {{nix}} cargo test
 
+# Require the calibrated executable and the complete, matching table extraction.
+verify-fixtures:
+    {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin verify-fixtures
+    {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-quest-items -- --check --tables "${CD_TABLES:-analysis/tables}"
+
 # The #[ignore]d tests against the real CrimsonDesert.exe: signatures, vtable, record loader. Run after a game update.
-test-game:
-    {{nix}} cargo test --release --target {{native}} -p desert-harvest --test game_exe -- --ignored --nocapture
-    {{nix}} cargo test --release --target {{native}} -p desert-core -- --ignored --nocapture
-    {{nix}} cargo test --release --target {{native}} -p desert-dispatch --test banking_real -- --ignored --nocapture
-    {{nix}} cargo test --release --target {{native}} -p desert-dispatch --test patch_real -- --ignored --nocapture
+test-game: verify-fixtures
+    CD_REQUIRE_TABLES=1 {{nix}} cargo test --release --target {{native}} --no-fail-fast -p desert-core -p desert-harvest -p desert-dispatch -- --ignored --nocapture
 
 # Clippy on both targets; any warning fails.
 clippy:
     {{nix}} cargo clippy --release --all-targets -- -D warnings
     {{nix}} cargo clippy --release --all-targets --target {{native}} -- -D warnings
 
-# Check Cargo.lock against the RustSec advisory database.
+# Check the plugin and host tools lockfiles against the RustSec advisory database.
 audit:
     {{nix}} cargo audit
+    {{nix}} cargo audit --file crates/tools/Cargo.lock
 
 # Everything a commit should pass: clippy, tests, audit, doc versions, imports.
 ci: clippy test tools-check audit check-versions check-imports
@@ -166,16 +177,10 @@ extract-tables *args: tools
 evidence *flags: tools
     {{tools_bin}}/evidence {{flags}}
 
-# Build the release zip into dist/ (the plugin and SHA256SUMS).
-#
-# The {{nix}} prefix is still needed here, unlike the other tool recipes: `dist`
-# itself spawns `cargo build --release` for the Windows target, which needs the
-# mingw linker from the dev shell. The tool no longer shells out to zip, unzip
-# or sha256sum - cargo is the only external program it runs.
-
-# `just dist desert-tooling` builds only that package, as a release tag does.
-dist *packages: tools
-    {{nix}} {{tools_bin}}/dist {{packages}}
+# dist runs Cargo for Windows, so it still needs the dev shell's mingw linker.
+# Build the ASI release zip and SHA256SUMS. The plugin name is optional.
+dist package="desert-tooling": tools
+    {{nix}} {{tools_bin}}/dist {{quote(package)}}
 
 # Copy the built plugin into the game's bin64 as DesertTooling.asi. Refuses while the game runs.
 install: build
@@ -210,16 +215,6 @@ clean:
     {{nix}} cargo clean --manifest-path crates/tools/Cargo.toml
     rm -rf dist
 
-# --- DMM pack (desert-gatherer-dmm/) --------------------------------------
-# Not part of build/test/ci: it regenerates the pack's twelve modules and
-# VERIFICATION.txt, which only needs doing after a game update or a change to
-# collect.rs. Run `just test-game` first: its pack oracle,
-# `multiply_reproduces_the_dmm_pack_edits`, confirms the output-block walk
-# still matches this build. The table comes out of the game's archives
-# (`--tables DIR` reads extracted copies instead), the build id from the Steam
-# appmanifest (CD_APPMANIFEST, or `--build ID`). Flags pass through, and
-# `[positional-arguments]` keeps a path with spaces in it one argument.
-
 # Regenerate crates/desert-core/src/species_table.rs (every creature species by
 # how it is caught) from the game's characterinfo, interactioninfo and tribeinfo.
 # `--tables DIR` reads extracted copies instead of the archives.
@@ -252,8 +247,3 @@ gen-dropsets *args: tools
 [positional-arguments]
 gen-quest-items *args: tools
     {{tools_bin}}/gen-quest-items "$@"
-
-# Regenerate desert-gatherer-dmm/ from the game's gimmickinfo and collect.rs. `--dry-run` writes nothing.
-[positional-arguments]
-dmm-pack *args: tools
-    {{tools_bin}}/dmm-pack "$@"

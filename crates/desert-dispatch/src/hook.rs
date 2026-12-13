@@ -100,9 +100,8 @@
 //!
 //! ## Thread safety
 //!
-//! Several game threads may be inside a callback at once. Nothing here is
-//! shared but atomics (the counters, the `OnceLock`ed stream layouts, the
-//! remember tables, `config::LIVE`); nothing takes a lock except the log, and
+//! Concurrent callbacks take a single nonblocking settings snapshot. The
+//! counters and remember tables use atomics. Only the logger may block, and
 //! only the "say it once" lines log from a game thread. No game function is
 //! called. The allocations are the gatherer's: one copy of the record, the
 //! walk's lists, the edit list.
@@ -304,17 +303,31 @@ impl Counters {
     }
 }
 
-/// The only game write on the load path: `e.new` at `buf + e.at`, the stream
-/// buffer of the record this call was handed. `dry` writes nothing and
-/// answers `true`, so a dry plan is counted exactly as a real one.
-fn put(dry: bool, buf: usize, e: &Edit) -> bool {
-    if dry {
-        return true;
-    }
-    let Some(at) = buf.checked_add(e.at) else { return false };
-    match e.new {
-        Value::U32(v) => safe::write(at, v),
-        Value::I64(v) => safe::write(at, v),
+/// The non-material mission fields are single u32s. A reward plan stores each maximum
+/// immediately before its minimum. Never issue half a malformed pair.
+fn put(buf: usize, edit: &Edit, edits: &mut std::slice::Iter<'_, Edit>) -> Option<u64> {
+    let at = buf.checked_add(edit.at)?;
+    match (edit.old, edit.new) {
+        (Value::U32(old), Value::U32(new)) => {
+            if safe::read(at) != Some(old) { return None; }
+            // SAFETY: the owned stream and scalar were validated by the record walk.
+            (unsafe { safe::write(at, new) } && safe::read(at) == Some(new)).then_some(1)
+        }
+        (Value::I64(hi), Value::I64(new_hi)) => {
+            let low = edits.next()?;
+            let (Value::I64(lo), Value::I64(new_lo)) = (low.old, low.new) else { return None };
+            let min_at = buf.checked_add(low.at)?;
+            if min_at.checked_add(8) != Some(at) { return None; }
+            // SAFETY: the loader owns the stream and both adjacent fields
+            // are in the same entry of the fully walked record.
+            let result = unsafe { safe::write_range((min_at, at), (lo, hi), (new_lo, new_hi), || true) };
+            if result != desert_core::range::Outcome::Complete {
+                crate::log!("[hook] reward range at +{}: {result:?}", low.at);
+                return None;
+            }
+            Some(u64::from(lo != new_lo) + u64::from(hi != new_hi))
+        }
+        _ => None,
     }
 }
 
@@ -487,20 +500,42 @@ fn walk_failed(t: Table, key: u32, idx: usize, stop: desert_core::walk::Stop, le
 /// was anything to do.
 fn carry_out(s: &Stats, dry: bool, buf: usize, plan: &patch::Plan) -> bool {
     s.out_of_band.fetch_add(plan.out_of_band as u64, Ordering::Relaxed);
-    if plan.edits.is_empty() {
+    if plan.edits.is_empty() && plan.materials.is_empty() {
         return false;
     }
-    s.touched.fetch_add(plan.touched as u64, Ordering::Relaxed);
     if dry {
         bump(&s.would_edit);
         return true;
     }
     let mut n = 0u64;
-    for e in &plan.edits {
-        if put(dry, buf, e) {
-            n += 1;
-        }
+    let mut edits = plan.edits.iter();
+    while let Some(e) = edits.next() {
+        let Some(written) = put(buf, e, &mut edits) else {
+            s.written.fetch_add(n, Ordering::Relaxed);
+            bump(&s.refused);
+            return false;
+        };
+        n += written;
     }
+    if !plan.materials.is_empty() {
+        // SAFETY: the loader owns this stream until it returns. The walk
+        // validated each field and the plan contains no funds. Recheck item
+        // identity at count - 12 as well as the old count before each write.
+        let result = unsafe {
+            crate::materials::write_costs(buf, &plan.materials, |c| {
+                c.at.checked_sub(12).and_then(|off| buf.checked_add(off))
+                    .and_then(safe::read::<u32>) == Some(c.item)
+            })
+        };
+        if result != desert_core::range::Outcome::Complete {
+            s.written.fetch_add(n, Ordering::Relaxed);
+            bump(&s.refused);
+            crate::log!("[hook] material costs: {result:?}");
+            return false;
+        }
+        n += plan.materials.len() as u64;
+    }
+    s.touched.fetch_add(plan.touched as u64, Ordering::Relaxed);
     bump(&s.edited);
     s.written.fetch_add(n, Ordering::Relaxed);
     true
@@ -515,9 +550,7 @@ fn carry_out(s: &Stats, dry: bool, buf: usize, plan: &patch::Plan) -> bool {
 /// stream buffer of the record it was handed.
 pub unsafe extern "system" fn on_faction_node_load(mgr: usize, status: usize, idx: usize, stream: usize) {
     let _ = status;
-    if !LIVE.enabled() {
-        return;
-    }
+    let Some(cfg) = LIVE.try_load().filter(|c| c.enabled) else { return };
     let t = Table::FactionNode;
     let s = t.stats();
     bump(&s.seen);
@@ -531,10 +564,13 @@ pub unsafe extern "system" fn on_faction_node_load(mgr: usize, status: usize, id
     bump(&s.walked);
     let n = node.missions.len() as u32;
     for m in &node.missions {
-        remember::missions().remember(e.key, idx as u32, n, m);
+        if !remember::missions().remember(e.key, idx as u32, n, m) {
+            bump(&s.refused);
+            return;
+        }
     }
-    let lev = LIVE.levers();
-    carry_out(s, LIVE.dry_run(), buf, &patch::plan_node(&node, &lev));
+    let lev = cfg.levers();
+    carry_out(s, cfg.dry_run, buf, &patch::plan_node(&node, &lev));
 }
 
 /// Installed on the `dropsetinfo` record loader. Runs before the
@@ -544,9 +580,7 @@ pub unsafe extern "system" fn on_faction_node_load(mgr: usize, status: usize, id
 /// As [`on_faction_node_load`].
 pub unsafe extern "system" fn on_dropset_load(mgr: usize, status: usize, idx: usize, stream: usize) {
     let _ = status;
-    if !LIVE.enabled() {
-        return;
-    }
+    let Some(cfg) = LIVE.try_load().filter(|c| c.enabled) else { return };
     let t = Table::Dropset;
     let s = t.stats();
     bump(&s.seen);
@@ -592,11 +626,14 @@ pub unsafe extern "system" fn on_dropset_load(mgr: usize, status: usize, idx: us
         }
         return;
     }
-    remember::rows().remember(e.key, idx as u32, kind, &row);
+    if !remember::rows().remember(e.key, idx as u32, kind, &row) {
+        bump(&s.refused);
+        return;
+    }
     let (factor, kinds, dry, rows) = match kind {
-        RowKind::Reward => (LIVE.levers().rewards, Kinds::AllButNotAnItem, LIVE.dry_run(), &ROWS_REWARD),
+        RowKind::Reward => (cfg.levers().rewards, Kinds::AllButNotAnItem, cfg.dry_run, &ROWS_REWARD),
         RowKind::Lever(g) => {
-            let (drops, dry) = LIVE.drop_levers();
+            let (drops, dry) = cfg.drop_levers(desert_core::drop_levers::load());
             let rows = match g {
                 RowGroup::Pouch => &ROWS_POUCH,
                 RowGroup::Breakable => &ROWS_BREAKABLE,
@@ -628,7 +665,7 @@ fn table_name_bytes(t: Table) -> &'static [u8] {
 /// its accessor fills, check the prologue is [`LOADER_PROLOGUE`] and patch
 /// it. Every doubt is a refusal, logged: a wrong patch is a crash, a refusal
 /// only a table this launch does not edit.
-pub fn install_loader(module: &crate::module::MainModule, sites: &gimmick::AccessorSites, t: Table) -> bool {
+pub fn install_loader(module: &crate::module::ScanImage, sites: &gimmick::AccessorSites, t: Table) -> bool {
     let img = module.bytes();
     let name = table_name_bytes(t);
     let target = match sites.record_loader(img, module.base, name) {
@@ -701,5 +738,66 @@ pub fn install_loader(module: &crate::module::MainModule, sites: &gimmick::Acces
             crate::log!("[hook] {} record loader install FAILED: {e}", t.name());
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loader_validates_the_whole_pair_before_writing() {
+        let mut pair = [2i64, 5];
+        let at = pair.as_mut_ptr() as usize;
+        let max = Edit { at: 8, old: Value::I64(5), new: Value::I64(10) };
+        let min = Edit { at: 0, old: Value::I64(2), new: Value::I64(4) };
+        assert_eq!(put(at, &max, &mut [].iter()), None);
+        assert_eq!(put(at, &max, &mut [max].iter()), None);
+        let stale = Edit { old: Value::I64(1), ..min };
+        assert_eq!(put(at, &max, &mut [stale].iter()), None);
+        assert_eq!(pair, [2, 5]);
+        assert_eq!(put(at, &max, &mut [min].iter()), Some(2));
+        assert_eq!(pair, [4, 10]);
+    }
+
+    #[test]
+    fn material_only_load_respects_preview_and_stale_lists() {
+        use desert_core::dispatch_walk::fixture;
+        let spec = fixture::MissionSpec {
+            key: 51, duration: 160, min_operators: 3, skill_req: 66036, reward: 1015055, condition: true,
+        };
+        let mut raw = fixture::faction_node(77, 0, &[spec]);
+        let original = raw.clone();
+        let walk = |b: &[u8]| dispatch_walk::faction_node(b, 77, 0).unwrap();
+        let node = walk(&raw);
+        let lev = crate::config::Levers { material_reduction: 50, ..crate::config::Levers::VANILLA };
+        let plan = patch::plan_node(&node, &lev);
+        let stats = Stats::new();
+        let addr = raw.as_mut_ptr() as usize;
+        assert!(carry_out(&stats, true, addr, &plan));
+        assert_eq!(raw, original);
+        let last = plan.materials.last().unwrap().at;
+        raw[last] ^= 1;
+        assert!(!carry_out(&stats, false, addr, &plan));
+        raw[last] ^= 1;
+        assert_eq!(raw, original);
+        assert!(carry_out(&stats, false, addr, &plan));
+        let mut expected = node;
+        expected.missions[0].costs[1].count.value = 113;
+        expected.missions[0].costs[2].count.value = 60;
+        assert_eq!(walk(&raw), expected);
+        assert_eq!(stats.written.load(Ordering::Relaxed), 2);
+        assert!(!carry_out(&stats, false, addr, &plan));
+        assert_eq!(walk(&raw), expected);
+    }
+
+    #[test]
+    fn mission_fields_refuse_stale_values() {
+        let mut word = 8u32;
+        let at = (&raw mut word) as usize;
+        let edit = Edit { at: 0, old: Value::U32(8), new: Value::U32(1) };
+        assert_eq!(put(at, &edit, &mut [].iter()), Some(1));
+        assert_eq!(put(at, &edit, &mut [].iter()), None);
+        assert_eq!(word, 1);
     }
 }

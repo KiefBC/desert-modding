@@ -52,7 +52,7 @@ pub(crate) struct Pipeline<T: RenderEngine> {
     render_loop: RenderLoop,
     rx: Receiver<PipelineMessage>,
     shared_state: Arc<PipelineSharedState>,
-    queue_buffer: OnceCell<Vec<PipelineMessage>>,
+    queue_buffer: Vec<PipelineMessage>,
     start_of_first_frame: OnceCell<Instant>,
 }
 
@@ -79,11 +79,11 @@ impl<T: RenderEngine> Pipeline<T> {
             #[cfg(target_arch = "x86_64")]
             type SwlpRet = isize;
 
-            mem::transmute::<SwlpRet, WndProcType>(SetWindowLongPtrW(
-                hwnd,
-                GWLP_WNDPROC,
-                pipeline_wnd_proc as *const () as _,
-            ))
+            let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, pipeline_wnd_proc as *const () as _);
+            if previous == 0 {
+                return Err((Error::from_thread(), render_loop));
+            }
+            mem::transmute::<SwlpRet, WndProcType>(previous)
         };
 
         let (tx, rx) = mpsc::channel();
@@ -95,7 +95,7 @@ impl<T: RenderEngine> Pipeline<T> {
 
         PIPELINE_STATES.lock().insert(hwnd.0 as usize, Arc::clone(&shared_state));
 
-        let queue_buffer = OnceCell::from(Vec::new());
+        let queue_buffer = Vec::new();
 
         Ok(Self {
             hwnd,
@@ -110,7 +110,7 @@ impl<T: RenderEngine> Pipeline<T> {
     }
 
     pub(crate) fn prepare_render(&mut self) -> Result<()> {
-        let mut queue_buffer = self.queue_buffer.take().unwrap();
+        let mut queue_buffer = mem::take(&mut self.queue_buffer);
         queue_buffer.clear();
         queue_buffer.extend(self.rx.try_iter());
         queue_buffer.drain(..).for_each(
@@ -118,7 +118,7 @@ impl<T: RenderEngine> Pipeline<T> {
                 imgui_wnd_proc_impl(hwnd, umsg, wparam, lparam, self);
             },
         );
-        self.queue_buffer.set(queue_buffer).expect("OnceCell should be empty");
+        self.queue_buffer = queue_buffer;
 
         let message_filter = self.render_loop.message_filter(self.ctx.io());
 

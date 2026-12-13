@@ -51,6 +51,7 @@ extern "system" {
         pDetour: *mut c_void,
         ppOriginal: *mut *mut c_void,
     ) -> MH_STATUS;
+    pub fn MH_RemoveHook(pTarget: *mut c_void) -> MH_STATUS;
     pub fn MH_EnableHook(pTarget: *mut c_void) -> MH_STATUS;
     pub fn MH_QueueEnableHook(pTarget: *mut c_void) -> MH_STATUS;
     pub fn MH_DisableHook(pTarget: *mut c_void) -> MH_STATUS;
@@ -93,6 +94,10 @@ impl MhHook {
         let mut trampoline = null_mut();
         MH_CreateHook(addr, hook_impl, &mut trampoline).ok_context("MH_CreateHook")?;
 
+        if trampoline.is_null() {
+            let _ = MH_RemoveHook(addr);
+            return Err(MH_STATUS::MH_UNKNOWN);
+        }
         Ok(Self { addr, hook_impl, trampoline })
     }
 

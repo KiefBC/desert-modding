@@ -262,6 +262,14 @@ pub mod parsed {
     /// between `operationName` (`+0x68` -> `+0x70`) and `resourceDataList`
     /// (`+0x90` -> `+0x98`) moved by 8.
     pub const OP_GROUP: usize = 0x90;
+
+    /// FactionScheduleInfo.resourceDataList on 27311695. The reader at
+    /// +0x1837560 indexes 32-byte FixedMaterialData rows. Item is a u16
+    /// iteminfo index at +0, quantity is i64 at +8. Coupon count is separate.
+    pub const OP_COSTS: usize = 0x98;
+    pub const OP_COST_COUNT: usize = 0xa0;
+    pub const COST_STRIDE: usize = 0x20;
+    pub const COST_AMOUNT: usize = 8;
     /// `u32` at `entry+0xC0`, meaning unknown. **Not the duration.**
     ///
     /// Decompilation read the completion test as `step >= [entry+0xC0]` and
@@ -2522,7 +2530,7 @@ mod tests {
     }
 
     fn all_on() -> Levers {
-        Levers { speed: 4, rewards: 3, clear_skill: true, any_operators: true }
+        Levers { speed: 4, rewards: 3, clear_skill: true, any_operators: true, material_reduction: 0 }
     }
 
     fn reward(min: i64, max: i64) -> VanillaEntry {
@@ -2611,7 +2619,7 @@ mod tests {
             for cur in [van, mission(40, parsed::SKILL_NONE, 1), mission(160, 0, 0)] {
                 for clear in [false, true] {
                     for any in [false, true] {
-                        let lev = Levers { speed: 4, rewards: 1, clear_skill: clear, any_operators: any };
+                        let lev = Levers { speed: 4, clear_skill: clear, any_operators: any, ..Levers::VANILLA };
                         let p = plan_mission(van, cur, &lev);
                         if let Some(v) = p.skill {
                             assert!(v != 0 || van.skill_req == 0, "invented a 0 skill index");

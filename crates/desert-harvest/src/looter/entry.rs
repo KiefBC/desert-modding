@@ -103,7 +103,7 @@ pub(crate) fn install_sweep_hook(module: &MainModule, anchors: &game::Anchors) -
     }
 }
 
-pub(crate) fn resolve_event_api(module: &MainModule, anchors: &game::Anchors) -> bool {
+pub(crate) fn resolve_event_api(module: &crate::module::ScanImage, anchors: &game::Anchors) -> bool {
     match events::resolve(module, anchors) {
         Ok(api) => {
             crate::log!(
@@ -142,7 +142,7 @@ pub(crate) fn resolve_event_api(module: &MainModule, anchors: &game::Anchors) ->
 /// instead of freezing the last coordinates on screen.
 pub(crate) fn publish_position(world: Option<&game::World>) {
     let pos = world.and_then(|w| {
-        let manager = actors::find_manager_current(w).unwrap_or(w.manager);
+        let manager = actors::find_manager_current(w)?;
         actors::player_actor(manager).and_then(actors::actor_position)
     });
     crate::telemetry::publish(pos.map(|p| crate::telemetry::Position {
@@ -167,12 +167,15 @@ pub(crate) fn resolve_descriptor(module: &MainModule, api: &events::EventApi) ->
                 d.name, d.id, d.payload_size, d.dispatch, d.ptr, t.elapsed().as_secs_f64() * 1000.0
             );
             events::set_descriptor(d);
-            match events::find_descriptor(module, api, events::HANDLE_GAME_EVENT) {
-                Ok(h) => {
-                    crate::log!("[event] {} id={} payload={} (yield learning armed)", h.name, h.id, h.payload_size);
-                    events::set_handle_descriptor(h.ptr);
+            // One receipt source per session. Observing both doubles skin totals.
+            if !super::notices::available() {
+                match events::find_descriptor(module, api, events::HANDLE_GAME_EVENT) {
+                    Ok(h) => {
+                        crate::log!("[event] {} id={} payload={} (yield learning armed)", h.name, h.id, h.payload_size);
+                        events::set_handle_descriptor(h.ptr);
+                    }
+                    Err(e) => crate::log!("[event] {}: {e}; yields will not be learned", events::HANDLE_GAME_EVENT),
                 }
-                Err(e) => crate::log!("[event] {}: {e}; yields will not be learned", events::HANDLE_GAME_EVENT),
             }
             // The catch event is optional: without it insects are simply
             // not caught, and gathering carries on exactly as before.
@@ -231,39 +234,57 @@ fn yields_path() -> std::path::PathBuf {
     log::exe_dir().join("DesertTooling.yields")
 }
 
-/// Files without this header come from a build that also learned from
-/// ground items (wrong: their record is generic) and are ignored.
-///
-/// It still says `desert-looter`, and must: it is the first line of the
-/// player's `DesertTooling.yields` cache, and a file whose first line does not
-/// match is thrown away. Renaming it with the crate would discard every learned
-/// pair on the first launch after the merge for no gain.
-const YIELDS_HEADER: &str = "# desert-looter yields v2";
-
-pub(crate) fn load_yields() {
-    let Ok(text) = std::fs::read_to_string(yields_path()) else { return };
-    if text.lines().next().map(str::trim) != Some(YIELDS_HEADER) {
-        crate::log!("[yield] ignoring an old-format DesertTooling.yields; it will be rewritten");
-        return;
+/// The same key can change meaning between builds. Scope persisted hints to
+/// both the executable header and the static-info archive index. Without
+/// either input, keep learning in memory for this session only.
+pub(crate) fn yield_header(image: &[u8]) -> Option<String> {
+    use std::hash::{DefaultHasher, Hasher};
+    use std::io::Read;
+    let mut hash = DefaultHasher::new();
+    hash.write(image.get(..4096)?);
+    let mut index = std::fs::File::open(log::exe_dir().join("../0008/0.pamt")).ok()?;
+    let size = index.metadata().ok()?.len();
+    if !(1..=8 * 1024 * 1024).contains(&size) { return None; }
+    let mut remaining = size;
+    let mut buf = [0; 8192];
+    while remaining > 0 {
+        let n = remaining.min(buf.len() as u64) as usize;
+        let chunk = buf.get_mut(..n)?;
+        index.read_exact(chunk).ok()?;
+        hash.write(chunk);
+        remaining -= n as u64;
     }
-    let pairs: Vec<(u16, u32, u32)> = text
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter_map(|l| {
-            let (r, rest) = l.trim().split_once('=')?;
-            let (i, c) = rest.split_once(',').unwrap_or((rest, "1"));
-            Some((r.trim().parse().ok()?, i.trim().parse().ok()?, c.trim().parse().unwrap_or(1)))
-        })
-        .collect();
+    Some(format!("# desert-tooling yields v4 {:016x}", hash.finish()))
+}
+
+fn cached_yields(text: &str, header: &str) -> Option<Vec<(u32, u32, u32)>> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != header { return None; }
+    Some(lines.filter_map(|line| {
+        let (r, rest) = line.trim().split_once('=')?;
+        let (i, c) = rest.split_once(',')?;
+        let row = (r.trim().parse().ok()?, i.trim().parse().ok()?, c.trim().parse().ok()?);
+        (row.0 != 0 && row.1 != 0 && row.2 != 0).then_some(row)
+    }).collect())
+}
+
+pub(crate) fn load_yields(header: &str) {
+    let Ok(text) = std::fs::read_to_string(yields_path()) else { return };
+    let Some(pairs) = cached_yields(&text, header) else {
+        crate::log!("[yield] ignoring a yield cache from another version or archive");
+        return;
+    };
     crate::log!("[yield] {} learned record->item pairs loaded", pairs.len());
     events::load_yields(pairs);
 }
 
-pub(crate) fn save_yields() {
-    let mut body = format!("{YIELDS_HEADER}\n");
+pub(crate) fn save_yields(header: &str) {
+    let mut body = format!("{header}\n");
     body.extend(events::yields_snapshot().iter().map(|(r, i, c)| format!("{r}={i},{c}\n")));
     // Best effort; the file is a cache and is rebuilt by playing.
-    let _ = std::fs::write(yields_path(), body);
+    if let Err(e) = desert_core::ini::write_atomically(&yields_path(), &body) {
+        crate::log!("[yield] cache write failed: {e}");
+    }
 }
 
 pub(crate) fn tid_now() -> u32 {
@@ -283,6 +304,15 @@ pub(crate) fn beep() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yield_hints_require_the_same_archive_and_cache_version() {
+        let header = "# desert-tooling yields v4 1234";
+        let text = format!("{header}\r\n12=757002,31\n13=0,25\n14=1,0\nbad");
+        assert_eq!(cached_yields(&text, header), Some(vec![(12, 757002, 31)]));
+        assert_eq!(cached_yields(&text, "# desert-tooling yields v4 5678"), None);
+        assert_eq!(cached_yields("# desert-tooling yields v2\n12=757002,31", header), None);
+    }
 
     /// The bytes the enqueue hook checks before patching are the head of the
     /// signature that found the function, with no wildcard among them: the

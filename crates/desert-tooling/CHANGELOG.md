@@ -9,7 +9,98 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
-## [0.17.0] - 2026-11-29
+## [0.19.2] - 2026-12-13
+
+Steam build **27311695**, desert-core 0.16.2 and desert-harvest 0.12.2.
+
+- Retired the standalone Desert Gatherer pack. Unmount it and disable
+  DMM's built-in gathering multiplier before using Desert Tooling. DMM's
+  ASI tab still works for installing the plugin.
+- Added all three Tumbleweed variants to Foraging. Enable **Auto gather**
+  and **Foraging** for automatic pickup. The Foraging multiplier controls
+  the yield. Full-bag checks respect the 50-item stack limit.
+- The player confirmed the plugin works in game on Steam build **27311695**.
+  The automated checks cover all 300 gathering records, including the six
+  Freshwater Clam and Tumbleweed variants.
+
+## [0.19.1] - 2026-12-13
+
+Steam build **27311695**, desert-core 0.16.1 and desert-harvest 0.12.1.
+
+- Added all three Freshwater Clam variants to Foraging. The Foraging rate
+  scales the quantity. Enable Auto gather and Foraging to collect them.
+  Full-bag checks respect the 100-item stack limit.
+
+## [0.19.0] - 2026-12-13
+
+Steam build **27311695**, desert-core 0.16.0 and desert-dispatch 0.7.0.
+
+- Added Dispatch `MaterialReduction` (0–99%, default 0%). Lowers required
+  camp food, timber, stone and weapons, rounding up to whole units. Camp
+  Funds stay unchanged. Works independently of speed, workers, skills and
+  rewards. Costs recalculate from the original amounts on each change.
+- Tested offline against all 939 missions. The player confirmed the material
+  slider in game at 47% on build 27311695.
+
+## [0.18.0] - 2026-12-13
+
+Steam build **27311695**, desert-harvest 0.12.0.
+
+- Added the independent Harvest `GroundItems` slider (1–100×, default 1×).
+  Eligible loose food and materials scale on pickup, up to one normal stack.
+  Items carrying an inventory ID, gear, currency and quest items stay unchanged.
+  Confirmed in game at 10× on build 27311695.
+
+## [0.17.2] - 2026-12-11
+
+Steam build **27311695**. Test build with desert-core 0.15.2 and desert-harvest 0.11.1.
+Reached the menu on 2026-12-11. The log confirmed 197 gather records patched, 939 missions
+read and 324 drop rows remembered. In a loaded save on 2026-12-12, the player verified
+gathering yields, Dispatch speed and rewards, automatic catches and flower pickups.
+The retry pause, inventory recheck and paired write recovery were tested offline.
+
+- Recognize all 141 lazy table accessors and distinguish whole-table reads in the tools.
+- Decode the revised condition IDs and random-box conditions. Regenerate reward row
+  indices and preserve all 1,194 quest item keys across the new storage folders.
+- Restore player coordinates, auto-loot and auto-gather on builds without actor
+  type names. Verify the client, actor components and event builders independently.
+  Coordinates keep updating if pickup checks fail.
+- Remove the **Unarmed nodes** checkbox. Each gathering category now includes
+  nodes without an interaction prompt. Old `GatherUnarmed` values are ignored.
+- Keep auto-gather running when a pickup gets stuck. After three attempts,
+  auto-gather and F9 skip that individual target for 30 seconds. Only sent
+  events count. A matching catch grant stops retries while the actor lingers.
+- Clear ownership refusals when the actor disappears, its ID is reused or
+  the world changes. Retry an inconclusive ownership check after 30 seconds.
+- Recheck mission and step arrays and the planned field value before each
+  live Dispatch edit. Skip further edits to the mission on a mismatch.
+- Format gathering edit details only when the hook logs them.
+- Read item grants from the existing HUD notification callback on 27311695.
+  Learn a yield only for a matching output after a gather request. The
+  executable and replay checks passed offline. Live quantities remain unverified.
+- Recheck inventory before sending. Stop above capacity and enforce item
+  limits on existing stacks when full. Scope learned yields to the game build.
+- Verify paired harvest and dispatch amounts after writing. If the second
+  write fails, restore the first when the same record still holds our change.
+
+## [0.17.1] - 2026-11-30
+
+Game build **27031466** (the Steam update of 2026-11-30). Re-targeted offline and launched once on
+2026-11-30, **to the main menu only**: every hook, signature and table slot resolved, the yield
+multipliers patched the gathering table as the game loaded it, and dispatch read every mission and
+reward row correctly. Nothing that needs the world (looting, gathering, catches) has run yet. A PATCH with no change in behaviour: the plugin finds everything by content, and
+on this build everything it looks for is still there. All 13 code signatures hit once (12 of them
+0xF0 to 0x110 lower than on 26949954, `item_log` unmoved), the table accessor chain is unchanged
+(139 getters, 139 accessors, the same manager layout and stream fill, the `gimmickinfo` loader
+still at `+0x3E7730`), and the gathering, dispatch and drop tables the plugin edits
+(`gimmickinfo`, `factionnode`, `dropsetinfo`) are byte-identical to 26949954's. Only four data
+tables changed (`characterinfo`, `gimmickgroupinfo`, `iteminfo`, `stringinfo`), and none of the
+tables generated from them gained, lost or reclassified a row. 0.17.0 runs on this build as it is;
+this release only says so. `docs/findings/2026-11-30-build-27031466-retarget.md` is the record.
+
+### Changed
+
+- **Supported game build 27031466**, up from 26949954. Nothing to change in your ini.
 
 Game build **26949954** (the Steam update of 2026-11-28). **Seen in game 2026-11-29, on its
 second launch**: everything below was first checked offline against the new exe and the new

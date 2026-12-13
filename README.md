@@ -3,9 +3,8 @@
 # Crimson Desert mods
 
 Cargo workspace for my [Crimson Desert
-Enhanced](https://store.steampowered.com/) mods (Steam build 26949954, seen
-working in game 2026-11-29; the dispatch settings have not been tried on this
-build yet). They
+Enhanced](https://store.steampowered.com/) mods. The player confirmed the
+plugin works in game on Steam build **27311695** on 2026-12-13. The mods
 load as one `.asi` plugin through [Ultimate ASI
 Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) (`winmm.dll` in the
 game's `bin64`).
@@ -28,7 +27,7 @@ game's `bin64`).
 
 | Mod | Version | What it does |
 | --- | --- | --- |
-| [desert-tooling](crates/desert-tooling) | 0.17.0 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
+| [desert-tooling](crates/desert-tooling) | 0.19.2 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
 
 One `DesertTooling.asi`, one `DesertTooling.ini`, one `DesertTooling.log`. It
 carries three subsystems, each with its own section in that ini and its own tag
@@ -37,8 +36,8 @@ on every log line:
 - **Harvest** (`[Harvest]`, `[harvest]`): auto-loot for gathering nodes and the
   gathering yield multipliers.
 - **Overlay** (`[Overlay]`, `[overlay]`): the in-game settings menu, `Insert`.
-- **Dispatch** (`[Dispatch]`, `[dispatch]`): faster dispatch missions, bigger
-  mission rewards, a dump of both into the log, and a read-only buff/stat
+- **Dispatch** (`[Dispatch]`, `[dispatch]`): lower material costs, faster missions,
+  bigger rewards, a dump of both into the log, and a read-only buff/stat
   census (`[buffs]`).
 
 They live in [`crates/desert-harvest/`](crates/desert-harvest),
@@ -46,19 +45,21 @@ They live in [`crates/desert-harvest/`](crates/desert-harvest),
 [`crates/desert-dispatch/`](crates/desert-dispatch), which are internal libraries now: they build no `.asi`, are never tagged and
 are never released on their own. Also here: [`crates/desert-core/`](crates/desert-core), the
 shared plumbing they all link (logging, safe memory reads, hooks, PE/pattern
-scanning), and [`desert-gatherer-dmm/`](desert-gatherer-dmm), the older
-offset-patch version of the gathering multiplier for people on Definitive Mod
-Manager without an ASI loader. Never mount it alongside the plugin.
+scanning).
 
 ## Install
 
 Grab the zip from the latest release, or build it yourself, then copy
 `DesertTooling.asi` and `DesertTooling.ini` into the game's `bin64`.
 
-- **Desert Tooling**: [desert-tooling-v0.17.0](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.17.0)
-- **Desert Gatherer (DMM pack)**: [desert-gatherer-dmm-v1.8](https://github.com/KiefBC/desert-modding/releases/tag/desert-gatherer-dmm-v1.8)
+- **Desert Tooling**: [desert-tooling-v0.19.2](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.19.2)
 
 Older versions are on the [releases page](https://github.com/KiefBC/desert-modding/releases).
+
+**Moving from the retired Desert Gatherer pack?** Unmount the pack and
+disable Definitive Mod Manager's built-in gathering multiplier before using
+Desert Tooling. You can still install the plugin through DMM's ASI tab.
+Set your gathering rates in the plugin's Harvest menu.
 
 **Upgrading from 0.9 or earlier:** nothing to do. `[Looter]` and `[Gatherer]`
 became one `[Harvest]` section in 0.10.0, and your `DesertTooling.ini` is
@@ -118,12 +119,23 @@ nix develop
 cargo build --release
 ```
 
-Outputs `desert_tooling.dll` under `target/x86_64-pc-windows-gnu/release/`,
-the only cdylib in the workspace. The game loads it as `DesertTooling.asi`;
-`just install` copies it into `bin64` under that name, and `just dist` packs it
-into the release zip.
+The workspace builds two DLLs under `target/x86_64-pc-windows-gnu/release/`.
+Only `desert_tooling.dll` ships. `just install` copies it to `bin64` as
+`DesertTooling.asi`, and `just dist` packages that plugin. The separate
+`desert_pazdump.dll` is a developer diagnostic with its own entry point.
+Leave it out of game installations.
 
-The `justfile` wraps the common tasks; run `just` to list them.
+### Test without restarting the game
+
+Run `just replay` after pickup changes. It runs the Windows pickup code in a
+test process, checks the 23 recorded pickup payloads and simulates inventory,
+catch, retry and world changes. It needs no installed game.
+
+Run `just verify` for the replay, the Linux and Windows plugin tests and
+read-only checks against the installed executable and extracted tables. Both
+commands work while the game is running. Neither installs a plugin or loads
+a save. The [testing guide](docs/src/dev/build-and-test.md) explains when
+a live check adds evidence.
 
 ## Rules the plugin follows
 

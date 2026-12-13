@@ -31,7 +31,7 @@ use super::table::{Detector, Table};
 pub const EXPECT_LISTS: usize = 581;
 pub const EXPECT_BLOCKS: u64 = 904;
 pub const EXPECT_ITEMS: usize = 220;
-pub const EXPECT_RECORDS: usize = 14218;
+pub const EXPECT_RECORDS: usize = 14222;
 // The same three for the loose walk, plus what must stay true *between* the two
 // populations: every shipped list is also a loose list, and the extras are
 // exactly the blocks with a nonzero entry key. Build 25246367 was 589 / 1038;
@@ -70,9 +70,9 @@ pub const EXPECT_SHARED_IDS: &[u64] = &[1, 53, 75001, 1001597, 1001957];
 /// 1393). 26949954 moved both: the records lost their names and gained an
 /// index, and every interaction override lost a `u32`.
 pub const ANCHORS: &[(usize, &str, usize)] = &[
-    (9776432, "firewood_0001", 1723),
-    (3264834, "gimmick_well_0001_parts01", 702),
-    (777340, "Background_Breakable_66", 1310),
+    (9770164, "firewood_0001", 1723),
+    (3264226, "gimmick_well_0001_parts01", 702),
+    (776628, "Background_Breakable_66", 1310),
 ];
 
 /// Item id -> the inferred name the doc confirmed by two agreeing records each.

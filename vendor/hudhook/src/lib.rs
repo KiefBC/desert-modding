@@ -328,7 +328,7 @@ pub trait ImguiRenderLoop {
 pub trait Hooks {
     /// Construct a boxed instance of the implementor, storing the provided
     /// render loop where appropriate.
-    fn from_render_loop<T>(t: T) -> Box<Self>
+    fn from_render_loop<T>(t: T) -> Result<Box<Self>, MH_STATUS>
     where
         Self: Sized,
         T: ImguiRenderLoop + Send + Sync + 'static;
@@ -345,7 +345,7 @@ pub trait Hooks {
 }
 
 /// Holds all the activated hooks and manages their lifetime.
-pub struct Hudhook(Vec<Box<dyn Hooks>>);
+pub struct Hudhook(Vec<Box<dyn Hooks>>, Option<MH_STATUS>);
 unsafe impl Send for Hudhook {}
 unsafe impl Sync for Hudhook {}
 
@@ -362,11 +362,10 @@ impl Hudhook {
             MH_STATUS::MH_ERROR_ALREADY_INITIALIZED => {
                 warn!("Minhook already initialized");
             },
-            status @ MH_STATUS::MH_ERROR_MEMORY_ALLOC => panic!("MH_Initialize: {status:?}"),
-            _ => unreachable!(),
+            status => return Hudhook(Vec::new(), Some(status)),
         }
 
-        Hudhook(Vec::new())
+        Hudhook(Vec::new(), None)
     }
 
     /// Return an iterator of all the activated raw hooks.
@@ -376,13 +375,21 @@ impl Hudhook {
 
     /// Apply the hooks.
     pub fn apply(self) -> Result<(), MH_STATUS> {
-        // Queue enabling all the hooks.
-        for hook in self.hooks() {
-            unsafe { hook.queue_enable()? };
+        if let Some(error) = self.1 { return Err(error); }
+        // SAFETY: all trampolines have been published before enabling. If
+        // activation was partial, disable the batch but keep trampolines
+        // allocated for callbacks that may already be in flight.
+        let result = unsafe {
+            self.hooks().into_iter().try_for_each(|h| h.queue_enable())
+                .and_then(|_| MH_ApplyQueued().ok_context("MH_ApplyQueued"))
+        };
+        if let Err(error) = result {
+            unsafe {
+                for hook in self.hooks() { let _ = hook.queue_disable(); }
+                let _ = MH_ApplyQueued().ok_context("rolling back hook activation");
+            }
+            return Err(error);
         }
-
-        // Apply the queue of enable actions.
-        unsafe { MH_ApplyQueued().ok_context("MH_ApplyQueued")? };
 
         unsafe { HUDHOOK.set(self).ok() };
 
@@ -453,13 +460,18 @@ impl HudhookBuilder {
         mut self,
         render_loop: impl ImguiRenderLoop + Send + Sync + 'static,
     ) -> Self {
-        self.0 .0.push(T::from_render_loop(render_loop));
+        if self.0 .1.is_none() {
+            match T::from_render_loop(render_loop) {
+                Ok(hooks) => self.0 .0.push(hooks),
+                Err(status) => self.0 .1 = Some(status),
+            }
+        }
         self
     }
 
     /// Save the DLL instance (for the [`eject`] method).
     pub fn with_hmodule(self, module: HINSTANCE) -> Self {
-        unsafe { MODULE.set(module).unwrap() };
+        let _ = unsafe { MODULE.set(module) };
         self
     }
 

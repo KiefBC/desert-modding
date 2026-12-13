@@ -10,7 +10,7 @@
 use crate::gatherer::config::{self, Config};
 use crate::gatherer::{dump, hook};
 use crate::gimmick;
-use crate::module::MainModule;
+use crate::module::ScanImage;
 use crate::{log, safe};
 
 /// Seconds between two counter summaries in the log, and only when a
@@ -79,27 +79,26 @@ pub(crate) fn write_pending_dump() {
 /// Betting on an encoding is exactly what this project does not do - the old
 /// single-encoding scan reached 111 of the 149 tables and that was a bug worth
 /// fixing - so it is a bet with a fallback. A build that emitted this accessor
-/// as a `mov r8` instead costs one extra scan and one line in the log, not a
-/// vanilla session, and the line is what says the assumption stopped holding.
+/// as a `mov r8` instead reuses the full scan with Dispatch and logs the fallback.
 ///
 /// The stream layout comes off the same sites, so it costs no second scan:
 /// the accessor that names `gimmickinfo` is also the code that fills the
 /// stream the hook reads ([`gimmick::AccessorSites::stream_fill`]).
-fn resolve_loader(module: &MainModule) -> Option<(usize, Result<gimmick::StreamFill, String>)> {
+fn resolve_loader(module: &ScanImage) -> Option<(usize, Result<gimmick::StreamFill, String>)> {
     let img = module.bytes();
-    let found = |sites: gimmick::AccessorSites| {
+    let found = |sites: &gimmick::AccessorSites| {
         sites
             .record_loader(img, module.base, gimmick::GIMMICK_TABLE)
             .map(|t| (t, sites.stream_fill(img, gimmick::GIMMICK_TABLE)))
     };
-    match gimmick::AccessorSites::scan(img, None).and_then(found) {
+    match module.direct_accessors().and_then(found) {
         Ok(r) => return Some(r),
         Err(e) => crate::log!(
             "[gimmick] the record loader is not reachable through the lea encoding ({e}); \
              searching both"
         ),
     }
-    match gimmick::AccessorSites::scan(img, Some(module.base)).and_then(found) {
+    match module.all_accessors().and_then(found) {
         Ok(r) => Some(r),
         Err(e) => {
             crate::log!("[gimmick] record loader NOT found: {e}; yields stay vanilla");
@@ -111,7 +110,7 @@ fn resolve_loader(module: &MainModule) -> Option<(usize, Result<gimmick::StreamF
 /// Find the loader, check its prologue really is the `LOADER_STOLEN` bytes
 /// we are about to overwrite, and patch it. A refusal here is a plugin that does
 /// nothing; a wrong patch is a crash, so every doubt means refusing.
-pub(crate) fn install_loader_hook(module: &MainModule) -> bool {
+pub(crate) fn install_loader_hook(module: &ScanImage) -> bool {
     let Some((target, stream)) = resolve_loader(module) else {
         return false;
     };

@@ -1,6 +1,6 @@
 [package]
 name = "desert-tooling"
-version = "0.17.0"
+version = "0.19.2"
 description = "Desert Tooling - Crimson Desert auto-loot, gathering yields and in-game menu (ASI plugin)"
 edition.workspace = true
 license.workspace = true
@@ -10,8 +10,7 @@ workspace = true
 
 [lib]
 name = "desert_tooling"
-# The workspace's only cdylib, and the only thing with a DllMain: this is what
-# ships, as DesertTooling.asi. The three subsystems are rlibs linked in here.
+# The shipped cdylib, installed as DesertTooling.asi.
 crate-type = ["cdylib"]
 
 [dependencies]

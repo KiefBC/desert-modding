@@ -12,14 +12,14 @@ Auto-loot and the yield multipliers in one section. It used to be two, `[Looter]
 |---|---|---|---|---|
 | `Enabled` | 1 | 0/1 | Harvest | master switch; 0 = no gathering, no hotkeys, vanilla yields (anything already multiplied is put back). Every hook stays installed |
 | `AutoGather` | 0 | 0/1 | Harvest | automatic gathering on from the start (F10 flips it). 0 with the multipliers set is "multipliers without auto-loot" |
-| `GatherForaging` | 1 | 0/1 | Harvest | plants, fruit, berries, mushrooms, crops; never the water well |
+| `GatherForaging` | 1 | 0/1 | Harvest | plants, fruit, berries, mushrooms, crops, clams and tumbleweed. The water well requires manual pickup. |
 | `GatherLogging` | 1 | 0/1 | Harvest | firewood cut from felled trees |
 | `GatherMining` | 1 | 0/1 | Harvest | the `collect_mine` family: rocks, veins, stalactites |
 | `GatherOre` | 1 | 0/1 | Harvest | the `collect_ore` family: ore deposits and sulfur stone |
 | `GatherMoney` | 0 | 0/1 | Harvest | also pick up coin props lying in the world (untested in game); the amount is the `Money` multiplier below |
+| `GroundItems` | 1 | 1..100 | Harvest | scale fresh loose food, herbs and materials on manual or automatic pickup, up to one normal stack. Skips gear, money, quest items and items carrying an inventory ID. |
 | `GatherItems` | 1 | 0/1 | Harvest | also pick up basic items on the ground (`item_basic_*`) |
 | `GatherGear` | 0 | 0/1 | Harvest | also pick up dropped weapons and armour |
-| `GatherUnarmed` | 1 | 0/1 | Harvest | also target nodes the game has not armed with interaction data |
 | `GatherBugs` | 1 | 0/1 | Harvest | catch insects within `GatherRange` |
 | `GatherFish` | 1 | 0/1 | Harvest | catch fish within `GatherRange` by hand |
 | `GatherCritters` | 1 | 0/1 | Harvest | catch critters (small lizards, small birds, rats, frogs, toads) within `GatherRange`; never ducks or raccoons |
@@ -33,9 +33,9 @@ Auto-loot and the yield multipliers in one section. It used to be two, `[Looter]
 | `ScanRange` | 40 | 1..200 | Harvest | survey radius in game metres |
 | `GatherRange` | 6 | 1..50 | Harvest | the gather key and auto mode pick the nearest node within this many metres |
 | `GatherInterval` | 500 | 100..60000 | Harvest | milliseconds between two automatic sends |
-| `NodeCooldown` | 8000 | 100..60000 | Harvest | milliseconds to leave a node alone after sending for it |
-| `StackLimit` | 999 | 10..1000000 | Harvest | with a full bag, still gather onto a stack unless it would pass this |
-| `Foraging` | 1 | 1..100 | Harvest | yield of plants, fruit, berries, mushrooms, crops, and the water well |
+| `NodeCooldown` | 8000 | 100..60000 | Harvest | milliseconds between attempts on one target. After three failed attempts, skip that target for 30 seconds |
+| `StackLimit` | 999 | 10..1000000 | Harvest | with a full bag, every possible drop must fit an existing stack under both this ceiling and the item limit |
+| `Foraging` | 1 | 1..100 | Harvest | yield of plants, fruit, berries, mushrooms, crops, clams, tumbleweed and the water well |
 | `Logging` | 1 | 1..100 | Harvest | yield of firewood |
 | `Mining` | 1 | 1..100 | Harvest | yield of the `collect_mine` family |
 | `Ore` | 1 | 1..100 | Harvest | yield of the `collect_ore` family |
@@ -80,6 +80,7 @@ The menu notes on this section: `Theme` changes live; everything else here is re
 |---|---|---|---|---|
 | `Enabled` | 1 | 0/1 | Dispatch | master switch. 0 = the two loader hooks stay installed but return at once, so records load vanilla, and the loaded ones this session changed are put back; back to 1, it applies to every record loaded afterwards. Live either way (through 26636972, off before launch meant nothing was read for the session) |
 | `Speed` | 1 | 1..100 | Dispatch | divide every mission's duration by this; never below 6 in-game minutes, about half a real minute |
+| `MaterialReduction` | 0 | 0..99 | Dispatch | percentage off camp food, timber, stone and weapons. Remaining amounts round up. Camp Funds stay unchanged. |
 | `NoSkillRequirement` | 0 | 0/1 | Dispatch | clear the skill a mission demands of a worker |
 | `AnyOperatorCount` | 0 | 0/1 | Dispatch | let every mission start with a single worker |
 | `Rewards` | 1 | 1..100 | Dispatch | multiply how much of each item a mission pays |
@@ -93,4 +94,4 @@ The menu notes on this section: `Theme` changes live; everything else here is re
 
 ## Multipliers at 1 are vanilla
 
-Every multiplier ships at 1, which is vanilla: the yield multipliers, `Pouches`, `Breakables` and `Hunting` under `[Harvest]`, and `Speed` and `Rewards` under `[Dispatch]`. Deleting `DesertTooling.ini` makes the plugin write a fresh one at every default on the next launch, which turns all of them off.
+Every multiplier ships at 1, which is vanilla: the yield multipliers, `Pouches`, `Breakables`, `GroundItems` and `Hunting` under `[Harvest]`, and `Speed` and `Rewards` under `[Dispatch]`. Deleting `DesertTooling.ini` makes the plugin write a fresh one at every default on the next launch, which turns all of them off.

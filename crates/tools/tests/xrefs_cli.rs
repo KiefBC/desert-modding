@@ -24,10 +24,11 @@ use std::process::{Command, Output};
 /// (`NEITHER` is the same function, 0xc50 on) with the same counts, and so
 /// did 26636972 (the three functions confirmed by their signatures and by
 /// `dis`; the literal by its bytes; `NEITHER` re-picked, see below), and so
-/// did 26949954, with the same counts and `NEITHER` re-picked again.
-const CODE_XREFS: &str = "1a36070"; // `get_pos`: six calls, no cells (26636972: 199f370, 26480954: 19399b0, 26423880: 1938d70, 26361232: 19375c0, 26356046: 1937610, 25477059: 17fa220)
-const MANY_XREFS: &str = "16e81b0"; // `alloc_event`, hot: 68 calls (26636972: 165d9c0, 26480954: 161ccb0, 26423880: 161c490, 26361232: 161af80, 26356046: 161afd0, 25477059: 1439060, 65)
-const ONE_XREF: &str = "3d385d0"; // `area_sweep`, reached exactly once (26636972: 3bd3fa0, 26480954: 3b5a4a0, 26423880: 3b596f0, 26361232: 3b53c90, 26356046: 3b53d60, 25477059: 387bda0)
+/// did 26949954, with the same counts and `NEITHER` re-picked again, and so
+/// did 27031466 (the three functions 0xF0..0x110 lower, the literal 8 higher).
+const CODE_XREFS: &str = "1a62b40"; // `get_pos`: six calls, no cells (26949954: 1a36070, 26636972: 199f370, 26480954: 19399b0, 26423880: 1938d70, 26361232: 19375c0, 26356046: 1937610, 25477059: 17fa220)
+const MANY_XREFS: &str = "17137b0"; // `alloc_event`, hot: 68 calls (26949954: 16e81b0, 26636972: 165d9c0, 26480954: 161ccb0, 26423880: 161c490, 26361232: 161af80, 26356046: 161afd0, 25477059: 1439060, 65)
+const ONE_XREF: &str = "3d63620"; // `area_sweep`, reached exactly once (26949954: 3d385d0, 26636972: 3bd3fa0, 26480954: 3b5a4a0, 26423880: 3b596f0, 26361232: 3b53c90, 26356046: 3b53d60, 25477059: 387bda0)
 /// A real function with neither. 25477059 used 2affbf0, 26345091 2af99b0, 26356046 2af9ce0
 /// (mid-instruction on 26361232, so the pin follows the function), 26361232
 /// 2af9c90, 26423880 2aff360, 26480954 2afffb0. This one is a `.pdata`
@@ -40,10 +41,12 @@ const ONE_XREF: &str = "3d385d0"; // `area_sweep`, reached exactly once (2663697
 /// builds it was one of four to seven such starts in 0x2A00000..0x2C00000.
 /// On 26949954 (2b64120 on 26636972) it is the first of the four such starts
 /// in 0x2C00000..0x2E00000 with that prologue that no rel32, RIP-relative
-/// operand or pointer cell reaches (2c94eb0, 2c94fc0, 2c96920, 2c96a60).
-const NEITHER: &str = "2c94eb0";
-/// `SetAdditionalCollectDropRate`, the short-name literal (26636972: 5BDC030, 26480954: 5B5FE28, 26423880: 5B5DD88, 26361232: 5B58050, 25477059: 57AFC28).
-const POINTER_ONLY: &str = "5D6DE48";
+/// operand or pointer cell reaches (2c94eb0, 2c94fc0, 2c96920, 2c96a60). On
+/// 27031466 the same function is at 2c94dc0, 0xF0 lower, behind int3 padding
+/// with the same prologue, and `--selfcheck` agrees it has no reference.
+const NEITHER: &str = "2cb2880";
+/// `SetAdditionalCollectDropRate`, the short-name literal (26949954: 5D6DE48, 26636972: 5BDC030, 26480954: 5B5FE28, 26423880: 5B5DD88, 26361232: 5B58050, 25477059: 57AFC28).
+const POINTER_ONLY: &str = "5DA8558";
 
 fn exe() -> PathBuf {
     match std::env::var_os("EXE") {
@@ -65,7 +68,7 @@ fn stdout(args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// Every known answer on build 26949954, in ONE test.
+/// Every known answer on build 27311695, in ONE test.
 ///
 /// Deliberately not six tests: each run holds the 385 MB image, and six of them
 /// in parallel is enough to take this machine into ENOMEM while anything else
@@ -81,10 +84,11 @@ fn the_known_answers_on_this_build() {
     // The caller at get_pos-0x117 on 25246367 (+0x1764309) and 25477059
     // (+0x17FA109) is at get_pos-0x140 on 26356046 (+0x19374D0) and on
     // 26361232 (+0x1937480), on 26423880 (+0x1938C30), on 26480954
-    // (+0x1939870), on 26636972 (+0x199F230), and on 26949954, +0x1A35F30.
-    assert!(s.contains("6 code reference(s) and 0 pointer cell(s) to +0x1A36070"), "{s}");
+    // (+0x1939870), on 26636972 (+0x199F230), on 26949954 (+0x1A35F30), and
+    // on 27031466, +0x1A35E20. On 27311695 it is +0x1A62A00.
+    assert!(s.contains("6 code reference(s) and 0 pointer cell(s) to +0x1A62B40"), "{s}");
     assert_eq!(s.lines().filter(|l| l.starts_with("call ")).count(), 6);
-    assert!(s.contains("call           at +0x1A35F30"), "{s}");
+    assert!(s.contains("call           at +0x1A62A00"), "{s}");
 
     // The rest of the spread: many, exactly one, and none at all.
     assert!(stdout(&[MANY_XREFS]).contains("68 code reference(s) and 0 pointer cell(s)"));
@@ -94,13 +98,14 @@ fn the_known_answers_on_this_build() {
     // summary line is always printed, because "nothing" is an answer.
     assert_eq!(
         stdout(&[NEITHER]),
-        "0 code reference(s) and 0 pointer cell(s) to +0x2C94EB0\n"
+        "0 code reference(s) and 0 pointer cell(s) to +0x2CB2880\n"
     );
 
     // `SetAdditionalCollectDropRate`, the worked example in crates/tools/README.md.
     // A scanner that reported only code references would print two coincidental
     // `lea`s into the middle of a string and nothing that identifies the
-    // address at all. The pointer cell is the whole answer. Build 26949954; on
+    // address at all. The pointer cell is the whole answer. Build 27311695; on
+    // 26949954 the literal was +0x5D6DE48 with its cell at +0x5F45570; on
     // 26636972 the literal was +0x5BDC030 with its cell at +0x5DB15B8; on
     // 26480954 the literal was +0x5B5FE28 with its cell at +0x5D358A8; on
     // 26423880 the literal was +0x5B5DD88 with its cell at +0x5D34398; on
@@ -109,10 +114,10 @@ fn the_known_answers_on_this_build() {
     // 25246367 +0x5861BF8 holding VA 0x14569C7C0.
     let s = stdout(&[POINTER_ONLY]);
     assert!(
-        s.contains("ptr cell       at +0x5F45570  (holds VA 0x145D6DE48)"),
+        s.contains("ptr cell       at +0x5F49D80  (holds VA 0x145DA8558)"),
         "the pointer cell is gone:\n{s}"
     );
-    assert!(s.contains("2 code reference(s) and 1 pointer cell(s) to +0x5D6DE48"), "{s}");
+    assert!(s.contains("2 code reference(s) and 1 pointer cell(s) to +0x5DA8558"), "{s}");
 
     // An explicit exe path is accepted, and a flag is never mistaken for one:
     // `xrefs <rva> --selfcheck` must not try to open a file called

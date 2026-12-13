@@ -27,11 +27,6 @@ fn fixture(root: &Path) {
         "# Changelog\n\nSome preamble that mentions ## [0.6.0] mid-line.\n\n\
          ## [0.6.0] - 2026-09-13\n\n### Added\n\n- a thing\n\n## [0.5.0] - 2026-09-01\n\n- an older thing\n",
     );
-    write("desert-gatherer-dmm/dmm_pack.json", "{\n  \"version\": \"1.1\"\n}\n");
-    write(
-        "desert-gatherer-dmm/README.md",
-        "# The pack\n\n## Installation\n\nUnzip it.\n\n## What Version\n\nBuilt against build 25116796.\n\n## Verified coverage\n\n- lots\n",
-    );
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
@@ -59,10 +54,6 @@ fn the_title_and_the_package_name_are_what_the_workflow_asks_for() {
     assert_eq!(stdout(&out), "desert-tooling\n");
     let out = run(dir.path(), &["desert-tooling-v0.6.0", "--title"]);
     assert_eq!(stdout(&out), "Desert Tooling 0.6.0\n");
-    let out = run(dir.path(), &["desert-gatherer-dmm-v1.1", "--package"]);
-    assert_eq!(stdout(&out), "desert-gatherer-dmm\n");
-    let out = run(dir.path(), &["desert-gatherer-dmm-v1.1", "--title"]);
-    assert_eq!(stdout(&out), "Desert Gatherer DMM pack 1.1\n");
 }
 
 #[test]
@@ -74,10 +65,6 @@ fn the_changelog_entry_stops_at_the_next_heading() {
     // Nothing from 0.5.0, and nothing from the preamble: the heading match is
     // anchored, so a `## [0.6.0]` inside a sentence does not open the section.
     assert_eq!(stdout(&out), "### Added\n\n- a thing\n");
-
-    // The pack keeps its history in one standing README section instead.
-    let out = run(dir.path(), &["desert-gatherer-dmm-v1.1", "--changelog"]);
-    assert_eq!(stdout(&out), "Built against build 25116796.\n");
 }
 
 #[test]
@@ -104,8 +91,7 @@ fn the_release_body_is_the_entry_then_the_files_then_the_sums() {
     assert_eq!(
         stdout(&out),
         "### Added\n\n- a thing\n\n## Files\n\n\
-         Desert Tooling 0.6.0 only, built from the tagged commit. The other packages in this \
-         repository are versioned separately and each has its own tag and its own releases.\n"
+         Desert Tooling 0.6.0 built from the tagged commit.\n"
     );
 
     let sums = dir.path().join("SHA256SUMS");
@@ -127,10 +113,6 @@ fn a_tag_that_disagrees_with_the_source_is_refused() {
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("tag desert-tooling-v0.9.9 says 0.9.9, but the source says 0.6.0"));
     assert!(stderr(&out).contains("never release the mismatch"));
-
-    let out = run(dir.path(), &["desert-gatherer-dmm-v9.9", "--title"]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("but the source says 1.1"));
 }
 
 #[test]
@@ -156,11 +138,11 @@ fn an_empty_section_is_refused_too() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());
     std::fs::write(
-        dir.path().join("desert-gatherer-dmm/README.md"),
-        "# The pack\n\n## What Version\n\n## Verified coverage\n\n- lots\n",
+        dir.path().join("crates/desert-tooling/CHANGELOG.md"),
+        "# Changelog\n\n## [0.6.0]\n\n## [0.5.0]\n\n- older\n",
     )
     .unwrap();
-    let out = run(dir.path(), &["desert-gatherer-dmm-v1.1"]);
+    let out = run(dir.path(), &["desert-tooling-v0.6.0"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("empty section under"), "{}", stderr(&out));
 }
@@ -169,11 +151,11 @@ fn an_empty_section_is_refused_too() {
 fn a_tag_naming_no_package_lists_the_ones_that_exist() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());
-    for tag in ["v1.0.0", "desert-looter-v0.1.2", "desert-tooling-v0.6", "desert-gatherer-dmm-v1.1.0"] {
+    for tag in ["v1.0.0", "desert-looter-v0.1.2", "desert-tooling-v0.6", "desert-gatherer-dmm-v1.8"] {
         let out = run(dir.path(), &[tag]);
         assert_eq!(out.status.code(), Some(1), "{tag}");
         assert!(
-            stderr(&out).contains("is not one of desert-tooling-v<version>, desert-gatherer-dmm-v<version>"),
+            stderr(&out).contains("must match desert-tooling-v<version>"),
             "{tag}: {}",
             stderr(&out)
         );
@@ -186,7 +168,7 @@ fn the_tree_is_found_from_any_working_directory() {
     // wherever they are; both must read the same sources of truth.
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());
-    let deep = dir.path().join("desert-gatherer-dmm");
+    let deep = dir.path().join("crates/desert-tooling");
     for cwd in [dir.path(), &deep] {
         let out = run(cwd, &["desert-tooling-v0.6.0", "--title"]);
         assert_eq!(stdout(&out), "Desert Tooling 0.6.0\n", "cwd {}", cwd.display());

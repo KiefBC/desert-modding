@@ -13,9 +13,7 @@
 //!
 //!   1. a table row whose first cell names a crate -> the cell holding a bare
 //!      version number is set to that crate's version
-//!   2. any `<crate>-v<version>` string anywhere -> the crate's version, and
-//!      any `desert-gatherer-dmm-v<x.y>` string -> the DMM pack's version from
-//!      `dmm_pack.json` (digits only, so a `<x.y>` placeholder is left alone)
+//!   2. any `<crate>-v<version>` string anywhere -> the crate version
 //!
 //! and in the shipping crate's own `README.md`, additionally:
 //!
@@ -26,14 +24,6 @@
 //! internal libraries linked into it - versioned for their own sake, never
 //! tagged, no README of their own - so they are in `CRATES` (their numbers
 //! still appear in the docs' tables) but not in `SHIPPING`.
-//!
-//! The DMM pack is not a crate and has its own source of truth,
-//! `dmm_pack.json`, which `release-notes` reads for the
-//! `desert-gatherer-dmm-v<x.y>` tag. Its twelve module files each repeat that
-//! version twice, so:
-//!
-//!   4. every `"version": "<x.y>"` in `desert-gatherer-dmm/*.json` except the
-//!      manifest itself -> the manifest's version
 //!
 //! Finally, one thing is checked but never written, because only a human can
 //! write it: the shipping crate's `CHANGELOG.md` must carry a `## [<version>]`
@@ -49,12 +39,6 @@
 //! `baise.toml` (the live status card on the Nexus page, which flips to
 //! "untested" when Steam's build moves past it). All three must agree, so a
 //! re-target that forgets the card fails `just check-versions`.
-//!
-//! Ported from the retired `sync-versions.py`. Its output is consumed by `just
-//! check-versions` and by both GitHub workflows, so the exit codes and every
-//! line of the drift report are reproduced exactly; only the `--help` text is
-//! new. One thing the port does NOT reproduce is the Python's newline
-//! translation - see `sync_pack_module`.
 
 use std::path::{Path, PathBuf};
 
@@ -75,23 +59,11 @@ const DOCS: [&str; 2] = ["README.md", "VERSIONING.md"];
 /// Crates that ship a plugin and carry a `**Version x.y.z**` line in their README.
 const SHIPPING: [&str; 1] = ["desert-tooling"];
 
-/// The DMM pack: a directory of JSON, versioned x.y, not a crate.
-const PACK_DIR: &str = "desert-gatherer-dmm";
-const PACK_MANIFEST: &str = "dmm_pack.json";
-/// The pack's release tag prefix: `desert-gatherer-dmm-v<x.y>`.
-const PACK_TAG: &str = "desert-gatherer-dmm";
-
 /// The baise card config, and the `[[mod]]` in it that tracks the plugin.
 const STATUS_CONFIG: &str = "baise.toml";
 const STATUS_KEY: &str = "desert-tooling";
 
 const SEMVER: &str = r"\d+\.\d+\.\d+";
-/// The pack's x.y version inside its tag. Digits only, so the `<x.y>` and
-/// `<version>` placeholders VERSIONING.md writes are never matched.
-const PACK_VERSION: &str = r"\d+\.\d+";
-/// A version *value* inside a JSON string: digits and dots, so the substitution
-/// cannot touch some future `"version": "unreleased"` by accident.
-const JSON_VERSION: &str = r"\d[\d.]*";
 
 #[derive(Parser)]
 #[command(
@@ -122,12 +94,8 @@ struct Rewrites {
     bare_version: Regex,
     /// One `<crate>-v<semver>` matcher per crate, in `CRATES` order.
     tag_refs: Vec<Regex>,
-    /// The DMM pack's `desert-gatherer-dmm-v<x.y>` tag.
-    pack_tag: Regex,
     /// The `**Version x.y.z**` line at the top of a shipping crate's README.
     version_line: Regex,
-    /// A `"version": "x.y"` value in a DMM module file.
-    json_version: Regex,
 }
 
 impl Rewrites {
@@ -138,9 +106,7 @@ impl Rewrites {
                 .iter()
                 .map(|c| Regex::new(&format!("{}-v{SEMVER}", regex::escape(c))).unwrap())
                 .collect(),
-            pack_tag: Regex::new(&format!("{}-v{PACK_VERSION}", regex::escape(PACK_TAG))).unwrap(),
             version_line: Regex::new(&format!(r"(?m)^(\*\*Version ){SEMVER}(\*\*)")).unwrap(),
-            json_version: Regex::new(&format!(r#"("version"\s*:\s*"){JSON_VERSION}(")"#)).unwrap(),
         }
     }
 }
@@ -198,7 +164,7 @@ fn retag(matched: &str, version: &str) -> String {
     format!("{}{version}", &matched[..cut])
 }
 
-fn sync(text: &str, versions: &[(&str, String)], pack: &str, re: &Rewrites) -> String {
+fn sync(text: &str, versions: &[(&str, String)], re: &Rewrites) -> String {
     let mut out = String::with_capacity(text.len());
     for raw in text.split_inclusive('\n') {
         let mut line = raw.to_string();
@@ -243,10 +209,6 @@ fn sync(text: &str, versions: &[(&str, String)], pack: &str, re: &Rewrites) -> S
                 .into_owned();
             line = replacement;
         }
-        line = re
-            .pack_tag
-            .replace_all(&line, |caps: &Captures| retag(&caps[0], pack))
-            .into_owned();
         out.push_str(&line);
     }
     out
@@ -257,53 +219,12 @@ fn sync_readme(
     text: &str,
     crate_name: &str,
     versions: &[(&str, String)],
-    pack: &str,
     re: &Rewrites,
 ) -> String {
-    let text = sync(text, versions, pack, re);
+    let text = sync(text, versions, re);
     let version = version_of(versions, crate_name);
     re.version_line
         .replacen(&text, 1, |caps: &Captures| {
-            format!("{}{version}{}", &caps[1], &caps[2])
-        })
-        .into_owned()
-}
-
-/// The DMM pack's version, from its own manifest.
-fn pack_version(root: &Path) -> Result<String> {
-    let manifest = root.join(PACK_DIR).join(PACK_MANIFEST);
-    let text = std::fs::read_to_string(&manifest)
-        .with_context(|| format!("cannot read {}", manifest.display()))?;
-    let usable = Regex::new(&format!(r"\A{JSON_VERSION}\z")).unwrap();
-    let version = serde_json::from_str::<serde_json::Value>(&text)
-        .with_context(|| format!("cannot parse {}", manifest.display()))?
-        .get("version")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    match version {
-        Some(v) if usable.is_match(&v) => Ok(v),
-        _ => fail(&format!(
-            "sync-versions: no usable version in {}",
-            manifest.display()
-        )),
-    }
-}
-
-/// Every version value in a DMM module file follows the manifest.
-///
-/// There are two per file, the module's own and the one repeated inside
-/// `modinfo`, and both are the pack's version.
-///
-/// The substitution is over the file's bytes, not over its lines, and that is
-/// deliberate: the twelve module files are CRLF in git, every other file this
-/// tool touches is LF. The Python read them through universal newlines and
-/// wrote them back with `\n`, so bumping the pack turned a two-line change per
-/// file into a 6470-line one and hid the real edit. Nothing consuming these
-/// files cares which ending they use; the review of the commit that bumps them
-/// does.
-fn sync_pack_module(text: &str, version: &str, re: &Rewrites) -> String {
-    re.json_version
-        .replace_all(text, |caps: &Captures| {
             format!("{}{version}{}", &caps[1], &caps[2])
         })
         .into_owned()
@@ -387,30 +308,11 @@ fn build_drift(root: &Path) -> Result<Vec<String>> {
     Ok(drift)
 }
 
-/// The pack's module files, in the order `sorted(PACK_DIR.glob("*.json"))` gave
-/// them, so the drift report lists them the same way it always has.
-fn pack_modules(root: &Path) -> Result<Vec<PathBuf>> {
-    let dir = root.join(PACK_DIR);
-    let mut modules: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .with_context(|| format!("cannot read {}", dir.display()))?
-        .collect::<std::io::Result<Vec<_>>>()?
-        .into_iter()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .filter(|path| path.file_name().is_some_and(|name| name != PACK_MANIFEST))
-        .collect();
-    modules.sort();
-    Ok(modules)
-}
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let root = paths::repo_root()?;
     let re = Rewrites::new();
     let versions = crate_versions(&root)?;
-    // Read before the docs loop: the docs carry the pack's tag as well as
-    // the module files carrying its version.
-    let pack = pack_version(&root)?;
     let mut stale: Vec<String> = Vec::new();
 
     let mut targets: Vec<(String, PathBuf, Option<&str>)> = DOCS
@@ -429,8 +331,8 @@ fn main() -> Result<()> {
         let before = std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read {}", path.display()))?;
         let after = match crate_name {
-            Some(c) => sync_readme(&before, c, &versions, &pack, &re),
-            None => sync(&before, &versions, &pack, &re),
+            Some(c) => sync_readme(&before, c, &versions, &re),
+            None => sync(&before, &versions, &re),
         };
         if before == after {
             continue;
@@ -442,31 +344,11 @@ fn main() -> Result<()> {
         }
     }
 
-    for path in pack_modules(&root)? {
-        let before = std::fs::read_to_string(&path)
-            .with_context(|| format!("cannot read {}", path.display()))?;
-        let after = sync_pack_module(&before, &pack, &re);
-        if before == after {
-            continue;
-        }
-        stale.push(
-            path.strip_prefix(&root)
-                .unwrap_or(&path)
-                .display()
-                .to_string(),
-        );
-        if !cli.check {
-            std::fs::write(&path, after)
-                .with_context(|| format!("cannot write {}", path.display()))?;
-        }
-    }
-
-    let mut listed = versions
+    let listed = versions
         .iter()
         .map(|(c, v)| format!("{c} {v}"))
         .collect::<Vec<_>>()
         .join(", ");
-    listed += &format!(", DMM pack {pack}");
 
     // Reported whether or not we are in --check mode: a missing entry cannot be
     // written for you, so `just sync-versions` must not exit 0 pretending it is
@@ -532,7 +414,7 @@ mod tests {
     fn table_cell_keeps_its_padding() {
         let re = Rewrites::new();
         let line = "| `desert-core` | 0.0.1    | nothing | never |\n";
-        let out = sync(line, &versions(), "1.1", &re);
+        let out = sync(line, &versions(), &re);
         assert_eq!(out, "| `desert-core` | 1.4.0    | nothing | never |\n");
     }
 
@@ -543,7 +425,7 @@ mod tests {
         // lists the harvest crate first, so its version is the one written.
         let line = "| desert-overlay + desert-harvest | 0.0.1 |\n";
         assert_eq!(
-            sync(line, &versions(), "1.1", &re),
+            sync(line, &versions(), &re),
             "| desert-overlay + desert-harvest | 1.1.0 |\n"
         );
     }
@@ -553,31 +435,8 @@ mod tests {
         let re = Rewrites::new();
         let text = "git push origin desert-tooling-v0.1.0\n";
         assert_eq!(
-            sync(text, &versions(), "1.1", &re),
+            sync(text, &versions(), &re),
             "git push origin desert-tooling-v1.0.0\n"
-        );
-    }
-
-    #[test]
-    fn a_dmm_tag_is_not_a_crate_tag() {
-        let re = Rewrites::new();
-        // The pack is versioned x.y and is not a crate: no crate's semver
-        // pattern may reach into its tag and leave `desert-gatherer-dmm-v1.2.0`
-        // behind. (It used to share a prefix with the desert-gatherer crate,
-        // now merged into desert-harvest; the tag must still pass untouched.)
-        let text = "desert-gatherer-dmm-v1.1\n";
-        assert_eq!(sync(text, &versions(), "1.1", &re), text);
-    }
-
-    #[test]
-    fn a_dmm_tag_follows_the_pack_and_a_placeholder_does_not() {
-        let re = Rewrites::new();
-        let text = "[desert-gatherer-dmm-v1.0](x/tag/desert-gatherer-dmm-v1.0)\n\
-                    tagged `desert-gatherer-dmm-v<x.y>`\n";
-        assert_eq!(
-            sync(text, &versions(), "1.3", &re),
-            "[desert-gatherer-dmm-v1.3](x/tag/desert-gatherer-dmm-v1.3)\n\
-             tagged `desert-gatherer-dmm-v<x.y>`\n"
         );
     }
 
@@ -585,28 +444,11 @@ mod tests {
     fn readme_version_line_is_rewritten_once() {
         let re = Rewrites::new();
         let text = "# x\n\n**Version 0.0.1**, for the game.\n\n**Version 0.0.1** again.\n";
-        let out = sync_readme(text, "desert-tooling", &versions(), "1.1", &re);
+        let out = sync_readme(text, "desert-tooling", &versions(), &re);
         assert_eq!(
             out,
             "# x\n\n**Version 1.0.0**, for the game.\n\n**Version 0.0.1** again.\n"
         );
-    }
-
-    #[test]
-    fn both_versions_in_a_pack_module_follow_the_manifest() {
-        let re = Rewrites::new();
-        let text = "{\n  \"version\": \"1.0\",\n  \"modinfo\": { \"version\": \"1.0\" }\n}\n";
-        assert_eq!(
-            sync_pack_module(text, "1.1", &re),
-            "{\n  \"version\": \"1.1\",\n  \"modinfo\": { \"version\": \"1.1\" }\n}\n"
-        );
-    }
-
-    #[test]
-    fn a_non_numeric_version_value_is_left_alone() {
-        let re = Rewrites::new();
-        let text = "{ \"version\": \"unreleased\" }\n";
-        assert_eq!(sync_pack_module(text, "1.1", &re), text);
     }
 
     #[test]
@@ -644,6 +486,6 @@ mod tests {
     fn a_file_with_no_trailing_newline_survives_the_round_trip() {
         let re = Rewrites::new();
         let text = "| desert-core | 1.4.0 |";
-        assert_eq!(sync(text, &versions(), "1.1", &re), text);
+        assert_eq!(sync(text, &versions(), &re), text);
     }
 }

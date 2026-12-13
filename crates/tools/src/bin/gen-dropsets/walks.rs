@@ -72,7 +72,7 @@ pub const RANDOM_BOX: u8 = 2;
 /// An `itemuseinfo` record (`0x14170F0A0`): `u8 isBlocked`, `u8 kind`, then
 /// the kind's reader. Only kind 2 (RandomBox, `0x142611210`) is walked, as in
 /// the Python: the `ItemUseData` base (four `u8`, `u32`, `u32`, `u8`, `u8`,
-/// `u32`, a list of (`u32`, `u8`, `u32`)), `u8 present` + `u32 DropSetKey`,
+/// `u32`, a list of (inline condition, `u8`, `u32`)), `u8 present` + `u32 DropSetKey`,
 /// `u8 present` + a drop entry, `u8`, `u32`, `u8`, to the record end.
 /// Returns `(kind, dropset)`.
 pub fn item_use(rec: &[u8], key: u32, index: usize) -> Result<(u8, Option<u32>), Stop> {
@@ -83,7 +83,10 @@ pub fn item_use(rec: &[u8], key: u32, index: usize) -> Result<(u8, Option<u32>),
         return Ok((kind, None));
     }
     r.skip(4 + 4 + 4 + 1 + 1 + 4)?;
-    r.each(|r| r.skip(4 + 1 + 4))?;
+    r.each(|r| {
+        gw::opt_cond(r, 0)?;
+        r.skip(1 + 4)
+    })?;
     let dropset = if r.opt()? { Some(r.u32()?) } else { None };
     if r.opt()? {
         gw::opt_drop(&mut r)?;
@@ -388,4 +391,28 @@ pub fn factionnode(rec: &[u8], key: u32, index: usize) -> Result<FactionNode, St
     })?;
     end(&r, rec)?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_box_condition_is_inline_and_must_end_before_the_reward() {
+        let mut rec = 1006839u32.to_le_bytes().to_vec();
+        rec.extend_from_slice(&0u32.to_le_bytes());
+        rec.extend_from_slice(&[0, RANDOM_BOX]);
+        rec.extend_from_slice(&[0; 18]);
+        rec.extend_from_slice(&1u32.to_le_bytes());
+        // A single inventory slot condition (reader 0x1A2), then u8 and u32.
+        rec.extend_from_slice(&[1, 1, 3, 0xA4, 1, 2, 0, 0, 0, 0, 1]);
+        rec.extend_from_slice(&[1, 0, 0, 0, 0]);
+        rec.push(1);
+        rec.extend_from_slice(&172001u32.to_le_bytes());
+        rec.extend_from_slice(&[0; 7]);
+        assert_eq!(item_use(&rec, 1006839, 0), Ok((RANDOM_BOX, Some(172001))));
+        for end in 0..rec.len() {
+            assert!(item_use(&rec[..end], 1006839, 0).is_err(), "accepted prefix of length {end}");
+        }
+    }
 }

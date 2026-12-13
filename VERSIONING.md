@@ -6,15 +6,11 @@ for the workspace's benefit and are never tagged or released.
 
 | Crate | Version | Ships | Tagged |
 | --- | --- | --- | --- |
-| `desert-tooling` | 0.17.0 | `DesertTooling.asi` | `desert-tooling-v0.17.0` |
-| `desert-harvest` | 0.11.0 | nothing, linked in | never |
+| `desert-tooling` | 0.19.2 | `DesertTooling.asi` | `desert-tooling-v0.19.2` |
+| `desert-harvest` | 0.12.2 | nothing, linked in | never |
 | `desert-overlay` | 0.3.0 | nothing, linked in | never |
-| `desert-dispatch` | 0.6.0 | nothing, linked in | never |
-| `desert-core` | 0.15.0 | nothing, linked in | never |
-
-The DMM offset-patch pack in `desert-gatherer-dmm/` is versioned separately off its own
-`dmm_pack.json` and tagged `desert-gatherer-dmm-v<x.y>`. It is data, not a crate, and nothing below
-about crates applies to it.
+| `desert-dispatch` | 0.7.0 | nothing, linked in | never |
+| `desert-core` | 0.16.2 | nothing, linked in | never |
 
 ## What the version actually describes
 
@@ -210,10 +206,7 @@ and a MINOR if the new build needs something new from them: a key, a setting, a 
    line prints `CARGO_PKG_VERSION`, so nothing else needs editing to stay honest. (Bumping a library
    crate is bookkeeping and releases nothing; only `desert-tooling` is tagged.)
 2. Run `just sync-versions` to pull that number through the version tables in this file, the top
-   README and the mod's own README, and, for the DMM pack, from `dmm_pack.json` through its
-   twelve module files and the `desert-gatherer-dmm-v<x.y>` links in the docs onto the pack's
-   version. CI checks it, so a stale table fails the build rather than shipping
-   quietly. You never edit a version by hand anywhere except the one source of truth.
+   README and the mod's own README. CI checks these against the crate manifests.
 3. Write the CHANGELOG entry in the same commit: version, date, game build, and Added / Changed /
    Fixed. When the game build changed, update `build` and `date` of the `desert-tooling` card in
    `baise.toml` in the same commit as the README's build line (`just check-versions` fails
@@ -226,51 +219,26 @@ and a MINOR if the new build needs something new from them: a key, a setting, a 
    tagged version's entry, to GitHub and to Nexus alike, so without it someone upgrading across
    the gap reads about the last bump and nothing before it. The full CHANGELOG still ships inside
    the zip; the paragraph is for the release page.
-4. Build the packages:
-   ```bash
-   just dist                   # both packages
-   just dist desert-tooling    # just the one you are releasing
-   ```
-   You get `dist/DesertTooling-<version>.zip`, `dist/DesertGatherer-DMM-<version>.zip` and
-   `dist/SHA256SUMS`. The plugin zip holds `DesertTooling.asi`, `DesertTooling.ini`, the README, the
-   CHANGELOG and `LICENSE` at the archive root, which is what lets one archive serve both a manual
-   drop into `bin64` and Definitive Mod Manager. The release builds only the package its tag names,
-   so pass that name here to see exactly what will ship.
+4. Run `just dist` to build `dist/DesertTooling-<version>.zip` and `dist/SHA256SUMS`.
+   The zip contains `DesertTooling.asi`, `DesertTooling.ini`, the README, the CHANGELOG and
+   `LICENSE` at the archive root. The same zip works for manual installation and DMM's ASI tab.
 5. Actually play it. Copy the `.asi` and `.ini` into `bin64` (after deleting any `DesertLooter.asi`,
    `DesertGatherer.asi` or `DesertOverlay.asi` left from before the merge), launch, read
    `DesertTooling.log`. There's no automated in-game test, and a release nobody has run in the game
    isn't a release.
 6. Commit, get it onto `main` (the release branch) through the `dev` -> `main` pull request, then
-   tag the merge commit on `main` as `<package>-v<version>` and push the tag:
+   tag the merge commit on `main` and push the tag.
    ```bash
-   git tag desert-tooling-v0.17.0
-   git push origin desert-tooling-v0.17.0
+   git tag desert-tooling-v0.19.2
+   git push origin desert-tooling-v0.19.2
    ```
-   The DMM pack is tagged `desert-gatherer-dmm-v<version>` with the version from `dmm_pack.json`.
-   When the pack's version moved since its last tag (1.8 in source, 1.7 the last one tagged), it
-   gets its own tag on the same merge commit the same way, and its release notes are
-   the "What Version" section of its README.
-7. Pushing the tag is the release. The `release` workflow (`.github/workflows/release.yml`) checks
-   that the tagged commit is on `main` and that the tag's version equals the one in the source,
-   re-runs the doc, clippy and test checks, builds **that package** with the `dist` tool on a clean
-   runner, and publishes a GitHub release named for the tag with its zip and `SHA256SUMS` attached.
-   Only the tagged package: the two are versioned separately, so rebuilding both for every tag would
-   eventually attach an untagged package's old version number to new bytes, and two release pages
-   would disagree about what one version contains. The notes are the CHANGELOG entry for that version
-   (the `release-notes` tool, which you can run locally to preview them). Any gate failing means
-   nothing is published; fix and re-tag.
-8. The same push then publishes to Nexus Mods, with no further action: the `nexus` job downloads
-   the assets from the release it just made, checks them against `SHA256SUMS`, and adds that zip to
-   its mod page as a new version of the existing file, with the CHANGELOG entry as the Nexus
-   changelog. Both packages are separate files on one page (`crimsondesert/mods/3369`), so a
-   tag only ever touches its own file. The mod page's version follows the file and the previous
-   version is archived. Which file each tag goes to is `crates/tools/nexus-targets.json`; a package with no
-   `file_id` there is skipped, and its GitHub release still happens. The API can only add a version
-   to a file that already exists, so a mod page and its first file are created by hand on the site,
-   once; `desert-tooling`'s was, on 2026-09-09, and both packages now have a `file_id`. A brand new
-   package needs that manual step before its first tag will publish. The job needs the
-   `NEXUS_API_KEY` repository secret (a personal API key
-   from <https://www.nexusmods.com/settings/api-keys>).
+7. The release workflow accepts `desert-tooling-v*` tags. It checks that the commit is
+   on `main` and the tag matches the plugin manifest, runs the checks, then publishes the
+   zip and `SHA256SUMS` on GitHub. The release notes come from that version's CHANGELOG entry.
+8. The Nexus job downloads those same assets, verifies the checksum and uploads the zip
+   as a new version of the ASI file on `crimsondesert/mods/3369`. It uses the repository's
+   `NEXUS_API_KEY` secret and the file GroupID in `crates/tools/nexus-targets.json`.
+   Leaving `file_id` empty skips Nexus publication and still creates the GitHub release.
 
 ## A note on the library crates
 

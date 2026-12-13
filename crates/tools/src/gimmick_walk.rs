@@ -361,15 +361,14 @@ fn key_leaf_width(t: u8) -> Option<usize> {
     })
 }
 
-/// A leaf's on-disk subtype in the numbering [`LEAVES`] is written in
-/// (26361232..26480954, as `gimmick_tail.py`'s `COND`): 26636972 inserted one
-/// subtype at 0x90, which no table uses, so every on-disk subtype from 0x91
-/// up is one higher (0x9F reads as 0x9E CheckFriendlyLevel, 0x10F as 0x10E
-/// Macro, 0x16C as 0x16B); 0x84 and 0x8F stay. `gimmick_tail.cond_subtype`.
+/// Translate 27311695 disk IDs to the stable reader IDs. Paired records
+/// show 0x66 -> 0x67 and 0x8F -> 0x90. The earlier gap moves to 0x91.
+/// Unknown IDs must never select a neighbouring reader.
 fn cond_subtype(st: u16) -> Option<u16> {
     match st {
-        0x90 => None,
-        0x91.. => Some(st - 1),
+        0x66 | 0x91 => None,
+        0x67..=0x90 => Some(st - 1),
+        0x92.. => Some(st - 2),
         _ => Some(st),
     }
 }
@@ -1073,7 +1072,8 @@ pub fn full(rec: &[u8], key: u32, index: usize) -> Result<Full, Stop> {
     // in front of respawnTimeSeconds, syncChannelWithPlayer and
     // isAttackThrowable (parsed +0x356/+0x357 on 26949954, in what was
     // padding, so respawnTimeSeconds did not move).
-    r.skip(2 + 92 + 2)?;
+    // 27311695 removed isHousingGimmick from the flag run.
+    r.skip(2 + 91 + 2)?;
     r.skip(8)?; // +0x348 respawnTimeSeconds
     let n = r.n()?;
     r.skip(8 * n)?; // +0x350 elementalMaterialInfoList
@@ -1180,11 +1180,11 @@ mod tests {
         o.extend_from_slice(&le(1)); // one condition
         o.extend_from_slice(&[1, 1, 1]); // present, present, and
         o.extend_from_slice(&[3]);
-        o.extend_from_slice(&0x066u16.to_le_bytes());
+        o.extend_from_slice(&0x067u16.to_le_bytes());
         o.extend_from_slice(&le(42));
         o.push(0); // no +0x98
         o.extend_from_slice(&[2, 3]);
-        o.extend_from_slice(&0x105u16.to_le_bytes()); // IsCrimeTarget, 0x104 before 26636972
+        o.extend_from_slice(&0x106u16.to_le_bytes()); // IsCrimeTarget, 0x104 before 26636972
         o.push(1); // a +0x98: string, 11 bytes
         s(&mut o, b"x");
         o.extend_from_slice(&[0; 11]);
@@ -1263,13 +1263,15 @@ mod tests {
     }
 
     #[test]
-    fn subtypes_from_0x91_on_disk_are_one_higher() {
-        assert_eq!(cond_subtype(0x84), Some(0x84));
-        assert_eq!(cond_subtype(0x8F), Some(0x8F));
-        assert_eq!(cond_subtype(0x90), None);
-        assert_eq!(cond_subtype(0x9F), Some(0x9E));
-        assert_eq!(cond_subtype(0x10F), Some(0x10E));
-        assert_eq!(cond_subtype(0x16C), Some(0x16B));
+    fn condition_ids_respect_both_insertions() {
+        assert_eq!(cond_subtype(0x66), None);
+        assert_eq!(cond_subtype(0x67), Some(0x66));
+        assert_eq!(cond_subtype(0x85), Some(0x84));
+        assert_eq!(cond_subtype(0x90), Some(0x8F));
+        assert_eq!(cond_subtype(0x91), None);
+        assert_eq!(cond_subtype(0xA0), Some(0x9E));
+        assert_eq!(cond_subtype(0x110), Some(0x10E));
+        assert_eq!(cond_subtype(0x16D), Some(0x16B));
     }
 
     /// A 26949954 drop entry: i64, kind 0, three conditions (`cond` as the
@@ -1301,9 +1303,9 @@ mod tests {
             // CompleteQuest(1000017): present, present, leaf 0x46, u32, no
             // +0x98, three tail bytes.
             &[1, 1, 3, 0x46, 0, 0x11, 0x42, 0x0F, 0, 0, 0, 0, 1][..],
-            // A Key leaf (QuestKey, key type 18: a u32), no +0x98; 0x11F on
+            // A Key leaf (QuestKey, key type 18: a u32), no +0x98; 0x120 on
             // disk is KEY_LEAF in the table's numbering.
-            &[1, 1, 3, 0x1F, 0x01, 18, 6, 0x4B, 0x43, 0x0F, 0, 0, 0, 0][..],
+            &[1, 1, 3, 0x20, 0x01, 18, 6, 0x4B, 0x43, 0x0F, 0, 0, 0, 0][..],
         ] {
             let e = entry(cond);
             let mut r = R::new(&e, 0);

@@ -150,7 +150,7 @@ pub fn start(hmodule: *mut core::ffi::c_void, sections: Vec<desert_core::schema:
         // under the loader is a far bigger risk than a menu that sits there
         // doing nothing, and the game must survive this.
         Err(e) => crate::log!(
-            "[hudhook] applying the DX12 hooks FAILED: {e:?}; no menu, the game is untouched"
+            "[hudhook] applying the DX12 hooks FAILED: {e:?}; overlay initialization stopped"
         ),
     }
     if debug {
@@ -181,6 +181,20 @@ fn load_config(path: &std::path::Path) -> config::Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn dx12_missing_outputs_and_diagnostics_are_recoverable() {
+        use hudhook::windows::Win32::Foundation::{E_FAIL, E_POINTER};
+        let missing = hudhook::util::try_out_ptr(|_: &mut Option<u32>| Ok(()));
+        assert_eq!(missing.unwrap_err().code(), E_POINTER);
+        let failure = hudhook::util::try_out_err_blob(|_: &mut Option<u32>, _: &mut Option<u32>| {
+            Err::<(), _>(E_FAIL.into())
+        });
+        let (error, diagnostic) = failure.unwrap_err();
+        assert_eq!(error.code(), E_FAIL);
+        assert!(diagnostic.is_none());
+    }
 
     #[test]
     fn the_overlay_names_the_one_shared_ini_and_its_own_section_of_it() {

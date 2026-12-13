@@ -137,12 +137,12 @@ impl ImguiOpenGl3Hooks {
 }
 
 impl Hooks for ImguiOpenGl3Hooks {
-    fn from_render_loop<T>(t: T) -> Box<Self>
+    fn from_render_loop<T>(t: T) -> std::result::Result<Box<Self>, crate::mh::MH_STATUS>
     where
         Self: Sized,
         T: ImguiRenderLoop + Send + Sync + 'static,
     {
-        Box::new(unsafe { ImguiOpenGl3Hooks::new(t) })
+        Ok(Box::new(unsafe { ImguiOpenGl3Hooks::new(t) }))
     }
 
     fn hooks(&self) -> &[MhHook] {

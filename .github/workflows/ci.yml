@@ -1,11 +1,8 @@
 # Runs on every pull request: the checks that don't need the game installed.
 #
-# What is NOT here, and why: `just test-win` runs the Windows test binaries
-# through WSL interop, and `just test-game` / `just sigscan` read the real
-# CrimsonDesert.exe. Neither exists on a CI runner, so the Windows side is
-# covered by compiling the tests (`--no-run`) instead of running them. Run
-# `just test-win` and `just test-game` locally before a release, and actually
-# launch the game with the built DesertTooling.asi (VERSIONING.md step 5).
+# Linux builds the full Windows test suite. Windows runs the isolated
+# pickup replay using recorded fixtures. The installed exe, extracted
+# tables and final in-game smoke check stay local.
 name: ci
 
 on:
@@ -22,6 +19,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  replay:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay recorded pickups in an isolated Windows process
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --target x86_64-pc-windows-msvc -p desert-harvest --lib -- \
+            --ignored --exact looter::autogather::replay::gameplay --nocapture |
+            grep -F 'test result: ok. 1 passed;'
+
   ci:
     runs-on: ubuntu-latest
     steps:

@@ -61,6 +61,8 @@ fn records(table: &str) -> Option<Vec<Rec>> {
 }
 
 fn skipped(what: &str) {
+    assert!(std::env::var_os("CD_REQUIRE_TABLES").is_none(),
+        "{what}: missing or invalid fixture in {}", tables_dir().display());
     let bar = "=".repeat(76);
     println!("\n{bar}\n!! SKIPPED: {what} DID NOT RUN. THIS TEST PROVED NOTHING. !!\n{bar}");
     println!("missing fixture: {}/<table>.staticinfo{{header,body}}", tables_dir().display());
@@ -158,14 +160,14 @@ fn every_faction_node_walks_to_its_end() {
 #[ignore]
 fn every_dropset_row_walks_to_its_end() {
     let Some(recs) = records("dropsetinfo") else { return skipped("every_dropset_row_walks_to_its_end") };
-    assert_eq!(recs.len(), 15420);
+    assert_eq!(recs.len(), 15421);
     let rows = walk_rows(&recs);
     let entries: usize = rows.iter().map(|r| r.entries.len()).sum();
     let conditioned = rows.iter().flat_map(|r| r.entries.iter()).filter(|(_, e)| e.conditions > 0).count();
-    assert_eq!((entries, conditioned), (19465, 958));
+    assert_eq!((entries, conditioned), (19468, 958));
     assert_eq!(rows.iter().filter(|r| r.entries.len() != r.declared).count(), 0, "no row has an absent entry");
     assert!(rows.iter().all(|r| r.weight_sum() == Some(r.total)), "every row's weights add up to totalDropRate");
-    println!("dropsetinfo: 15420 rows walked, {entries} entries, {conditioned} conditioned");
+    println!("dropsetinfo: 15421 rows walked, {entries} entries, {conditioned} conditioned");
 }
 
 /// `dropset_table`, generated from the same archive, against the walks: every
@@ -220,7 +222,7 @@ fn the_raw_skill_none_is_no_skill_key() {
     let (Some(nrecs), Some(skills)) = (records("factionnode"), records("skill")) else {
         return skipped("the_raw_skill_none_is_no_skill_key");
     };
-    assert_eq!(skills.len(), 2163);
+    assert_eq!(skills.len(), 2164);
     let keys: BTreeSet<u32> = skills.iter().map(|r| r.key).collect();
     assert!(!keys.contains(&0), "a Skill record has key 0");
     for m in walk_nodes(&nrecs).iter().flat_map(|n| n.missions.iter()) {

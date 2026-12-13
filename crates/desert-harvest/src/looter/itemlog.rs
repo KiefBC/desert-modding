@@ -97,7 +97,7 @@ pub const ITEM_LOG_PROLOGUE: [u8; ITEM_LOG_STOLEN] = [
 ];
 
 /// Where the `u16` item index sits in the grant the handler is given.
-const GRANT_INDEX: usize = 0x08;
+pub(super) const GRANT_INDEX: usize = 0x08;
 
 /// The index no record has; read as "no item" and left to the handler.
 const NO_ITEM: u16 = 0xFFFF;
@@ -137,12 +137,6 @@ fn facts(rec: usize) -> Option<ItemFacts> {
     })
 }
 
-/// The item's key off its manager entry (loaded or not), for the debug line.
-fn entry_key(idx: u16) -> Option<u32> {
-    let (count, entries) = desert_core::manager::view(tables::item_slot_addr()?)?;
-    (u32::from(idx) < count).then(|| desert_core::manager::key(entries, usize::from(idx))).flatten()
-}
-
 /// `0x116A5B0(this, grant, source, r9, ...)` - one side item-log line about
 /// to be built. Returns `0` to skip the handler (the line is not shown),
 /// anything else to run it.
@@ -154,10 +148,11 @@ fn entry_key(idx: u16) -> Option<u32> {
 /// an untrusted address and read through `desert_core::safe` only; no game
 /// function is called and nothing is retained past the call.
 pub unsafe extern "system" fn on_item_log(_this: usize, grant: usize, source: usize, r9: usize) -> u8 {
+    super::notices::observe(grant, source as u16);
     let min_tier = LIVE.min_tier();
     let debug = LIVE.debug();
     if min_tier == 0 && !debug {
-        // The vanilla log: no reads at all. Still counted, which is what lets
+        // The vanilla log skips classification. Still counted, which is what lets
         // the stat line say the hook is being reached.
         COUNTERS.record(Decision::Vanilla);
         return 1;
@@ -182,7 +177,7 @@ pub unsafe extern "system" fn on_item_log(_this: usize, grant: usize, source: us
             opt(item.map(|f| f.item_type.to_string())),
             opt(item.map(|f| f.tier.to_string())),
             opt(quest.map(|q| u8::from(q).to_string())),
-            opt(idx.and_then(entry_key).map(|k| k.to_string())),
+            opt(idx.and_then(tables::item_key).map(|k| k.to_string())),
             d.word()
         );
     }

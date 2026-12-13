@@ -1,9 +1,8 @@
 //! The rows of `crates/desert-core/src/collect.rs`'s `COLLECT_RECORDS`, read
 //! back out of the generated source.
 //!
-//! `gen-collect-names` writes that file; `items` attributes blocks with it,
-//! `gen-collect-names` diffs against the copy it is about to replace, and
-//! `dmm-pack` builds the DMM pack's modules from it. One parser for all three.
+//! `gen-collect-names` compares generated rows with the previous file.
+//! `items` uses the same parser to attribute blocks to records.
 //!
 //! A row is `(key, "name", Family::X, "display")`. The display name is
 //! optional so a three-field row from before it existed still reads.

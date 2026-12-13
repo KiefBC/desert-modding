@@ -72,7 +72,7 @@ use desert_core::safe;
 use desert_core::trampoline;
 
 use crate::gatherer::config::{LIVE, MULT_MAX, MULT_MIN};
-use crate::module::MainModule;
+use crate::module::ScanImage;
 
 // Re-exported for the same reason `crate::gatherer::hook` re-exports them.
 pub use desert_core::hook::{hex, install_raw, CountCallback, Hook};
@@ -237,13 +237,13 @@ fn species_row(actor: usize) -> Option<u16> {
 /// Printed before anything is decided, so an unreadable type byte (`type=?`)
 /// or class byte (`class=?`) shows here too, with the actor pointer the stub
 /// handed over.
-fn debug_line(actor: usize, ty: Option<u8>) {
-    if !LIVE.debug() || !may_log() {
+fn debug_line(actor: usize, eid: Option<u32>, ty: Option<u8>, row: Option<u16>) {
+    if !LIVE.try_load().is_some_and(|c| c.debug) || !may_log() {
         return;
     }
     let ty = ty.map_or_else(|| "?".to_string(), |t| format!("{t:02X}"));
     let class = class_byte(actor).map_or_else(|| "?".to_string(), |c| format!("{c:02X}"));
-    let row = species_row(actor);
+    let eid = eid.map_or_else(|| "?".to_string(), |id| format!("{id:08X}"));
     let chr = row.map_or_else(|| "?".to_string(), |r| r.to_string());
     // One atomic byte, never the name: this is a game thread. `?` until the
     // species store is built; the name is in the `[species] row N` lines.
@@ -251,7 +251,7 @@ fn debug_line(actor: usize, ty: Option<u8>) {
         Some(r) if crate::species::built() => crate::species::class_name(crate::species::class(r)),
         _ => "?",
     };
-    crate::log!("[catch] debug: actor=0x{actor:X} type={ty} class={class} chr={chr} species={species}");
+    crate::log!("[catch] debug: actor=0x{actor:X} eid={eid} type={ty} class={class} chr={chr} species={species}");
 }
 
 /// The count the game should use for this creature, or 1 for vanilla.
@@ -269,9 +269,12 @@ fn count_for(actor: usize) -> u32 {
     // without walking the same pointers twice; the list it is checked against
     // is still `desert_core`'s, so this and the auto-loot half cannot come to
     // disagree about what is creature-shaped.
+    let at = std::time::Instant::now();
     bump(&GRANTS);
     let ty = creature::type_byte(actor);
-    debug_line(actor, ty);
+    let eid = crate::looter::actors::actor_eid(actor);
+    let row = species_row(actor).filter(|&r| r != u16::MAX);
+    debug_line(actor, eid, ty, row);
     let Some(ty) = ty else {
         bump(&TYPE_UNREADABLE);
         return 1;
@@ -291,7 +294,7 @@ fn count_for(actor: usize) -> u32 {
         // the critters are new, and nobody has yet read which types they
         // arrive on.
         if let Some(class) = class_byte(actor) {
-            let species = species_row(actor).and_then(crate::species::class);
+            let species = row.and_then(crate::species::class);
             let caught = creature::is_catch_class(class)
                 || creature::catch_class_by_species(ty, class, species).is_some();
             if caught && first_odd_pair(ty, class) && may_log() {
@@ -317,7 +320,7 @@ fn count_for(actor: usize) -> u32 {
     // falls back to the class bytes with the type beside them: 0x23 is a fish
     // on type 6 and a deer on type 3 (`creature::FISH_TYPES`), and only the
     // first is multiplied.
-    let species = species_row(actor).and_then(crate::species::class);
+    let species = row.and_then(crate::species::class);
     // A body species (a person or monster) is vanilla the same way: never a
     // hand catch.
     if creature::is_never_a_catch(species) {
@@ -335,19 +338,26 @@ fn count_for(actor: usize) -> u32 {
         return 1;
     };
 
-    if !LIVE.enabled() {
+    // Only a classified creature can settle a pending catch. This is
+    // independent of whether its count is modified.
+    if let (Some(eid), Some(row)) = (eid, row) {
+        crate::looter::autogather::note_catch(eid, row, at);
+    }
+
+    let Some(cfg) = LIVE.try_load() else { return 1 };
+    if !cfg.enabled {
         bump(&LEFT_AT_1X);
         return 1;
     }
     // The ini parser already refuses anything outside the range, but this
     // number goes straight into a register the game builds an inventory stack
     // from, so it is clamped here too rather than trusted.
-    let mult = LIVE.catch_multiplier(kind).clamp(MULT_MIN, MULT_MAX);
+    let mult = cfg.catch_multiplier(kind).clamp(MULT_MIN, MULT_MAX);
     if mult <= 1 {
         bump(&LEFT_AT_1X);
         return 1;
     }
-    if LIVE.dry_run() {
+    if cfg.dry_run {
         bump(&LEFT_AT_1X);
         if may_log() {
             crate::log!(
@@ -383,7 +393,7 @@ pub unsafe extern "system" fn on_catch_count(actor: usize) -> u32 {
 ///
 /// Installed at start, like the record-loader hook. A catch cannot happen
 /// before the world exists, so no thread is executing these bytes yet.
-pub fn install_catch_hook(module: &MainModule) -> bool {
+pub fn install_catch_hook(module: &ScanImage) -> bool {
     let Some(pat) = Pattern::parse(CATCH_SITE) else {
         crate::log!("[catch] the catch-site pattern is malformed; catch multipliers off");
         return false;

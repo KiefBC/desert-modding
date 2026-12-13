@@ -30,6 +30,7 @@ pub const SURVEY_LINES_RANGE: (u32, u32) = (16, 2_000);
 /// floor is 1 rather than 0 for the same reason it is there - a 0 would zero
 /// out a carcass rather than leave it alone.
 pub const HUNTING_RANGE: (u32, u32) = (1, 100);
+pub const GROUND_RANGE: (u32, u32) = (1, 100);
 /// `LootLogMinTier`'s range: `0` is the vanilla item log, `1..=5` a minimum
 /// `ItemInfo` tier, `6` above every tier (no line but money and quest items,
 /// if those are on).
@@ -77,8 +78,6 @@ pub struct Config {
     pub gather_range: f32,
     /// Start with automatic gathering on.
     pub auto_gather: bool,
-    /// Also target nodes the game has not armed with an interaction object.
-    pub gather_unarmed: bool,
     /// Pick up basic ground items (ore chunks, `item_basic_*` records).
     pub gather_items: bool,
     /// Also pick up dropped gear (`item_basic_equip_*`).
@@ -95,12 +94,9 @@ pub struct Config {
     /// surveyed as `Kind::Inert` on 2026-09-13: they carry neither an
     /// interaction object nor an instance object, and they were classified
     /// that way only because no family covered them. With `Family::Money`
-    /// they classify `Kind::Unarmed` instead, so `gather_unarmed` - on by
-    /// default - plus this switch would forge a pickup at a coin exactly the
-    /// way the looter already forges one at an ore dropping. That has never
-    /// been tried in game, which is why the default is 0; 0 also keeps the
-    /// upgrade behaviour-preserving, which `VERSIONING.md` requires of a
-    /// MINOR. This is only the auto-loot switch: how much a coin pays is the
+    /// they classify `Kind::Unarmed`. Enabling this switch would send the
+    /// same pickup as for an ore dropping. This is untested in game, so it
+    /// defaults to off. How much a coin pays is controlled by the
     /// yield half's `Money` multiplier, which applies to hand pickups too.
     pub gather_money: bool,
     /// Catch insects within `GatherRange`. Not a gather family: it is a
@@ -142,10 +138,7 @@ pub struct Config {
     pub gather_friendly_bodies: bool,
     /// Yield multiplier for looted carcasses, `1..=100`, `1` = vanilla.
     ///
-    /// The one lever in this section that changes an *amount* rather than what
-    /// the looter aims at, and it lives in this half rather than the yield
-    /// half because what it multiplies is a corpse being looted, not a node
-    /// being gathered. It is also not a gather family and could not be one: carcass
+    /// This changes the amount at grant time. Carcass
     /// loot is not in `gimmickinfo`, so there is no record for the gatherer's
     /// table edit to reach (`docs/findings/2026-09-15-hunting-multiplier.md`).
     ///
@@ -160,6 +153,8 @@ pub struct Config {
     /// Default 1 for the `GatherMoney` reason: this changes how much the player
     /// gets rather than saving them trips, which is theirs to decide.
     pub hunting: u32,
+    /// Fresh loose consumables and materials, independent of auto-loot.
+    pub ground_items: u32,
     /// The HUD side item log's minimum item tier, `0..=6`; `0` = every line
     /// (vanilla), `6` = none. `crate::looter::itemlog` hooks the handler that
     /// builds each "Item xN" line and drops the ones below this; see
@@ -173,8 +168,7 @@ pub struct Config {
     /// inventory groups `desert_core::quest_items` lists: key items, quest
     /// keepsakes and rewards, keys) whatever their tier. Default on.
     pub loot_log_quest: bool,
-    /// Assumed per-stack ceiling used only when the bag is full: a pickup that
-    /// would push an existing stack past this is refused.
+    /// Additional ceiling on existing stacks in a full bag. A lower item limit wins.
     pub stack_limit: u32,
     /// Inventory tab id treated as the bag (tab 1 on build 25116796, the one
     /// the HUD shows as n/132); None = the largest tab.
@@ -200,7 +194,6 @@ impl Default for Config {
             survey_lines: 200,
             gather_range: 6.0,
             auto_gather: false,
-            gather_unarmed: true,
             gather_items: true,
             gather_gear: false,
             gather_foraging: true,
@@ -215,6 +208,7 @@ impl Default for Config {
             gather_bodies: false,
             gather_friendly_bodies: false,
             hunting: 1,
+            ground_items: 1,
             loot_log_min_tier: 0,
             loot_log_money: true,
             loot_log_quest: true,
@@ -246,10 +240,8 @@ impl Default for Config {
 /// How it was reachable at all (two F11 surveys, same log's successor
 /// `DesertTooling-2026-09-13-well-x15-x30.log`, `t=272` and `t=319`): the
 /// bucket actor is **always present** - it classifies `Unarmed` while the
-/// well is empty and `Gather` once the bucket is raised full. So it is
-/// `GatherUnarmed=1`, the default, that put an *empty* well in front of F9,
-/// and turning that off would only have narrowed the damage to full ones.
-/// The refusal is by record, so neither switch matters for it.
+/// well is empty and `Gather` once the bucket is raised full. Refusing
+/// the record covers both states, even with Foraging enabled.
 pub const WELL_BUCKET_RECORD_KEY: u32 = 1001081;
 /// The same record by name, for the case where the header's key did not read:
 /// `actors::node_identity` falls back to the name to find the family, so the
@@ -330,7 +322,7 @@ pub(crate) fn presets() -> Vec<Preset> {
         ),
         preset(
             "Plants only",
-            "Foraging only: plants, fruit, berries, mushrooms, crops.",
+            "Foraging only: plants, fruit, berries, mushrooms, crops, clams and tumbleweed.",
             (true, false, false, false),
         ),
         preset(
@@ -378,7 +370,7 @@ pub(crate) fn fields() -> Vec<Field> {
                 "GatherForaging",
                 "Foraging",
                 Kind::Bool { default: d.gather_foraging },
-                "Plants, fruit, berries, mushrooms, crops. Never the water well: taking its \
+                "Plants, fruit, berries, mushrooms, crops, clams and tumbleweed. Never the water well: taking its \
                  bucket with a forged pickup leaves the well empty for good, so the plugin \
                  refuses that one record whatever this is set to.",
             ),
@@ -409,12 +401,6 @@ pub(crate) fn fields() -> Vec<Field> {
              Untested in game: the pickup is forged the same way as at an ore chunk. This is the \
              auto-loot switch; the amount is the Money multiplier below.",
         )),
-        beside(f(
-            "GatherUnarmed",
-            "Unarmed nodes",
-            Kind::Bool { default: d.gather_unarmed },
-            "1 = also target the nodes the game has not armed with interaction data, which is what lets auto mode mine a whole vein.",
-        )),
         under(
             "Loose items:",
             f(
@@ -430,6 +416,20 @@ pub(crate) fn fields() -> Vec<Field> {
             Kind::Bool { default: d.gather_gear },
             "1 = dropped weapons and armour (item_basic_equip_*) are picked up too. Each one costs a bag slot.",
         )),
+        f(
+            "GroundItems",
+            "Ground item yield",
+            Kind::Int {
+                default: i64::from(d.ground_items),
+                min: i64::from(GROUND_RANGE.0),
+                max: i64::from(GROUND_RANGE.1),
+                step: 1,
+                slider: true,
+                format: Some("%dx".to_string()),
+            },
+            "Loose food, herbs and materials picked up by hand or automatically. Capped at one \
+             normal stack. Skips gear, money, quest items and items with an inventory ID.",
+        ),
         under(
             "Creatures:",
             f(
@@ -563,7 +563,7 @@ pub(crate) fn fields() -> Vec<Field> {
             "NodeCooldown",
             "Node cooldown (ms)",
             ms(i64::from(d.node_cooldown_ms), 500),
-            "After sending for a node, leave it alone this long before trying it again.",
+            "Wait this long between attempts on the same target. After three failed attempts, skip it for 30 seconds.",
         ),
         f(
             "StackLimit",
@@ -576,7 +576,7 @@ pub(crate) fn fields() -> Vec<Field> {
                 slider: false,
                 format: None,
             },
-            "When the bag is full a node whose yield is already stacked is still gathered, unless the stack would pass this ceiling.",
+            "With a full bag, gather only if every possible drop fits an existing stack within both this limit and the item limit.",
         ),
         // The four hotkeys live on the menu's shared Settings tab, under
         // this section's own title, so every key a player binds is in one
@@ -608,7 +608,7 @@ pub(crate) fn fields() -> Vec<Field> {
             "LogReceived",
             "Log received items",
             Kind::Bool { default: d.log_received },
-            "Logs every item the game hands the player as [recv] item <key> x<count>, whether or not this plugin caused it, capped at 500 a session. This is how a gathering yield is actually measured. Coin props are the exception: picking one up writes no line, so measure money with the bag count an F11 survey prints.",
+            "Logs up to 500 observed item grants per session as [recv] item <key> x<count>, including manual pickups and lines hidden by the HUD filter. Use F11 to verify the bag balance and money.",
         ))),
         on(
             Tab::Debug,
@@ -684,7 +684,8 @@ impl Config {
                 _ => warnings.push(format!("ScanRange: bad value {v:?}, keeping {}", self.scan_range)),
             },
             "autogather" => self.auto_gather = ini::parse_bool(v),
-            "gatherunarmed" => self.gather_unarmed = ini::parse_bool(v),
+            // Older INIs had a second gate for nodes without a prompt. Family switches now cover both states.
+            "gatherunarmed" => {}
             "gatheritems" => self.gather_items = ini::parse_bool(v),
             "gathergear" => self.gather_gear = ini::parse_bool(v),
             "gatherforaging" => self.gather_foraging = ini::parse_bool(v),
@@ -698,6 +699,13 @@ impl Config {
             "gathercarcass" => self.gather_carcass = ini::parse_bool(v),
             "gatherbodies" => self.gather_bodies = ini::parse_bool(v),
             "gatherfriendlybodies" => self.gather_friendly_bodies = ini::parse_bool(v),
+            "grounditems" => match v.parse::<u32>() {
+                Ok(n) if (GROUND_RANGE.0..=GROUND_RANGE.1).contains(&n) => self.ground_items = n,
+                _ => warnings.push(format!(
+                    "GroundItems: bad value {v:?} ({}..{}), keeping {}",
+                    GROUND_RANGE.0, GROUND_RANGE.1, self.ground_items
+                )),
+            },
             "hunting" => match v.parse::<u32>() {
                 Ok(n) if (HUNTING_RANGE.0..=HUNTING_RANGE.1).contains(&n) => self.hunting = n,
                 _ => warnings.push(format!(
@@ -763,10 +771,10 @@ impl Config {
     pub fn summary(&self) -> String {
         let cfg = self;
         format!(
-            "Enabled={} Debug={} LogReceived={} ScanRange={} SurveyLines={} GatherRange={} AutoGather={} GatherUnarmed={} GatherItems={} GatherGear={} GatherForaging={} GatherLogging={} GatherMining={} GatherOre={} GatherMoney={} GatherBugs={} GatherFish={} GatherCritters={} GatherCarcass={} GatherBodies={} GatherFriendlyBodies={} Hunting={} LootLogMinTier={} LootLogMoney={} LootLogQuest={} BagTab={} StackLimit={} GatherInterval={} NodeCooldown={} KeyToggle=0x{:02X} KeyScan=0x{:02X} KeyGather=0x{:02X} KeyRecord=0x{:02X}",
+            "Enabled={} Debug={} LogReceived={} ScanRange={} SurveyLines={} GatherRange={} AutoGather={} GatherItems={} GatherGear={} GatherForaging={} GatherLogging={} GatherMining={} GatherOre={} GatherMoney={} GatherBugs={} GatherFish={} GatherCritters={} GatherCarcass={} GatherBodies={} GatherFriendlyBodies={} Hunting={} GroundItems={} LootLogMinTier={} LootLogMoney={} LootLogQuest={} BagTab={} StackLimit={} GatherInterval={} NodeCooldown={} KeyToggle=0x{:02X} KeyScan=0x{:02X} KeyGather=0x{:02X} KeyRecord=0x{:02X}",
             cfg.enabled as u8, cfg.debug as u8, cfg.log_received as u8, cfg.scan_range, cfg.survey_lines, cfg.gather_range, cfg.auto_gather as u8,
-            cfg.gather_unarmed as u8, cfg.gather_items as u8, cfg.gather_gear as u8,
-            cfg.gather_foraging as u8, cfg.gather_logging as u8, cfg.gather_mining as u8, cfg.gather_ore as u8, cfg.gather_money as u8, cfg.gather_bugs as u8, cfg.gather_fish as u8, cfg.gather_critters as u8, cfg.gather_carcass as u8, cfg.gather_bodies as u8, cfg.gather_friendly_bodies as u8, cfg.hunting, cfg.loot_log_min_tier, cfg.loot_log_money as u8, cfg.loot_log_quest as u8,
+            cfg.gather_items as u8, cfg.gather_gear as u8,
+            cfg.gather_foraging as u8, cfg.gather_logging as u8, cfg.gather_mining as u8, cfg.gather_ore as u8, cfg.gather_money as u8, cfg.gather_bugs as u8, cfg.gather_fish as u8, cfg.gather_critters as u8, cfg.gather_carcass as u8, cfg.gather_bodies as u8, cfg.gather_friendly_bodies as u8, cfg.hunting, cfg.ground_items, cfg.loot_log_min_tier, cfg.loot_log_money as u8, cfg.loot_log_quest as u8,
             cfg.bag_tab.map(|t| t.to_string()).unwrap_or_else(|| "auto".into()), cfg.stack_limit, cfg.gather_interval_ms, cfg.node_cooldown_ms,
             cfg.key_toggle, cfg.key_scan, cfg.key_gather, cfg.key_record
         )

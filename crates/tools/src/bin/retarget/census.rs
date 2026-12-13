@@ -66,8 +66,7 @@ use crate::{hex_bytes, Exe};
 /// (`lea` the string, or `mov` a cell holding its VA), then `mov
 /// rdx,[r14+0x10]`. 14 bytes each; what follows is the tail. The bool is
 /// "indirect": the operand is a pointer cell, not the string. The
-/// whole-table accessors (`mov rdx,[rsi+0x10]`, tail `lea rcx,[rbp+0x67]`)
-/// have no getter and are not matched.
+/// whole-table copies now share the head. Filter their known tail separately.
 pub const HEADS: [(&str, &str, bool); 2] = [
     ("lea r8", "4D 8B 09 4C 8D 05 ?? ?? ?? ?? 49 8B 56 10", false),
     ("mov r8", "4D 8B 09 4C 8B 05 ?? ?? ?? ?? 49 8B 56 10", true),
@@ -75,9 +74,9 @@ pub const HEADS: [(&str, &str, bool); 2] = [
 pub const A_HEAD_LEN: usize = 14;
 const A_DISP_AT: usize = 6;
 const A_RIP_AT: usize = 10;
-/// How far past a getter's call target the accessor head may sit (0x66 to
-/// 0x71 on 26949954).
-pub const HEAD_REACH: u32 = 0x80;
+/// How far past a getter's call target the accessor head may sit (0x68 to
+/// 0xA6 on 27311695).
+pub const HEAD_REACH: u32 = 0xB0;
 /// The getter's prologue and bounds check (`gimmick::GETTER_PATTERN`), the
 /// two register moves wildcarded.
 pub const GETTER_PATTERN: &str = "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30 8B ?? 48 8B ?? 3B 51 20";
@@ -919,6 +918,12 @@ pub fn measure(exe: &Exe, b_window: usize, names_file: &Path) -> Result<Census> 
         let p = Pattern::parse(pat).context("a HEADS pattern does not parse")?;
         heads.extend(p.find_all_overlapping(img).into_iter().map(|at| (i, at as u32)));
     }
+    // 27311695 also emits these heads for whole-table reads. Only exclude
+    // their specific tail so an unfamiliar lazy tail still trips the census.
+    heads.retain(|&(_, at)| {
+        let tail = img.get(at as usize + A_HEAD_LEN..).unwrap_or_default();
+        !matches!(parse_tail(tail), (Tail::RbpDisp8(0x67), Some(_)))
+    });
     heads.sort_by_key(|&(_, at)| at);
 
     // Getters: every getter-pattern hit whose call reaches a head.
@@ -1373,7 +1378,8 @@ mod tests {
         let heads = [(0usize, 0x169u32), (1, 0x400)];
         assert_eq!(head_reached(&heads, 0x100), Some(0));
         assert_eq!(head_reached(&heads, 0x169), Some(0));
-        assert_eq!(head_reached(&heads, 0x0E9), None, "0x80 or more before the head is not this accessor");
+        assert_eq!(head_reached(&heads, 0x0BA), Some(0));
+        assert_eq!(head_reached(&heads, 0x0B9), None);
         assert_eq!(head_reached(&heads, 0x500), None);
         let mut img = vec![0x90u8; 0x100];
         img[0x10] = 0xE8;

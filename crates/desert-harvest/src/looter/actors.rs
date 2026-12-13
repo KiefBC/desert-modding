@@ -16,12 +16,14 @@
 //! is not here: it lives in `desert_core::creature`, because Desert
 //! Gatherer's catch-count hook has to agree with this file about it. What
 //! stays here is how the looter *reaches* those bytes on an arbitrary actor
-//! (the `ClientStatusActorComponent` is found by RTTI name, not by a fixed
-//! slot) and what it does with the answer.
+//! (by RTTI or verified native component slots) and what it does with the answer.
 
-use desert_core::container_table::ContainerClass;
-use desert_core::creature::{self, CatchClass, SpeciesClass};
-
+use desert_core::creature::{self, SpeciesClass};
+pub use super::classification::{
+    container_class, corpse_kind, is_basic_item_record, is_gear_item_record, is_ground_item_record,
+    is_owned_or_special, owner_verdict, Catchable, Corpse, CorpseSwitches, Kind, NodeIdentity, Owner,
+    StatusBytes, Vec3, BODY_TYPES, GEAR_RECORD_PREFIXES, NO_OWNER,
+};
 use crate::module::MainModule;
 use crate::safe;
 
@@ -32,51 +34,49 @@ pub const MANAGER_SIZE: usize = 0x498;
 pub const SWEEP_ITEMS_OFF: usize = 0x438;
 pub const SWEEP_COUNT_OFF: usize = 0x440;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Vec3 {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-}
-
-impl Vec3 {
-    pub fn dist(&self, o: &Vec3) -> f32 {
-        ((self.x - o.x).powi(2) + (self.y - o.y).powi(2) + (self.z - o.z).powi(2)).sqrt()
-    }
-}
-
-/// Scan writable data sections for a pointer to an object whose first qword is
-/// one of `vtables`. Returns (slot address, object address).
-pub fn find_manager(m: &MainModule, vtables: &[u64]) -> Option<(usize, usize)> {
-    let img = m.bytes();
+// Scan current globals in bounded chunks. The startup snapshot is stale by
+// the time a world loads. Skip an unreadable page without using partial data.
+fn visit_globals(m: &MainModule, mut visit: impl FnMut(usize, usize) -> bool) {
+    let mut page = [0u8; 4096];
     for s in m.headers.sections.iter().filter(|s| s.is_data()) {
         let start = s.virtual_address as usize;
-        let end = (start + s.virtual_size.max(s.raw_size) as usize).min(img.len());
-        let mut off = start & !7;
-        while off + 8 <= end {
-            // `end` is clamped to `img.len()`, so the loop condition already
-            // proves this is in range; bail out rather than index blindly.
-            let Some(word) = img.get(off..off + 8).and_then(|b| <[u8; 8]>::try_from(b).ok()) else {
-                break;
-            };
-            let p = usize::from_le_bytes(word);
-            // Heap objects live outside the module; skip nulls and self-references.
-            if (0x10000..0x7FFF_FFFF_FFFF).contains(&p) && !m.contains(p) {
-                if let Some(vt) = safe::read::<u64>(p) {
-                    if vtables.contains(&vt) {
-                        return Some((m.base + off, p));
-                    }
+        let end = (start + s.virtual_size.max(s.raw_size) as usize).min(m.size);
+        for off in (start..end).step_by(page.len()) {
+            let len = (end - off).min(page.len());
+            let Some(buf) = page.get_mut(..len) else { continue };
+            if !safe::read_into(m.base + off, buf) { continue; }
+            for (i, word) in buf.as_chunks::<8>().0.iter().enumerate() {
+                let p = usize::from_le_bytes(*word);
+                if (0x10000..0x7FFF_FFFF_FFFF).contains(&p) && !m.contains(p) && visit(off + 8 * i, p) {
+                    return;
                 }
             }
-            off += 8;
         }
     }
-    None
+}
+
+/// Return (slot address, object address) for the first matching manager.
+pub fn find_manager(m: &MainModule, vtables: &[u64]) -> Option<(usize, usize)> {
+    let mut found = None;
+    visit_globals(m, |off, p| {
+        if safe::read::<u64>(p).is_some_and(|vt| vtables.contains(&vt)) {
+            found = Some((m.base + off, p));
+        }
+        found.is_some()
+    });
+    found
+}
+
+pub(super) fn client_manager_slot(client_slot: usize) -> Option<usize> {
+    safe::read_ptr(client_slot)?.checked_add(0x30)
 }
 
 /// Re-read the global slot; the manager can be re-created on loading screens.
 pub fn find_manager_current(w: &crate::looter::game::World) -> Option<usize> {
-    safe::read_ptr(w.manager_slot).filter(|&p| safe::readable(p, MANAGER_SIZE))
+    if let Some(client) = w.client_slot {
+        if client_manager_slot(client)? != w.manager_slot { return None; }
+    }
+    safe::read_ptr(w.manager_slot).filter(|&p| p == w.manager && safe::readable(p, MANAGER_SIZE))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -267,10 +267,50 @@ pub fn rtti_name(m: &MainModule, obj: usize) -> Option<String> {
     }
 }
 
-/// RTTI names of the component objects hanging off `actor+0x68` at +0..+0x80.
+// The module and its component layout are fixed for this process. Only
+// published when both component readers and the table slot agree at startup.
+static NATIVE_COMPONENTS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+pub(super) fn use_native_components() {
+    let _ = NATIVE_COMPONENTS.set(());
+}
+
+/// Name only the component slots the native accessors establish. Require
+/// each live object to have an in-module vtable. A type-7 gimmick must also
+/// resolve to a real record in the independently discovered table.
+fn native_components(m: &MainModule, actor: usize, sub: usize) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let component = |off| {
+        let c = safe::read_ptr(sub + off)?;
+        m.contains(safe::read_ptr(c)?).then_some(c)
+    };
+    if component(0x20).is_some() {
+        out.push((0x20, "ClientStatusActorComponent".into()));
+    }
+    match creature::type_byte(actor) {
+        Some(7) => {
+            if component(0x30)
+                .and_then(|c| safe::read::<u16>(c + GIMMICK_RECORD_INDEX_OFF))
+                .and_then(|idx| super::tables::gimmick_key(m, idx)).is_some()
+            {
+                out.push((0x30, "ClientGimmickActorComponent".into()));
+            }
+        }
+        Some(_) if component(0x40).is_some() => {
+            out.push((0x40, "ClientCharacterControlActorComponent".into()));
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Component identities on the actor's sub-object, by verified slots or RTTI.
 pub fn component_names(m: &MainModule, actor: usize) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     if let Some(sub) = safe::read_ptr(actor + 0x68) {
+        if NATIVE_COMPONENTS.get().is_some() {
+            return native_components(m, actor, sub);
+        }
         for off in (0..0x88).step_by(8) {
             if let Some(c) = safe::read_ptr(sub + off) {
                 if let Some(n) = rtti_name(m, c) {
@@ -305,30 +345,16 @@ pub fn short_name(mangled: &str) -> String {
 /// Every writable-section global that points at a heap object with an RTTI
 /// class name: (slot RVA, object, class). Deduplicated by class, first slot kept.
 pub fn global_object_census(m: &MainModule) -> Vec<(usize, usize, String)> {
-    let img = m.bytes();
-    let mut out: Vec<(usize, usize, String)> = Vec::new();
-    for s in m.headers.sections.iter().filter(|s| s.is_data()) {
-        let start = s.virtual_address as usize;
-        let end = (start + s.virtual_size.max(s.raw_size) as usize).min(img.len());
-        let mut off = start & !7;
-        while off + 8 <= end {
-            // `end` is clamped to `img.len()`, so the loop condition already
-            // proves this is in range; bail out rather than index blindly.
-            let Some(word) = img.get(off..off + 8).and_then(|b| <[u8; 8]>::try_from(b).ok()) else {
-                break;
-            };
-            let p = usize::from_le_bytes(word);
-            if (0x10000..0x7FFF_FFFF_FFFF).contains(&p) && !m.contains(p) {
-                if let Some(name) = rtti_name(m, p) {
-                    let short = short_name(&name);
-                    if !out.iter().any(|(_, _, n)| *n == short) {
-                        out.push((off, p, short));
-                    }
-                }
+    let mut out = Vec::new();
+    visit_globals(m, |off, p| {
+        if let Some(name) = rtti_name(m, p) {
+            let short = short_name(&name);
+            if !out.iter().any(|(_, _, n)| *n == short) {
+                out.push((off, p, short));
             }
-            off += 8;
         }
-    }
+        false
+    });
     out
 }
 
@@ -423,14 +449,23 @@ impl EidMap {
     /// (eid from the slot, actor pointer from the slot), readable only.
     /// The key array is a hash chain and is not index-aligned with the values.
     pub fn entries(&self) -> Vec<(u32, usize)> {
-        (0..self.count as usize)
-            .filter_map(|i| {
-                let slot = safe::read_ptr(self.values + i * 8)?;
-                let eid: u32 = safe::read(slot + SLOT_EID_OFF)?;
-                let actor = safe::read_ptr(slot + SLOT_ACTOR_OFF)?;
-                safe::readable(actor, 0x100).then_some((eid, actor))
-            })
-            .collect()
+        self.indexed().map(|(_, eid, actor)| (eid, actor)).collect()
+    }
+
+    pub fn indexed(&self) -> impl Iterator<Item = (usize, u32, usize)> + '_ {
+        (0..self.count as usize).filter_map(|i| {
+            let (eid, actor) = self.at(i)?;
+            Some((i, eid, actor))
+        })
+    }
+
+    /// Resolve just the selected slot again on the game thread.
+    pub fn at(&self, index: usize) -> Option<(u32, usize)> {
+        if index >= self.count as usize { return None; }
+        let slot = safe::read_ptr(self.values.checked_add(index * 8)?)?;
+        let eid = safe::read(slot.checked_add(SLOT_EID_OFF)?)?;
+        let actor = safe::read_ptr(slot.checked_add(SLOT_ACTOR_OFF)?)?;
+        safe::readable(actor, 0x100).then_some((eid, actor))
     }
 }
 
@@ -479,200 +514,6 @@ pub fn node_name(m: &MainModule, actor: usize) -> Option<String> {
     safe::read_cstr(p1, 64).filter(|s| s.len() >= 4)
 }
 
-/// What a nearby actor is, by the reference mod's structural rules
-/// (`FUN_180013f10`), names not required.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Player,
-    Character,
-    /// A creature the game lets the player catch by hand: an insect, a fish,
-    /// or something whose class is not yet known. See [`catch_class`] for the
-    /// rule, its evidence, and which classes are actually taken - this kind
-    /// only says "the game shapes it like a catchable creature", which is why
-    /// the survey lists all of them.
-    Catchable,
-    /// A dead animal the player can skin: the same actor shape as
-    /// [`Kind::Catchable`] with the dead flag set. See
-    /// [`is_skinnable_carcass`] for the rule and the live readings behind it.
-    /// Targeted only when `[Harvest] GatherCarcass=1`, which is off by
-    /// default; the survey lists one either way.
-    Carcass,
-    /// A dead animal with nothing left to give: the drops were rolled and
-    /// every row has been granted. Never a candidate, whatever `GatherCarcass`
-    /// says, and kept as its own kind rather than folded into
-    /// [`Kind::Character`] so that `review` retires it and no corpse can ever
-    /// reach `catch_class`. See [`carcass_has_drops`].
-    CarcassEmpty,
-    /// A dead hostile person or monster with loot left: the species table
-    /// files its `characterinfo` record as `SpeciesClass::Body` (not
-    /// `Animal_*`, has `Dead_Loot`, in `CharacterGroup_Ally_Enemy`, or in no
-    /// ally group with `isEnableFriendly` 0: bandits, criminals, monsters). Searched with the same dead-drop event as a carcass, and
-    /// targeted only when `[Harvest] GatherBodies=1`, off by default. See
-    /// [`corpse_kind`].
-    Body,
-    /// [`Kind::Body`] for a person who was not an enemy
-    /// (`SpeciesClass::FriendlyBody`: `Ally_NPC`, `Ally_Guard` or
-    /// `Ally_Mercenary`, or no ally group with `isEnableFriendly` 1: citizens,
-    /// traders, named uniques, mercenaries). Targeted only when both
-    /// `GatherBodies=1` and `GatherFriendlyBodies=1`.
-    FriendlyBody,
-    /// A dead body of either kind with nothing left on it. Never a candidate,
-    /// retired by `review` exactly like [`Kind::CarcassEmpty`].
-    BodyEmpty,
-    /// Gimmick with the +0xE0 interaction object whose record is a known
-    /// gather record (Foraging/Logging/Mining/Ore/Money).
-    Gather,
-    /// Gimmick with an interaction object but some other record (gate, puzzle...).
-    Interactable,
-    /// An item on the ground: the +0xC0 instance object, or an `item_*`
-    /// gimmick record (ore chunks are `item_basic_onehand` with neither object).
-    Item,
-    /// Gimmick with an instance object that references the player: equipment.
-    Equipment,
-    /// Gimmick with neither object but a known gather record
-    /// (Foraging/Logging/Mining/Ore/Money): a node the game has not armed
-    /// with an interaction object (ore droppings beyond the one in focus).
-    /// The reference mod's AutoArm exists for these.
-    ///
-    /// The placed coin props land here too, and only here: surveyed on
-    /// 2026-09-13 they carry neither an interaction object nor an instance
-    /// object, so before `Family::Money` existed they fell through to
-    /// [`Kind::Inert`] for want of a family rather than for any structural
-    /// reason. `Config::gather_money` is what decides whether one is
-    /// actually targeted.
-    Unarmed,
-    /// Gimmick with neither object and no gather record: the empty twin of a
-    /// node, scenery, or not yet loaded.
-    Inert,
-    Other,
-}
-
-impl Kind {
-    /// Is an actor of this kind something the gatherer will point an event
-    /// at? This is the **one** definition of the candidate set, because two
-    /// places need to agree about it and used to each carry their own copy:
-    /// `game::nearest_gather` builds the candidate list from it, and
-    /// `autogather::Gatherer::review` asks it again to decide whether a target
-    /// it already sent for has gone. A kind that is a candidate in the first
-    /// and not the second is a target that is skinned or gathered and then
-    /// never counted as done; the reverse is a target reviewed forever. They
-    /// cannot drift while they both call this.
-    ///
-    /// `skin_carcasses` is `[Harvest] GatherCarcass`, and it is an argument
-    /// rather than a lookup because this module knows nothing about the ini
-    /// and should not start to. With it `false` a [`Kind::Carcass`] is not a
-    /// candidate **at all** - not a candidate that is then refused - which is
-    /// what keeps the default-off switch from touching any later decision.
-    ///
-    /// Exhaustive on purpose, like `game::survey_rank`: a new [`Kind`] must
-    /// say whether the gatherer aims at it.
-    /// Every variant, so a test can assert a decision was recorded for each.
-    /// An exhaustive `match` forces a new variant to get an *arm*; only this
-    /// forces it to get an assertion, and an arm nobody asserted on is how a
-    /// wrong default ships without anyone noticing.
-    pub const ALL: [Kind; 15] = [
-        Kind::Player,
-        Kind::Character,
-        Kind::Catchable,
-        Kind::Carcass,
-        Kind::CarcassEmpty,
-        Kind::Body,
-        Kind::FriendlyBody,
-        Kind::BodyEmpty,
-        Kind::Gather,
-        Kind::Interactable,
-        Kind::Item,
-        Kind::Equipment,
-        Kind::Unarmed,
-        Kind::Inert,
-        Kind::Other,
-    ];
-
-    /// Whether the gatherer may aim an event at this kind. The one definition:
-    /// `game::nearest_gather` picks targets with it and `autogather::review` asks
-    /// whether a target it already sent at is still one, and the two drifting
-    /// apart is how a target gets sent at and then never retired.
-    pub fn is_gather_candidate(self, corpses: CorpseSwitches) -> bool {
-        match self {
-            Kind::Gather | Kind::Unarmed | Kind::Item | Kind::Catchable => true,
-            Kind::Carcass => corpses.carcass,
-            Kind::Body => corpses.bodies,
-            // "Also": a friendly body needs both switches.
-            Kind::FriendlyBody => corpses.bodies && corpses.friendly_bodies,
-            // An emptied carcass or body is never a target. Firing at one
-            // grants nothing, and counting the refusal is what used to switch
-            // auto-gather off after three corpses.
-            Kind::CarcassEmpty | Kind::BodyEmpty => false,
-            Kind::Player
-            | Kind::Character
-            | Kind::Interactable
-            | Kind::Equipment
-            | Kind::Inert
-            | Kind::Other => false,
-        }
-    }
-}
-
-/// The three corpse switches [`Kind::is_gather_candidate`] takes:
-/// `[Harvest] GatherCarcass`, `GatherBodies` and `GatherFriendlyBodies`.
-/// Plain values rather than the ini's `Config`, because this module knows
-/// nothing about the ini and should not start to; `game::corpse_switches`
-/// builds one from the live config.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CorpseSwitches {
-    pub carcass: bool,
-    pub bodies: bool,
-    pub friendly_bodies: bool,
-}
-
-/// What a dead actor is, before asking whether anything is left on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Corpse {
-    /// An animal: skinned as a carcass.
-    Animal,
-    /// A hostile person or monster (`SpeciesClass::Body`).
-    Body,
-    /// A person who was not an enemy (`SpeciesClass::FriendlyBody`).
-    FriendlyBody,
-}
-
-/// The actor types a body is accepted on: every type `events::creature_preflight`
-/// knows how to check (3, and the 4/5/6 branch whose owner record it also
-/// proves readable). The bodies seen in game on 26361232 (bandits, the
-/// Wandering Freesword) all read type 3.
-pub const BODY_TYPES: [u8; 4] = [3, 4, 5, 6];
-
-/// Decide what a dead actor is, from its type byte, its species class and its
-/// interaction category byte. Pure, so the rule is tested without the game.
-///
-/// - A **body species** decides on its own: `Body` / `FriendlyBody` on any of
-///   [`BODY_TYPES`].
-/// - A **protected species** (`SpeciesClass::Protected`: the player's own
-///   characters and their doubles) is `None` on every type: never searched,
-///   and never skinned as an animal either. This is what keeps bandits on class 0x5A, which
-///   `creature::NPC_CLASSES` does not list, from being skinned as animals.
-/// - An **animal species** (Bug, Fish, Critter, NotHandCatchable) is an
-///   animal on a catchable type, whatever its class byte: the species table
-///   decides, not the class blacklist.
-/// - An **unknown species** (the table not read yet, or a name it does not
-///   hold) is the old rule exactly: a catchable type and a class byte not on
-///   `creature::NPC_CLASSES`.
-///
-/// `None` means "not a corpse this module acts on": `classify` falls through
-/// to `catch_class` as it always has.
-pub fn corpse_kind(ty: u8, species: Option<SpeciesClass>, category: Option<u8>) -> Option<Corpse> {
-    match species {
-        Some(SpeciesClass::Body) => BODY_TYPES.contains(&ty).then_some(Corpse::Body),
-        Some(SpeciesClass::FriendlyBody) => BODY_TYPES.contains(&ty).then_some(Corpse::FriendlyBody),
-        Some(SpeciesClass::Protected) => None,
-        Some(SpeciesClass::Bug | SpeciesClass::Fish | SpeciesClass::Critter | SpeciesClass::NotHandCatchable) => {
-            creature::CATCHABLE_TYPES.contains(&ty).then_some(Corpse::Animal)
-        }
-        None => (creature::CATCHABLE_TYPES.contains(&ty) && !category.is_some_and(creature::is_npc_class))
-            .then_some(Corpse::Animal),
-    }
-}
-
 /// Set once a dead [`SpeciesClass::Protected`] actor has been logged.
 static PROTECTED_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -694,51 +535,6 @@ fn note_dead_protected(actor: usize, ty: u8, row: Option<u16>) {
 pub const OWNER_RECORD_OFF: usize = 0x118;
 /// `owner record + 0x20`: the `u64` owner id, all ones when unowned.
 pub const OWNER_ID_OFF: usize = 0x20;
-/// The owner id of a corpse nobody owns: `-1` as a `u64`.
-pub const NO_OWNER: u64 = u64::MAX;
-
-/// What [`corpse_owner`] read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Owner {
-    /// The game's own reading is `-1`: free to loot.
-    Unowned,
-    /// Owned, or carrying a quest trigger: the game refuses its own loot
-    /// interaction here.
-    Id(u64),
-    /// A read failed: refused, because the plugin cannot tell.
-    Unreadable,
-}
-
-/// The game's own corpse-loot gate, as a pure function of what was read:
-/// `rec` is the `u64` at `sub+0x118` (`None` when the read failed), `id` the
-/// `u64` at `rec+0x20` (`None` when that read failed or was not made).
-///
-/// On 26361232 the catch/carcass function holding the catch-count site
-/// (`0x2DD61E0`) reads, at `+0x2DD65B7`:
-///
-/// ```text
-/// rcx = [r15+0x68]; rbx = [rcx+0x118]
-/// test rbx,rbx; jne -> rbx = [rbx+0x20]      ; owner id
-///               else  rbx = -1                ; no record: unowned
-/// cmp byte [[rcx+0x20]+0x293], 0; je -> alive branch
-/// cmp rbx, -1; je -> loot                    ; else error, nothing granted
-/// ```
-///
-/// so a **null** record is unowned to the game, and so it is here; only a
-/// failed read is refused. The same gate was read statically on 25116796 /
-/// 25246367 (`FUN_142a73c20` / `FUN_142a75360`, `docs/reference-internals.md`
-/// section 17.3, `docs/findings/2026-09-15-skinning.md` section 3) with the
-/// dead flag at `+0x273`.
-pub fn owner_verdict(rec: Option<u64>, id: Option<u64>) -> Owner {
-    match (rec, id) {
-        (None, _) => Owner::Unreadable,
-        (Some(0), _) => Owner::Unowned,
-        (Some(_), None) => Owner::Unreadable,
-        (Some(_), Some(NO_OWNER)) => Owner::Unowned,
-        (Some(_), Some(x)) => Owner::Id(x),
-    }
-}
-
 /// Read a corpse's owner id the way the game's own loot gate does
 /// ([`owner_verdict`]). Three `safe` reads, no RTTI: cheap enough for the
 /// game-thread re-check in `events::send_pickup`.
@@ -844,14 +640,7 @@ pub fn classify(m: &MainModule, actor: usize, player: usize) -> Kind {
                     note_dead_protected(actor, ty, off.and_then(|o| species_at(actor, o)));
                 }
                 if let Some(corpse) = corpse_kind(ty, species, category) {
-                    let full = carcass_has_drops(actor);
-                    return match (corpse, full) {
-                        (Corpse::Animal, true) => Kind::Carcass,
-                        (Corpse::Animal, false) => Kind::CarcassEmpty,
-                        (Corpse::Body, true) => Kind::Body,
-                        (Corpse::FriendlyBody, true) => Kind::FriendlyBody,
-                        (Corpse::Body | Corpse::FriendlyBody, false) => Kind::BodyEmpty,
-                    };
+                    return corpse.kind(carcass_has_drops(actor));
                 }
             }
         }
@@ -866,68 +655,9 @@ pub fn classify(m: &MainModule, actor: usize, player: usize) -> Kind {
     if refers_to_player(actor, player) {
         return Kind::Equipment;
     }
-    // The take-able containers (`desert_core::container_table`) are not
-    // special here: in game they are broken apart to loot, never taken, so
-    // they classify by their objects like any other gimmick (armed: an
-    // `Interactable`, never a candidate). Only the F11 survey names them.
-    if has_inter {
-        match node_identity(m, actor).and_then(|n| n.family) {
-            Some(_) => Kind::Gather,
-            None => Kind::Interactable,
-        }
-    } else if has_inst {
-        Kind::Item
-    } else {
-        match node_identity(m, actor) {
-            Some(n) if n.family.is_some() => Kind::Unarmed,
-            Some(n) if n.name.as_deref().is_some_and(is_ground_item_record) => Kind::Item,
-            _ => Kind::Inert,
-        }
-    }
+    let node = if !has_inter && has_inst { None } else { node_identity(m, actor) };
+    super::classification::gimmick_kind(has_inter, has_inst, node.as_ref())
 }
-
-/// The take-able container class of a gimmick record key, `None` for every
-/// other record (`desert_core::container_table`). Read by the F11 survey's
-/// `container=` label only: nothing targets these records.
-pub fn container_class(key: u32) -> Option<ContainerClass> {
-    desert_core::container_table::container_class(key)
-}
-
-/// Gimmick records that stand for a physical item lying on the ground.
-pub fn is_ground_item_record(name: &str) -> bool {
-    name.starts_with("item_")
-}
-
-/// The subset we are willing to pick up: generic drops such as ore chunks,
-/// never quest or special items.
-pub fn is_basic_item_record(name: &str) -> bool {
-    name.starts_with("item_basic")
-}
-
-/// Dropped gear (`item_basic_equip_*`, e.g. a sword lying in the grass).
-/// Outside the gathering scope; taken only when `GatherGear=1`.
-pub fn is_gear_item_record(name: &str) -> bool {
-    GEAR_RECORD_PREFIXES.iter().any(|p| name.starts_with(p))
-}
-
-/// The `item_basic_*` carrier records that hand over armour or jewellery, by
-/// prefix. `item_basic_equip` and `_equip_offset` were the only two matched
-/// until 2026-09-21; the other thirteen (`_fabric_*`, `_leather_*`, `_steel_*`
-/// armour/boots/gloves, and the four jewellery pieces) carried gear past
-/// `GatherGear=0` unnoticed. The list is the `catch_equip`-tagged rows of
-/// `docs/findings/2026-09-12-drop-carriers.md` section 1; weapons
-/// (`item_basic_onehand`, `_twohand`) and horse tack are deliberately not here,
-/// they were never "gear" in the ini's sense.
-pub const GEAR_RECORD_PREFIXES: [&str; 8] = [
-    "item_basic_equip",
-    "item_basic_fabric_",
-    "item_basic_leather_",
-    "item_basic_steel_",
-    "item_basic_necklace",
-    "item_basic_ring",
-    "item_basic_earring",
-    "item_basic_belt",
-];
 
 /// Compact view of the +0xE0 interaction object: words 0..5 as hex.
 pub fn interaction_words(m: &MainModule, actor: usize) -> String {
@@ -954,15 +684,6 @@ pub fn gimmick_record_index(m: &MainModule, actor: usize) -> Option<u16> {
     let comp = safe::read_ptr(sub + off)?;
     let idx: u16 = safe::read(comp + GIMMICK_RECORD_INDEX_OFF)?;
     (idx != 0xFFFF).then_some(idx)
-}
-
-/// What the node is, by its gimmick record.
-#[derive(Debug, Clone)]
-pub struct NodeIdentity {
-    pub index: u16,
-    pub key: Option<u32>,
-    pub name: Option<String>,
-    pub family: Option<crate::collect::Family>,
 }
 
 pub fn node_identity(m: &MainModule, actor: usize) -> Option<NodeIdentity> {
@@ -1035,8 +756,40 @@ pub fn tab_slots(tab: &InventoryTab) -> Option<Vec<InventorySlot>> {
 }
 
 impl InventoryTab {
+    pub fn valid(&self) -> bool {
+        (1..=MAX_SLOTS).contains(&self.max) && (0..=self.max).contains(&self.used)
+    }
+
+
     pub fn free(&self) -> i32 {
         self.max as i32 - self.used as i32
+    }
+}
+
+/// A fresh snapshot is required on the game thread before enqueue. Compare
+/// slot identities and amounts, without dereferencing old tab pointers.
+#[derive(Debug, Clone)]
+pub struct BagCheck {
+    pub tab: InventoryTab,
+    pub stacks: Vec<InventorySlot>,
+}
+
+impl BagCheck {
+    pub fn current(&self, player: usize) -> bool {
+        let Some(tabs) = inventory_tabs(player) else { return false };
+        let Some(tab) = bag_tab(&tabs, Some(self.tab.id)) else { return false };
+        if tab != self.tab || !tab.valid() { return false; }
+        if tab.free() > 0 { return true; }
+        if self.stacks.is_empty() { return false; }
+        let Some(arr) = safe::read_ptr(tab.ptr) else { return false };
+        let Some(cap) = safe::read::<i16>(tab.ptr + 8).filter(|n| (1..=MAX_SLOTS).contains(n)) else {
+            return false;
+        };
+        self.stacks.iter().all(|s| {
+            let at = arr + usize::from(s.slot) * SLOT_STRIDE;
+            s.slot < cap as u16 && safe::read::<u16>(at + 8) == Some(s.item_index)
+                && safe::read::<i64>(at + 0x10) == Some(s.count)
+        })
     }
 }
 
@@ -1101,12 +854,6 @@ pub const STATUS_FLAG_OFF: usize = 0x293;
 /// The value [`STATUS_FLAG_OFF`] carries on a dead actor. 0 is alive.
 pub const DEAD_FLAG: u8 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatusBytes {
-    pub kind: u8,
-    pub flag: u8,
-}
-
 pub fn status_bytes(m: &MainModule, actor: usize) -> Option<StatusBytes> {
     status_bytes_at(actor, status_off(&component_names(m, actor))?)
 }
@@ -1164,53 +911,6 @@ pub fn status_bytes_at(actor: usize, off: usize) -> Option<StatusBytes> {
     Some(StatusBytes { kind: safe::read(comp + STATUS_KIND_OFF)?, flag: safe::read(comp + STATUS_FLAG_OFF)? })
 }
 
-/// Shop goods, quest items and decoration are never picked up.
-pub fn is_owned_or_special(st: StatusBytes) -> bool {
-    matches!(st.kind, 1 | 0x0F | 0x11)
-}
-
-/// What this plugin makes of a would-be [`Kind::Character`] that the build
-/// says is a creature the player can catch by hand.
-///
-/// `Unknown(c)` is a creature that passes the type-and-status gate but whose
-/// [`interaction_category`] byte has never been seen on a creature we have
-/// actually caught, on that type (`desert_core::creature` holds the two lists
-/// and the evidence for them; a class-0x23 deer on type 3 is one). It is **never targeted**, and it is a variant rather
-/// than a `None` because the looter has something to say about it: the class
-/// is reported once per value per session so the lists can be grown from a
-/// real log.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Catchable {
-    Known(CatchClass),
-    Unknown(u8),
-}
-
-impl Catchable {
-    /// The looter's view of a type byte and an [`interaction_category`]
-    /// byte: the shared class when it is one a recorded catch has shown on
-    /// that type, `Unknown` otherwise. Nothing here may invent a class - see
-    /// `desert_core::creature`, and its `FISH_TYPES` for why the type is
-    /// asked (0x23 is a fish on type 6 and a deer on type 3).
-    ///
-    /// `species` is `crate::species::class` for the actor's species row. A
-    /// known species decides on its own (`creature::catch_class_by_species`):
-    /// a Bug, Fish or Critter species is `Known` whatever the class byte, and
-    /// a `NotHandCatchable` one (a duck, a raccoon) is `None` - not a catch
-    /// candidate at all, so it is never `Kind::Catchable` and never reported
-    /// as an unknown class either. An unknown species is the class bytes.
-    fn of(ty: u8, cat: u8, species: Option<SpeciesClass>) -> Option<Self> {
-        // A person or monster (`Body`, `FriendlyBody`) is no more a catch
-        // than a duck is.
-        if creature::is_never_a_catch(species) {
-            return None;
-        }
-        Some(match creature::catch_class_by_species(ty, cat, species) {
-            Some(c) => Catchable::Known(c),
-            None => Catchable::Unknown(cat),
-        })
-    }
-}
-
 /// Classify a catchable creature by its [`interaction_category`] byte.
 ///
 /// `None` means the actor is not a catch candidate at all: its type byte is
@@ -1240,6 +940,12 @@ impl Catchable {
 /// holds a list of types rather than a single value. See
 /// `docs/reference-internals.md` section 15.5.
 pub fn catch_class(m: &MainModule, actor: usize) -> Option<Catchable> {
+    catch_details(m, actor).map(|(class, _)| class)
+}
+
+/// Keep the row used for classification so a selected catch can be matched
+/// to a grant without another component walk or reading a despawned actor.
+pub(super) fn catch_details(m: &MainModule, actor: usize) -> Option<(Catchable, Option<u16>)> {
     let ty = creature::type_byte(actor)?;
     if !creature::CATCHABLE_TYPES.contains(&ty) {
         return None;
@@ -1259,8 +965,9 @@ pub fn catch_class(m: &MainModule, actor: usize) -> Option<Catchable> {
     let names = component_names(m, actor);
     let off = status_off(&names)?;
     let cat = category_at(actor, off)?;
-    let species = species_at(actor, off).and_then(crate::species::class);
-    Catchable::of(ty, cat, species)
+    let row = species_at(actor, off).filter(|&r| r != u16::MAX);
+    let class = Catchable::of(ty, cat, row.and_then(crate::species::class))?;
+    Some((class, row))
 }
 
 /// Is this actor a carcass the player could skin - a dead animal?
@@ -1389,9 +1096,8 @@ const DROP_ROWS_MAX: u32 = 64;
 /// surveyed `status=00/01` at 288 s - so the dead flag alone cannot tell an
 /// untouched corpse from an emptied one. Without this test the gatherer's
 /// `review` would hand the same carcass back every `NodeCooldown`, the game
-/// would grant nothing each time (the handler is idempotent), and three
-/// rounds of that would trip `MAX_CONSECUTIVE_FAILURES` and switch auto-gather
-/// off with a "bag full?" line that had nothing to do with the bag.
+/// would grant nothing each time (the handler is idempotent), and the
+/// temporary pause after three attempts would only delay the next retry.
 ///
 /// Emptied means **rolled and now empty on both lists**: the latch at
 /// [`DROPS_ROLLED_OFF`] is set and *neither* [`ITEM_ROWS_OFF`] nor
@@ -1574,7 +1280,8 @@ fn scale_row(mask_at: usize, count_at: usize, mult: u32) -> Row {
     // the worst outcome of the three - `FUN_141e93920` *adds* a row's count
     // into an existing one, so a wrapped value would shrink a stack.
     let new = old.saturating_mul(i64::from(mult)).clamp(1, MAX_DROP_COUNT);
-    if !safe::write(count_at, new) {
+    // SAFETY: this is the checked count field of the matching inventory stack.
+    if !unsafe { safe::write(count_at, new) } {
         return Row::Refused;
     }
     Row::Scaled
@@ -1719,197 +1426,38 @@ pub fn interaction_category(m: &MainModule, actor: usize) -> Option<u8> {
 mod tests {
     use super::*;
 
-    /// `GatherGear=0` is a promise about every armour and jewellery carrier,
-    /// not just the two `item_basic_equip*` records it used to match.
     #[test]
-    fn gather_gear_covers_every_armour_and_jewellery_carrier() {
-        for gear in [
-            "item_basic_equip", "item_basic_equip_offset",
-            "item_basic_fabric_armor", "item_basic_fabric_boots", "item_basic_fabric_gloves",
-            "item_basic_leather_armor", "item_basic_leather_boots", "item_basic_leather_gloves",
-            "item_basic_steel_armor", "item_basic_steel_boots", "item_basic_steel_gloves",
-            "item_basic_necklace", "item_basic_ring", "item_basic_earring", "item_basic_belt",
-        ] {
-            assert!(is_gear_item_record(gear), "{gear}");
+    fn queued_pickup_requires_the_same_bag_and_stack() {
+        let mut slots = [0u64; 25];
+        slots[1] = 1309;
+        slots[2] = 15;
+        let mut tab = [0usize; 3];
+        tab[0] = slots.as_ptr() as usize;
+        tab[1] = 1;
+        tab[2] = 1 | (1 << 16) | (1 << 32);
+        let mut tab_ptr = tab.as_ptr() as usize;
+        let mut inventory = [0usize; 5];
+        inventory[3] = (&raw mut tab_ptr) as usize;
+        inventory[4] = 1;
+        let mut sub = [0usize; 24];
+        sub[INVENTORY_OFF / 8] = inventory.as_ptr() as usize;
+        let mut actor = [0usize; 14];
+        actor[0x68 / 8] = sub.as_ptr() as usize;
+        let player = actor.as_ptr() as usize;
+        let check = BagCheck {
+            tab: InventoryTab { ptr: tab_ptr, id: 1, used: 1, max: 1 },
+            stacks: vec![InventorySlot { slot: 0, item_index: 1309, count: 15 }],
+        };
+        assert!(check.current(player));
+        slots[2] += 1;
+        assert!(!check.current(player));
+        slots[2] = 15;
+        tab[2] += 1 << 16;
+        assert!(!check.current(player));
+        for (used, max) in [(146, 145), (-1, 145), (0, 0), (1, 2001)] {
+            assert!(!InventoryTab { used, max, ..check.tab }.valid());
         }
-        for not_gear in [
-            "item_basic_onehand", "item_basic_twohand", "item_basic_arrow", "item_basic_dish",
-            "item_basic_horse_armor", "item_basic_backpack", "item_basic_kuku_money", "item_basic_metal",
-        ] {
-            assert!(!is_gear_item_record(not_gear), "{not_gear}");
-        }
-    }
-
-    /// What the *shared* class bytes are, and that no other byte maps to one,
-    /// is asserted in `desert_core::creature` next to the lists themselves.
-    /// What this file owes is the other half of the rule: a category byte the
-    /// core does not recognise must come back as `Unknown`, never as a class,
-    /// because `game::nearest_gather` targets `Known` and only reports
-    /// `Unknown`. A creature we have never watched being caught is not taken.
-    #[test]
-    fn an_unrecognised_category_is_never_a_class() {
-        // 0x20 is the birds-in-flight class of section 15.5; the rest are the
-        // unidentified species the same surveys turned up, plus the ends.
-        for cat in [0x00, 0x20, 0x2C, 0xFF] {
-            for ty in [3u8, 6] {
-                assert_eq!(Catchable::of(ty, cat, None), Some(Catchable::Unknown(cat)), "type {ty} 0x{cat:02X}");
-            }
-        }
-        // A fish class on the deer's type is not a fish, and that holds for
-        // 0x44 (a fish on type 6 since 26361232) as for 0x23.
-        assert_eq!(Catchable::of(3, 0x23, None), Some(Catchable::Unknown(0x23)));
-        assert_eq!(Catchable::of(3, 0x44, None), Some(Catchable::Unknown(0x44)));
-    }
-
-    /// The candidate set is the one thing `game::nearest_gather` and
-    /// `autogather::Gatherer::review` must agree on, and it is pure logic, so
-    /// it is the part of the skinning change that can honestly be tested
-    /// without the game. What matters is the two edges: a `Carcass` is a
-    /// candidate exactly when `GatherCarcass` is on, and nothing else in the
-    /// enum changes answer when that switch moves.
-    #[test]
-    fn a_carcass_is_a_candidate_only_while_gathercarcass_is_on() {
-        assert!(Kind::Carcass.is_gather_candidate(sw(true, false, false)));
-        assert!(!Kind::Carcass.is_gather_candidate(sw(false, true, true)));
-        for k in [Kind::Gather, Kind::Unarmed, Kind::Item, Kind::Catchable] {
-            for s in every_switch() {
-                assert!(k.is_gather_candidate(s), "{k:?} is a candidate regardless of the switches");
-            }
-        }
-        // Scenery, the player, live characters, his own equipment and the
-        // interactables are never aimed at, and turning skinning on must not
-        // sweep any of them in.
-        // An emptied carcass belongs in this list and not beside `Carcass`:
-        // firing at one grants nothing, and it was counting those refusals
-        // that switched auto-gather off after three corpses. `GatherCarcass=1`
-        // must not bring it back.
-        for k in [
-            Kind::Inert,
-            Kind::Player,
-            Kind::Character,
-            Kind::Equipment,
-            Kind::Interactable,
-            Kind::Other,
-            Kind::CarcassEmpty,
-            Kind::BodyEmpty,
-        ] {
-            for s in every_switch() {
-                assert!(!k.is_gather_candidate(s), "{k:?} must never be a candidate");
-            }
-        }
-    }
-
-    fn sw(carcass: bool, bodies: bool, friendly_bodies: bool) -> CorpseSwitches {
-        CorpseSwitches { carcass, bodies, friendly_bodies }
-    }
-
-    fn every_switch() -> Vec<CorpseSwitches> {
-        let mut v = Vec::new();
-        for c in [false, true] {
-            for b in [false, true] {
-                for f in [false, true] {
-                    v.push(sw(c, b, f));
-                }
-            }
-        }
-        v
-    }
-
-    /// A hostile body needs `GatherBodies`, a friendly one needs that and
-    /// `GatherFriendlyBodies` ("also"), and neither follows `GatherCarcass`.
-    #[test]
-    fn bodies_follow_their_own_switches() {
-        for s in every_switch() {
-            assert_eq!(Kind::Body.is_gather_candidate(s), s.bodies, "{s:?}");
-            assert_eq!(Kind::FriendlyBody.is_gather_candidate(s), s.bodies && s.friendly_bodies, "{s:?}");
-            assert_eq!(Kind::Carcass.is_gather_candidate(s), s.carcass, "{s:?}");
-        }
-    }
-
-    /// The take-able containers are found by gimmick key; ground items,
-    /// chests and furniture doors are not containers.
-    #[test]
-    fn containers_are_found_by_key() {
-        assert_eq!(container_class(1005717), Some(ContainerClass::ItemContainer)); // donation box
-        assert_eq!(container_class(1004116), Some(ContainerClass::ItemContainer)); // breakable sack 06
-        assert_eq!(container_class(1004949), Some(ContainerClass::FurnitureDrop)); // cabinet drop
-        assert_eq!(container_class(1000425), None); // treasurebox_small_01, a chest
-        assert_eq!(container_class(1006143), None); // a cabinet door
-        assert_eq!(container_class(1000022), None); // a ground item
-    }
-
-    /// No container can become a `GatherItems` target: that path takes only
-    /// `item_basic*` records, and no row of the generated table is named like
-    /// one (the names are the row comments). In game these are broken apart,
-    /// never taken.
-    #[test]
-    fn no_container_is_a_ground_item_target() {
-        let src = include_str!("../../../desert-core/src/container_table.rs");
-        let names: Vec<&str> = src
-            .lines()
-            .filter(|l| l.contains(", ContainerClass::") && l.trim_start().starts_with('('))
-            .filter_map(|l| l.split_once("// ").map(|(_, n)| n.trim()))
-            .collect();
-        assert_eq!(names.len(), desert_core::container_table::CONTAINERS.len());
-        for name in names {
-            assert!(!is_ground_item_record(name) && !is_basic_item_record(name), "{name}");
-        }
-    }
-
-    /// The species decides what a corpse is once the table is read; the
-    /// class blacklist only answers for an unknown species.
-    #[test]
-    fn the_species_decides_what_a_corpse_is() {
-        // The 0x5A bandit: unknown species passes the blacklist (the bug the
-        // table fixes); a Body species is a body.
-        assert_eq!(corpse_kind(3, None, Some(0x5A)), Some(Corpse::Animal));
-        assert_eq!(corpse_kind(3, Some(SpeciesClass::Body), Some(0x5A)), Some(Corpse::Body));
-        // 0x66 / 0x71 bodies: refused by the blacklist when unknown, bodies
-        // by species - the Freesword (class 0x66) is a friendly one.
-        for cat in [0x66u8, 0x71, 0x21, 0x33] {
-            assert_eq!(corpse_kind(3, None, Some(cat)), None, "0x{cat:02X}");
-            assert_eq!(corpse_kind(3, Some(SpeciesClass::Body), Some(cat)), Some(Corpse::Body));
-            assert_eq!(corpse_kind(3, Some(SpeciesClass::FriendlyBody), Some(cat)), Some(Corpse::FriendlyBody));
-        }
-        // Every body type, and nothing outside them.
-        for ty in BODY_TYPES {
-            assert_eq!(corpse_kind(ty, Some(SpeciesClass::Body), None), Some(Corpse::Body), "type {ty}");
-        }
-        for ty in [0u8, 1, 2, 7, 8] {
-            assert_eq!(corpse_kind(ty, Some(SpeciesClass::Body), None), None, "type {ty}");
-            assert_eq!(corpse_kind(ty, Some(SpeciesClass::FriendlyBody), None), None, "type {ty}");
-        }
-        // A protected species is never a corpse this module acts on, on any
-        // type and class: not a body, and not an animal either.
-        for ty in 0u8..=255 {
-            for cat in [None, Some(0x5Au8), Some(0x66), Some(0xD9), Some(0x80)] {
-                assert_eq!(corpse_kind(ty, Some(SpeciesClass::Protected), cat), None, "type {ty} {cat:?}");
-            }
-        }
-        // An animal species is a carcass whatever its class byte, even one on
-        // the NPC list, and only on a catchable type.
-        for sp in [SpeciesClass::Bug, SpeciesClass::Fish, SpeciesClass::Critter, SpeciesClass::NotHandCatchable] {
-            assert_eq!(corpse_kind(6, Some(sp), Some(0x66)), Some(Corpse::Animal), "{sp:?}");
-            assert_eq!(corpse_kind(3, Some(sp), None), Some(Corpse::Animal), "{sp:?}");
-            assert_eq!(corpse_kind(4, Some(sp), Some(0xD9)), None, "{sp:?}");
-        }
-        // Unknown species: the old rule, an unreadable class included.
-        assert_eq!(corpse_kind(6, None, Some(0xD9)), Some(Corpse::Animal));
-        assert_eq!(corpse_kind(6, None, None), Some(Corpse::Animal));
-        assert_eq!(corpse_kind(4, None, Some(0xD9)), None);
-    }
-
-    /// The owner gate reads as the game's does: a null record and an id of
-    /// -1 are unowned, any other id is owned, and a failed read refuses.
-    #[test]
-    fn the_owner_gate_matches_the_game() {
-        assert_eq!(owner_verdict(None, None), Owner::Unreadable);
-        assert_eq!(owner_verdict(None, Some(NO_OWNER)), Owner::Unreadable);
-        assert_eq!(owner_verdict(Some(0), None), Owner::Unowned);
-        assert_eq!(owner_verdict(Some(0x1_0000), None), Owner::Unreadable);
-        assert_eq!(owner_verdict(Some(0x1_0000), Some(NO_OWNER)), Owner::Unowned);
-        assert_eq!(owner_verdict(Some(0x1_0000), Some(0)), Owner::Id(0));
-        assert_eq!(owner_verdict(Some(0x1_0000), Some(0xB000_0123)), Owner::Id(0xB000_0123));
+        std::hint::black_box((&slots, &tab, &tab_ptr, &inventory, &sub, &actor));
     }
 
     /// [`corpse_owner`] against a real (own-process) actor -> sub -> record
@@ -1935,61 +1483,6 @@ mod tests {
         // No sub-object at all: unreadable.
         let actor = [0u8; 0x80];
         assert_eq!(corpse_owner(actor.as_ptr() as usize), Owner::Unreadable);
-    }
-
-    /// Every `Kind` has to appear in the test above, or a variant added later
-    /// gets no decision recorded for it. `is_gather_candidate` is exhaustive so
-    /// the compiler forces the *match* arm; nothing forces the assertion, and
-    /// the arm without the assertion is how a wrong default ships quietly.
-    #[test]
-    fn every_kind_is_covered_by_the_candidate_test() {
-        let covered = [
-            Kind::Gather,
-            Kind::Unarmed,
-            Kind::Item,
-            Kind::Catchable,
-            Kind::Carcass,
-            Kind::CarcassEmpty,
-            Kind::Body,
-            Kind::FriendlyBody,
-            Kind::BodyEmpty,
-            Kind::Inert,
-            Kind::Player,
-            Kind::Character,
-            Kind::Equipment,
-            Kind::Interactable,
-            Kind::Other,
-        ];
-        assert_eq!(covered.len(), Kind::ALL.len());
-        for k in Kind::ALL {
-            assert!(covered.contains(&k), "{k:?} is not named in the candidate test");
-        }
-    }
-
-    #[test]
-    fn the_recorded_categories_carry_the_core_class_through() {
-        let known = |c| Some(Catchable::Known(c));
-        assert_eq!(Catchable::of(6, 0x80, None), known(CatchClass::Bug));
-        assert_eq!(Catchable::of(3, 0x80, None), known(CatchClass::Bug));
-        assert_eq!(Catchable::of(6, 0x23, None), known(CatchClass::Fish));
-        assert_eq!(Catchable::of(6, 0x65, None), known(CatchClass::Fish));
-        assert_eq!(Catchable::of(6, 0x83, None), known(CatchClass::Fish));
-        // The Rice Fish: the insects' class on type 6, a fish by its species.
-        assert_eq!(Catchable::of(6, 0x80, Some(SpeciesClass::Fish)), known(CatchClass::Fish));
-        assert_eq!(Catchable::of(3, 0x80, Some(SpeciesClass::Bug)), known(CatchClass::Bug));
-        // A critter only ever comes from its species.
-        assert_eq!(Catchable::of(6, 0x20, Some(SpeciesClass::Critter)), known(CatchClass::Critter));
-        // The raccoon (row 6684 on 26361232) reads the insects' 0x80 and is
-        // carried and skinned: not a catch candidate at all, on either type.
-        for ty in [6u8, 3] {
-            assert_eq!(Catchable::of(ty, 0x80, Some(SpeciesClass::NotHandCatchable)), None, "type {ty}");
-            assert_eq!(Catchable::of(ty, 0x23, Some(SpeciesClass::NotHandCatchable)), None, "type {ty}");
-            // A living bandit or citizen is never a catch candidate either.
-            assert_eq!(Catchable::of(ty, 0x66, Some(SpeciesClass::Body)), None, "type {ty}");
-            assert_eq!(Catchable::of(ty, 0x80, Some(SpeciesClass::FriendlyBody)), None, "type {ty}");
-            assert_eq!(Catchable::of(ty, 0x80, Some(SpeciesClass::Protected)), None, "type {ty}");
-            assert_eq!(Catchable::of(ty, 0x23, Some(SpeciesClass::Protected)), None, "type {ty}");
-        }
     }
 
     /// [`eid_map`] used to also reject any map whose `capacity` exceeded

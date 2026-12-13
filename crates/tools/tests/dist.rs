@@ -1,25 +1,5 @@
-//! The `dist` binary, end to end.
-//!
-//! Nearly everything here is `#[ignore]`d, and for a blunter reason than the
-//! other ignored tests in this directory: `dist` DELETES `dist/` before it
-//! writes. A test that ran on a bare `cargo test` would throw away the
-//! archives somebody was halfway through uploading. The two that do run are
-//! the ones with no side effects at all - and one of them exists precisely to
-//! prove that the unknown-package path is side-effect-free, because that is
-//! the path a mistyped release tag takes.
-//!
-//! What the ignored ones check is what a release depends on and nothing else
-//! can see:
-//!
-//!   * two runs give byte-identical archives, including with `TZ` set west of
-//!     UTC - the exact case the DIST_EPOCH comment in `dist/archive.rs` is
-//!     about, and the one a 1980 stamp underflows in;
-//!   * the entry order, names, stamps and modes are the ones `dist.sh` wrote,
-//!     because DMM reads `dmm_pack.json` only at the zip root and a reordered
-//!     or renamed entry is a broken install, not a cosmetic change;
-//!   * `SHA256SUMS` is what `sha256sum --check --strict` parses, and says what
-//!     coreutils says. The release workflow runs that check; a format this
-//!     tool alone agrees with would fail after the tag is already pushed.
+//! Packaging tests rebuild dist/ and are opt-in. Invalid names must fail
+//! before touching any existing archives.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -65,97 +45,54 @@ fn dist_listing() -> Option<Vec<String>> {
     Some(names)
 }
 
-fn pack_zip() -> PathBuf {
-    let version: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(root().join("desert-gatherer-dmm/dmm_pack.json")).unwrap(),
-    )
-    .unwrap();
-    let version = version["version"].as_str().unwrap().to_string();
-    root().join(format!("dist/DesertGatherer-DMM-{version}.zip"))
-}
-
-#[test]
-fn an_unknown_package_is_rejected_before_anything_is_deleted() {
-    let _dist = exclusive();
-    // A mistyped tag reaching the release workflow must not cost the previous
-    // build. `dist.sh` validated first for the same reason; this is the test
-    // that would notice the order being swapped.
-    let before = dist_listing();
-    let out = run(&["desert-tooling-typo"]);
-    assert_eq!(out.status.code(), Some(1));
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("unknown package 'desert-tooling-typo'"), "stderr was {err:?}");
-    assert!(
-        err.contains("desert-tooling") && err.contains("desert-gatherer-dmm"),
-        "the message must name the valid packages: {err:?}"
-    );
-    assert_eq!(dist_listing(), before, "dist/ changed on the error path");
-}
-
-#[test]
-fn the_pack_ships_exactly_twelve_modules() {
-    // The sanity gate `dist.sh` carried, checked against the repository rather
-    // than through a build: the pack is twelve multipliers, and a half-landed
-    // thirteenth (or a deleted twelfth) must fail the release rather than ship
-    // a pack DMM will show with a hole in it.
-    let src = root().join("desert-gatherer-dmm");
-    let modules: Vec<String> = std::fs::read_dir(&src)
+fn plugin_zip() -> PathBuf {
+    let version = std::fs::read_to_string(root().join("crates/desert-tooling/Cargo.toml"))
         .unwrap()
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.contains(" - ") && n.ends_with("X.json"))
-        .collect();
-    assert_eq!(modules.len(), 12, "found {modules:?}");
+        .lines()
+        .find(|l| l.starts_with("version"))
+        .and_then(|l| l.split('"').nth(1).map(str::to_string))
+        .unwrap();
+    root().join(format!("dist/DesertTooling-{version}.zip"))
+}
+
+#[test]
+fn invalid_or_retired_packages_leave_dist_untouched() {
+    let _dist = exclusive();
+    let before = dist_listing();
+    for name in ["desert-tooling-typo", "desert-gatherer-dmm"] {
+        let out = run(&[name]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("expected desert-tooling"));
+        assert_eq!(dist_listing(), before);
+    }
 }
 
 #[test]
 #[ignore = "wipes and rebuilds dist/"]
-fn the_pack_zip_is_reproducible_and_ignores_the_local_timezone() {
+fn the_plugin_zip_is_reproducible_and_ignores_the_local_timezone() {
     let _dist = exclusive();
-    assert!(run(&["desert-gatherer-dmm"]).status.success());
-    let first = std::fs::read(pack_zip()).unwrap();
+    assert!(run(&["desert-tooling"]).status.success());
+    let first = std::fs::read(plugin_zip()).unwrap();
 
-    assert!(run(&["desert-gatherer-dmm"]).status.success());
-    let second = std::fs::read(pack_zip()).unwrap();
+    assert!(run(&["desert-tooling"]).status.success());
+    let second = std::fs::read(plugin_zip()).unwrap();
     assert_eq!(first, second, "two runs disagreed");
 
     // West of UTC is where a DOS timestamp built from a 1980 epoch underflows,
     // and where the shell version silently stamped a different date. The
     // archive must not be able to tell.
     let out = Command::new(env!("CARGO_BIN_EXE_dist"))
-        .arg("desert-gatherer-dmm")
+        .arg("desert-tooling")
         .current_dir(root())
         .env("TZ", "America/Los_Angeles")
         .output()
         .unwrap();
     assert!(out.status.success());
-    let west = std::fs::read(pack_zip()).unwrap();
+    let west = std::fs::read(plugin_zip()).unwrap();
     assert_eq!(first, west, "TZ reached the archive");
 }
 
-#[test]
-#[ignore = "wipes and rebuilds dist/"]
-fn the_pack_zip_has_the_layout_dmm_needs() {
-    let _dist = exclusive();
-    assert!(run(&["desert-gatherer-dmm"]).status.success());
-    let file = std::fs::File::open(pack_zip()).unwrap();
-    let mut zip = zip::ZipArchive::new(file).unwrap();
-
-    let names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
-        .collect();
-    // Flat, manifest first: DMM reads a pack's title and description only when
-    // dmm_pack.json is at the zip ROOT, so a wrapper folder would leave the
-    // pack card showing the folder name instead.
-    assert_eq!(names[0], "dmm_pack.json");
-    assert!(names.iter().all(|n| !n.contains('/')), "not flat: {names:?}");
-    assert_eq!(names.len(), 15, "{names:?}");
-    // Twelve modules in byte order, then the docs. No rebaser any more: the
-    // pack is generated by `dmm-pack` in crates/tools/, not a file in it.
-    assert_eq!(&names[13..], ["README.md", "VERIFICATION.txt"]);
-    let modules = &names[1..13];
-    assert!(modules.windows(2).all(|w| w[0] < w[1]), "modules out of order: {modules:?}");
-
+fn check_metadata(zip: &mut zip::ZipArchive<std::fs::File>) {
     for i in 0..zip.len() {
         let entry = zip.by_index(i).unwrap();
         let t = entry.last_modified().unwrap();
@@ -163,7 +100,7 @@ fn the_pack_zip_has_the_layout_dmm_needs() {
             (t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()),
             (2020, 1, 1, 0, 0, 0),
             "{} carries a stamp that is not DIST_EPOCH",
-            entry.name()
+            entry.name().unwrap()
         );
         // 0o644, as `install -m 644` gave every staged file. The umask must
         // not reach the archive.
@@ -171,7 +108,7 @@ fn the_pack_zip_has_the_layout_dmm_needs() {
             entry.unix_mode().map(|m| m & 0o777),
             Some(0o644),
             "{} has the wrong mode",
-            entry.name()
+            entry.name().unwrap()
         );
     }
 }
@@ -180,7 +117,7 @@ fn the_pack_zip_has_the_layout_dmm_needs() {
 #[ignore = "wipes and rebuilds dist/"]
 fn sha256sums_is_what_coreutils_and_the_release_workflow_expect() {
     let _dist = exclusive();
-    assert!(run(&["desert-gatherer-dmm"]).status.success());
+    assert!(run(&["desert-tooling"]).status.success());
     let dist = root().join("dist");
     let sums = std::fs::read_to_string(dist.join("SHA256SUMS")).unwrap();
 
@@ -198,10 +135,8 @@ fn sha256sums_is_what_coreutils_and_the_release_workflow_expect() {
 
     // And the digests are right, checked against the implementation everyone
     // else's `sha256sum --check` will use.
-    // The pack's name comes from `dmm_pack.json`, as `dist` itself reads it;
-    // this line said `DesertGatherer-DMM-1.1.zip` until the pack went to 1.2.
     let out = Command::new("sha256sum")
-        .arg(pack_zip().file_name().unwrap())
+        .arg(plugin_zip().file_name().unwrap())
         .current_dir(&dist)
         .output()
         .expect("coreutils sha256sum");
@@ -228,9 +163,9 @@ fn the_working_directory_does_not_decide_which_dist_is_deleted() {
     // nothing enforces that, and a cwd-relative `dist` would delete or create
     // the wrong directory. Every path goes through `paths::repo_root()`.
     let elsewhere = tempfile::tempdir().unwrap();
-    let out = run_in(elsewhere.path(), &["desert-gatherer-dmm"]);
+    let out = run_in(elsewhere.path(), &["desert-tooling"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(pack_zip().is_file(), "the zip did not land in the repo's dist/");
+    assert!(plugin_zip().is_file(), "the zip did not land in the repo's dist/");
     assert!(
         !elsewhere.path().join("dist").exists(),
         "a stray dist/ was created beside the working directory"
@@ -241,20 +176,14 @@ fn the_working_directory_does_not_decide_which_dist_is_deleted() {
 #[ignore = "wipes and rebuilds dist/, and needs `just build` for the Windows DLL"]
 fn the_plugin_zip_is_flat_and_carries_the_whole_install() {
     let _dist = exclusive();
-    let out = run(&["desert-tooling"]);
+    let out = run(&[]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
-    let version = std::fs::read_to_string(root().join("crates/desert-tooling/Cargo.toml"))
-        .unwrap()
-        .lines()
-        .find(|l| l.starts_with("version"))
-        .and_then(|l| l.split('"').nth(1).map(str::to_string))
-        .unwrap();
-    let path = root().join(format!("dist/DesertTooling-{version}.zip"));
+    let path = plugin_zip();
 
     let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
     let names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
         .collect();
     // FLAT and in this order: extracting straight into bin64 must leave the
     // .asi next to winmm.dll with nothing to move afterwards, and DMM accepts
@@ -278,10 +207,9 @@ fn the_plugin_zip_is_flat_and_carries_the_whole_install() {
     std::io::copy(&mut zip.by_name("DesertTooling.asi").unwrap(), &mut packed).unwrap();
     assert_eq!(packed, built, "the packed .asi is not the built DLL");
 
-    // Only this package's zip: a release tagged for one package must not
-    // publish the other one's stale version number over new bytes.
+    check_metadata(&mut zip);
     assert_eq!(
         dist_listing().unwrap(),
-        [format!("DesertTooling-{version}.zip"), "SHA256SUMS".to_string()]
+        [path.file_name().unwrap().to_string_lossy().as_ref(), "SHA256SUMS"]
     );
 }

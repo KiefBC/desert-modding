@@ -22,8 +22,7 @@
 //!
 //! # What it writes, and where
 //!
-//! Exactly two places in this crate write to the game, and each is one
-//! function:
+//! Two paths edit game records.
 //!
 //! * **The load path, [`hook`]'s `put`**: into the raw stream buffer the
 //!   hooked loader was handed, inside the one record it is about to parse
@@ -32,13 +31,14 @@
 //!   offsets the record's walk to its last byte returned
 //!   (`desert_core::dispatch_walk`): a mission's middle-step duration
 //!   (`u32`), `needSkillInfo` (`u32`, the raw `0` that means none),
-//!   `needOperatorMinCount` (`u32`, `1`), and both `i64` halves of a dropset
+//!   `needOperatorMinCount` (`u32`, `1`), eligible resource quantities
+//!   through `materials::write_costs`, and both `i64` halves of a dropset
 //!   entry's min/max pair. Nothing under `DryRun=1`.
-//! * **The live path, [`apply`]'s `Ctx::put`**: into the parsed objects of
+//! * **The live path, [`apply`]'s `Ctx::put` and `entry`**: into the parsed objects of
 //!   records loaded right now, when a lever moves mid-session - the same
 //!   fields at their parsed offsets (`node::parsed`), from the vanilla the
-//!   hooks remembered ([`remember`]). Under `DryRun=1` or `Enabled=0` it is
-//!   handed vanilla levers, so it writes the remembered vanilla back.
+//!   hooks remembered ([`remember`]). Preview skips live writes. Outside
+//!   preview, disabling the subsystem restores remembered vanilla values.
 //!
 //! The live path also stamps manager entries' expiry before it writes
 //! (`desert_core::manager::pin`), so the game cannot free an object
@@ -68,11 +68,12 @@
 //!
 //! # The levers
 //!
-//! Five settings over five fields (`Rewards` writes both halves of a pair):
+//! The loader and live pass use the following fields.
 //!
 //! | Lever | Raw field (load) | Parsed field (live) | Note |
 //! | --- | --- | --- | --- |
 //! | `Speed` | middle step `operationProgress`, `u32` tenths of an hour | `steps[1]+0x08` | floored at one tenth |
+//! | `MaterialReduction` | fixed material quantity, i64 at row +12 | vector +0x98, quantity at row +8 | camp materials only, never funds |
 //! | `NoSkillRequirement` | `needSkillInfo`, `u32` `Skill` key, write `0` | `OP_SKILL_REQ` `+0xCA`, `u16` index, write `0xFFFF` | a parsed `0` makes a mission unstartable |
 //! | `AnyOperatorCount` | `needOperatorMinCount`, `u32`, write `1` | `OP_MIN_OPERATORS` `+0xB8` | `0` is stricter, not laxer; the one field a save could keep if the banking gates were on |
 //! | `Rewards` | entry min/max `i64` pair, every kind but 13 | `+0x38`/`+0x40` | both halves, or entries invert |
@@ -146,6 +147,7 @@ pub use desert_core::{module, safe};
 // (`census`, Windows-only) reads and logs and does nothing else.
 pub mod buff;
 pub mod config;
+pub mod materials;
 pub mod node;
 // The load-time patch over a walked record: pure, so every decision and the
 // apply oracle run natively.

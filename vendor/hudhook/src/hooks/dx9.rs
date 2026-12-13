@@ -217,12 +217,12 @@ impl ImguiDx9Hooks {
 }
 
 impl Hooks for ImguiDx9Hooks {
-    fn from_render_loop<T>(t: T) -> Box<Self>
+    fn from_render_loop<T>(t: T) -> std::result::Result<Box<Self>, crate::mh::MH_STATUS>
     where
         Self: Sized,
         T: ImguiRenderLoop + Send + Sync + 'static,
     {
-        Box::new(unsafe { Self::new(t) })
+        Ok(Box::new(unsafe { Self::new(t) }))
     }
 
     fn hooks(&self) -> &[MhHook] {

@@ -93,6 +93,15 @@ pub enum Flushed {
     Failed,
 }
 
+/// Shared only within one frame's read phase. Defer both the stat and
+/// stable read until a clean section needs them. Saves always read afresh.
+#[derive(Default)]
+pub struct FilePoll {
+    path: Option<PathBuf>,
+    stamp: Option<SystemTime>,
+    contents: Option<std::io::Result<(SystemTime, String)>>,
+}
+
 pub struct Store<M: IniModel> {
     path: PathBuf,
     /// The file's own name, taken from the model once so a log line or a
@@ -102,6 +111,8 @@ pub struct Store<M: IniModel> {
     pub model: M,
     /// Modified time of the file as the store last read or wrote it.
     mtime: Option<SystemTime>,
+    // Normalized model values when we last accepted a complete file.
+    baseline: std::collections::HashMap<String, String>,
     dirty: bool,
     /// The last read or write failed, so back off to [`RETRY_INTERVAL`].
     failed: bool,
@@ -121,6 +132,7 @@ impl<M: IniModel> Store<M> {
         let mut s = Store {
             path: dir.join(&name),
             name,
+            baseline: Self::values(&model),
             model,
             mtime: None,
             dirty: false,
@@ -129,8 +141,12 @@ impl<M: IniModel> Store<M> {
             last_poll: now,
             status: None,
         };
-        s.reload();
+        s.accept(&desert_core::ini::read_stable(&s.path));
         s
+    }
+
+    fn values(model: &M) -> std::collections::HashMap<String, String> {
+        model.pairs().into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
     }
 
     pub fn path(&self) -> &Path {
@@ -157,6 +173,11 @@ impl<M: IniModel> Store<M> {
     /// Returns `true` if the model was replaced from disk, so the caller can
     /// log it.
     pub fn poll(&mut self, now: Instant) -> bool {
+        self.poll_shared(now, &mut FilePoll::default())
+    }
+
+    /// Reuse the same file observation for adjacent sections in this frame.
+    pub fn poll_shared(&mut self, now: Instant, file: &mut FilePoll) -> bool {
         if now.duration_since(self.last_poll) < POLL_INTERVAL {
             return false;
         }
@@ -166,22 +187,24 @@ impl<M: IniModel> Store<M> {
         if self.dirty {
             return false;
         }
-        let seen = file_mtime(&self.path);
-        if seen.is_none() || seen == self.mtime {
+        if file.path.as_deref() != Some(self.path.as_path()) {
+            file.path = Some(self.path.clone());
+            file.stamp = file_mtime(&self.path);
+            file.contents = None;
+        }
+        if file.stamp.is_none() || file.stamp == self.mtime {
             return false;
         }
-        self.reload()
+        let contents = file.contents.get_or_insert_with(|| desert_core::ini::read_stable(&self.path));
+        self.accept(contents)
     }
 
-    /// Read and parse the file, replacing the model. `true` if it worked.
-    fn reload(&mut self) -> bool {
-        match std::fs::read_to_string(&self.path) {
-            Ok(text) => {
-                // Take the modified time from AFTER the read: if the file is
-                // rewritten between the stat and the read, the next poll sees
-                // a newer stamp and reads again rather than missing the change.
-                self.mtime = file_mtime(&self.path);
-                self.model.parse_ini(&text);
+    fn accept(&mut self, contents: &std::io::Result<(SystemTime, String)>) -> bool {
+        match contents {
+            Ok((stamp, text)) => {
+                self.mtime = Some(*stamp);
+                self.model.parse_ini(text);
+                self.baseline = Self::values(&self.model);
                 self.status = None;
                 self.failed = false;
                 true
@@ -226,11 +249,21 @@ impl<M: IniModel> Store<M> {
         }
         self.last_flush = now;
 
-        let (text, outcome) = match std::fs::read_to_string(&self.path) {
-            Ok(existing) => (
-                rewrite::rewrite(&existing, self.model.ini_section(), &self.model.pairs()),
-                Flushed::Wrote,
-            ),
+        let (text, outcome) = match desert_core::ini::read_stable(&self.path) {
+            Ok((_, existing)) => {
+                // Preserve hand edits made since the last poll, even in our
+                // section. Local changes win conflicts on the same key.
+                let section = self.model.ini_section();
+                let mut changes = self.model.pairs();
+                let present: Vec<_> = desert_core::ini::lines_in_section(&existing, section)
+                    .filter_map(|line| match line {
+                        desert_core::ini::Line::Pair(k, _) => Some(k),
+                        _ => None,
+                    }).collect();
+                changes.retain(|(k, v)| self.baseline.get(*k) != Some(v)
+                    || !present.iter().any(|key| key.eq_ignore_ascii_case(k)));
+                (rewrite::rewrite(&existing, section, &changes), Flushed::Wrote)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let header = self.model.created_header();
                 (
@@ -250,6 +283,8 @@ impl<M: IniModel> Store<M> {
         match rewrite::write_atomically(&self.path, &text) {
             Ok(()) => {
                 self.dirty = false;
+                self.model.parse_ini(&text);
+                self.baseline = Self::values(&self.model);
                 // Our own write, so remember its stamp; otherwise the next
                 // poll would see a change and reload what we just wrote.
                 self.mtime = file_mtime(&self.path);
@@ -406,6 +441,24 @@ mod tests {
     }
 
     #[test]
+    fn a_dirty_slider_preserves_a_hand_edit_in_the_same_section() {
+        let d = tmpdir();
+        let path = d.join(INI);
+        std::fs::write(&path, "[TestMod]\nForaging=2\nOre=1\n").unwrap();
+        let now = Instant::now();
+        let mut s = Store::new(&d, model(), now);
+        set(&mut s.model, "Ore", "4");
+        s.touch();
+        std::fs::write(&path, "[TestMod]\nForaging=9\nOre=1\n").unwrap();
+        assert_eq!(s.flush(now, true), Some(Flushed::Wrote));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("Foraging=9"));
+        assert!(text.contains("Ore=4"));
+        assert_eq!(get(&s.model, "Foraging"), "9");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
     fn two_stores_share_one_file_without_treading_on_each_other() {
         // The shape of the shipped ini: three subsystems, one file, `Enabled`
         // under every header. Each store writes only its own section.
@@ -507,6 +560,35 @@ mod tests {
         bump_mtime(&path);
         assert!(s.poll(t0 + POLL_INTERVAL));
         assert_eq!(get(&s.model, "Foraging"), "8");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn sections_share_one_revision_per_poll_but_save_against_the_latest_file() {
+        let d = tmpdir();
+        let t = Instant::now();
+        let mut first = Store::new(&d, model(), t);
+        let mut second = Store::new(&d, DynModel::new(section("Other", "Other")), t);
+        let path = d.join(INI);
+        std::fs::write(&path, "[TestMod]\nForaging=4\n[Other]\nOre=7\n").unwrap();
+        let mut poll = FilePoll::default();
+        let now = t + POLL_INTERVAL;
+        assert!(first.poll_shared(now, &mut poll));
+        assert_eq!(get(&first.model, "Foraging"), "4");
+        std::fs::write(&path, "[TestMod]\nForaging=8\n[Other]\nOre=9\n").unwrap();
+        bump_mtime(&path);
+        assert!(second.poll_shared(now, &mut poll));
+        assert_eq!(get(&second.model, "Ore"), "7");
+        set(&mut second.model, "Foraging", "5");
+        second.touch();
+        assert_eq!(second.flush(now, true), Some(Flushed::Wrote));
+        bump_mtime(&path);
+        let next = now + POLL_INTERVAL;
+        assert!(first.poll_shared(next, &mut FilePoll::default()));
+        assert_eq!(get(&first.model, "Foraging"), "8");
+        let saved = Store::new(&d, DynModel::new(section("Other", "Other")), next);
+        assert_eq!(get(&saved.model, "Ore"), "9");
+        assert_eq!(get(&saved.model, "Foraging"), "5");
         std::fs::remove_dir_all(&d).ok();
     }
 

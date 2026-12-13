@@ -8,31 +8,16 @@
 //! release-notes desert-tooling-v0.3.0 --package    just the package name
 //! ```
 //!
-//! The tag names one package and its version (VERSIONING.md step 6):
+//! The tag must match the version in `crates/desert-tooling/Cargo.toml`.
+//! The workflow checks this before building so the release page and the
+//! plugin log always report the same version.
 //!
-//! ```text
-//! desert-tooling-v<semver>       Desert Tooling       version from crates/desert-tooling/Cargo.toml
-//! desert-gatherer-dmm-v<x.y>     Desert Gatherer DMM  version from desert-gatherer-dmm/dmm_pack.json
-//! ```
-//!
-//! The version in the tag must equal the one in that source of truth, or this
-//! exits 1: a release built from a commit whose `Cargo.toml` disagrees with its
-//! tag would print one number on the log's first line and carry another on the
-//! release page. The release workflow runs this before it builds anything.
-//!
-//! The notes are the package's own changelog entry for that version (the DMM
-//! pack keeps its history in its README's "What Version" section), then, with
-//! `--sums`, the SHA256 of every file attached to the release.
+//! Release notes include the changelog entry and, with `--sums`, the archive checksum.
 //!
 //! `--changelog` prints that entry and nothing else. It is what the release
 //! workflow sends to the mod's Nexus Mods page, where the file list and the
 //! checksum table would be noise: a Nexus page carries one package, and its
 //! Files tab already shows what is attached.
-//!
-//! Ported from the retired `release-notes.py`. `.github/workflows/release.yml` pipes
-//! this into `gh release create` and into `$GITHUB_OUTPUT`, so stdout is
-//! byte-for-byte what the Python printed, down to the blank line before the
-//! Files heading, and the two refusals still exit 1 with the same wording.
 
 use std::path::{Path, PathBuf};
 
@@ -43,56 +28,8 @@ use regex::Regex;
 use desert_tools::paths;
 
 const SEMVER: &str = r"\d+\.\d+\.\d+";
-const PACK_VERSION: &str = r"\d+\.\d+";
-
-/// Where a package's version really lives. The tag only claims a version; this
-/// is what it is checked against.
-enum Source {
-    /// The `[package]` version of a crate in the workspace.
-    Cargo(&'static str),
-    /// `desert-gatherer-dmm/dmm_pack.json`. The pack is not a crate.
-    Pack,
-}
-
-/// Which heading in the history file holds the entry for a version.
-enum Heading {
-    /// Keep a Changelog: one `## [x.y.z]` heading per release.
-    PerVersion,
-    /// The DMM pack's README has one standing section instead, rewritten in
-    /// place each time the pack is rebuilt.
-    Fixed(&'static str),
-}
-
-struct Package {
-    /// Tag prefix.
-    prefix: &'static str,
-    /// Display name, which with the version becomes the release title.
-    name: &'static str,
-    /// What the version in the tag is allowed to look like.
-    version_pattern: &'static str,
-    source: Source,
-    history: &'static str,
-    heading: Heading,
-}
-
-static PACKAGES: [Package; 2] = [
-    Package {
-        prefix: "desert-tooling",
-        name: "Desert Tooling",
-        version_pattern: SEMVER,
-        source: Source::Cargo("desert-tooling"),
-        history: "crates/desert-tooling/CHANGELOG.md",
-        heading: Heading::PerVersion,
-    },
-    Package {
-        prefix: "desert-gatherer-dmm",
-        name: "Desert Gatherer DMM pack",
-        version_pattern: PACK_VERSION,
-        source: Source::Pack,
-        history: "desert-gatherer-dmm/README.md",
-        heading: Heading::Fixed("## What Version"),
-    },
-];
+const PACKAGE: &str = "desert-tooling";
+const HISTORY: &str = "crates/desert-tooling/CHANGELOG.md";
 
 #[derive(Parser)]
 #[command(
@@ -197,49 +134,15 @@ fn cargo_version(root: &Path, crate_name: &str) -> Result<String> {
     }
 }
 
-fn pack_version(root: &Path) -> Result<String> {
-    let manifest = root.join("desert-gatherer-dmm").join("dmm_pack.json");
-    let text = std::fs::read_to_string(&manifest)
-        .with_context(|| format!("cannot read {}", manifest.display()))?;
-    let usable = Regex::new(&format!(r"\A{PACK_VERSION}\z")).unwrap();
-    let version = serde_json::from_str::<serde_json::Value>(&text)
-        .with_context(|| format!("cannot parse {}", manifest.display()))?
-        .get("version")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    match version {
-        Some(v) if usable.is_match(&v) => Ok(v),
-        _ => fail(&format!(
-            "release-notes: no version in {}",
-            manifest.display()
+fn parse_tag(tag: &str) -> String {
+    let pattern = Regex::new(&format!(r"\A{PACKAGE}-v({SEMVER})\z")).unwrap();
+    match pattern.captures(tag) {
+        Some(found) => found[1].to_string(),
+        None => fail(&format!(
+            "release-notes: tag {} must match {PACKAGE}-v<version>",
+            py_repr(tag)
         )),
     }
-}
-
-/// `desert-gatherer-dmm-v1.1` -> (the pack, "1.1"). Longest prefix wins.
-fn parse_tag(tag: &str) -> (&'static Package, String) {
-    let mut by_length: Vec<&Package> = PACKAGES.iter().collect();
-    by_length.sort_by_key(|p| std::cmp::Reverse(p.prefix.len()));
-    for package in by_length {
-        let pattern = Regex::new(&format!(
-            r"\A{}-v({})\z",
-            regex::escape(package.prefix),
-            package.version_pattern
-        ))
-        .unwrap();
-        if let Some(found) = pattern.captures(tag) {
-            return (package, found[1].to_string());
-        }
-    }
-    let expected = PACKAGES
-        .iter()
-        .map(|p| format!("{}-v<version>", p.prefix))
-        .collect::<Vec<_>>()
-        .join(", ");
-    fail(&format!(
-        "release-notes: tag {} is not one of {expected}",
-        py_repr(tag)
-    ));
 }
 
 /// The body under the first `## ` heading matching `heading`, up to the next `## `.
@@ -302,12 +205,8 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let root = paths::repo_root()?;
 
-    let (package, tagged) = parse_tag(&cli.tag);
-
-    let actual = match package.source {
-        Source::Cargo(crate_name) => cargo_version(&root, crate_name)?,
-        Source::Pack => pack_version(&root)?,
-    };
+    let tagged = parse_tag(&cli.tag);
+    let actual = cargo_version(&root, PACKAGE)?;
     if tagged != actual {
         fail(&format!(
             "release-notes: tag {} says {tagged}, but the source says {actual}. \
@@ -317,21 +216,18 @@ fn main() -> Result<()> {
     }
 
     if cli.package {
-        println!("{}", package.prefix);
+        println!("{PACKAGE}");
         return Ok(());
     }
 
-    let title = format!("{} {tagged}", package.name);
+    let title = format!("Desert Tooling {tagged}");
     if cli.title {
         println!("{title}");
         return Ok(());
     }
 
-    let heading = match package.heading {
-        Heading::PerVersion => format!(r"## \[{}\]", py_re_escape(&tagged)),
-        Heading::Fixed(fixed) => fixed.to_string(),
-    };
-    let entry = section(&root, package.history, &heading)?;
+    let heading = format!(r"## \[{}\]", py_re_escape(&tagged));
+    let entry = section(&root, HISTORY, &heading)?;
     if cli.changelog {
         println!("{entry}");
         return Ok(());
@@ -342,10 +238,7 @@ fn main() -> Result<()> {
         String::new(),
         "## Files".to_string(),
         String::new(),
-        format!(
-            "{title} only, built from the tagged commit. The other packages in this repository \
-             are versioned separately and each has its own tag and its own releases."
-        ),
+        format!("{title} built from the tagged commit."),
     ];
     if let Some(sums) = &cli.sums {
         parts.push(String::new());
@@ -382,15 +275,8 @@ mod tests {
     }
 
     #[test]
-    fn the_longest_tag_prefix_wins() {
-        // "desert-gatherer-dmm" would be unreachable if a shorter prefix were
-        // allowed to match first; the pack's x.y version is the giveaway.
-        let (package, version) = parse_tag("desert-gatherer-dmm-v1.1");
-        assert_eq!(package.prefix, "desert-gatherer-dmm");
-        assert_eq!(version, "1.1");
-        let (package, version) = parse_tag("desert-tooling-v0.6.0");
-        assert_eq!(package.prefix, "desert-tooling");
-        assert_eq!(version, "0.6.0");
+    fn plugin_tag_supplies_the_version() {
+        assert_eq!(parse_tag("desert-tooling-v0.6.0"), "0.6.0");
     }
 
     #[test]

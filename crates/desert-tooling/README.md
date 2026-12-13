@@ -1,8 +1,13 @@
 # Desert Tooling
 
-**Version 0.17.0**, for Crimson Desert Enhanced, Steam build **26949954**.
+**Version 0.19.2**, for Crimson Desert Enhanced, Steam build **27311695**.
 [Changelog](CHANGELOG.md) · [versioning](../VERSIONING.md).
 
+> **Steam build 27311695 works in game.** The player confirmed the plugin
+> on 2026-12-13. Tests in a loaded save covered gathering, automatic pickups,
+> skinning, catches, ground item yields and Dispatch material reduction.
+> Freshwater Clams and Tumbleweed use the existing Foraging controls.
+>
 > **0.17.0 was seen working in game on 2026-11-29, in part.** It was
 > re-targeted to build 26949954 offline, against the new exe and the new
 > archives. Its first launch that day changed nothing (the game still reads its
@@ -102,10 +107,8 @@ directory, so drop the release zip onto DMM's window, or extract it and put the
 folder under `<DMM>\mods\_asi\`. DMM copies `DesertTooling.asi` and the `.ini`
 beside it into the game's `bin64` itself, and it installs Ultimate ASI Loader as
 `winmm.dll` for you, so there is nothing to set up beforehand. Enable the mod in
-DMM's ASI tab; the same tab turns it off again. Read
-[Conflicts with DMM](#conflicts-with-dmm-important) first: DMM's own gathering
-multiplier and the "The Desert Gatherer" module pack change the same numbers,
-and must stay unmounted.
+DMM's ASI tab. Before enabling it, check for
+[conflicting gathering multipliers](#conflicts-with-dmm-important).
 
 ### About DMM's security scan
 
@@ -151,7 +154,7 @@ subsystem re-reads its own section of it once a second, so:
 Presets sit at the top of the Harvest tab: `Everything`, `Plants only`, `Wood only`,
 `Rock and ore only`. One click sets the four gather families and ground items
 and leaves everything else alone. Below them come `Enabled` and `AutoGather`,
-what auto-loot takes, `Hunting`, the item-log filter, the ranges and pacing, the yield
+what auto-loot takes, `GroundItems`, `Hunting`, the item-log filter, the ranges and pacing, the yield
 multipliers `Foraging` to `Critters`, and last `Pouches` and `Breakables`.
 
 The sliders and number fields stop at the ranges the parsers accept, so the menu
@@ -189,6 +192,10 @@ from the menu: Insert is `KeyMenu` under `[Overlay]`, the other four are
   outright, without a swing.
 - **Picks up plain ground items** such as ore chunks. Merchant goods, quest
   items and props are never touched.
+- **Ground item yield** controls the amount separately from automatic pickup.
+  At 10×, one loose carrot gives ten. Three dried fish at 20× give fifty,
+  the normal stack limit. The game still checks bag space. The slider leaves
+  existing inventory stacks and creature catches alone.
 - **Skins animal carcasses** within the same range when `GatherCarcass=1`, off
   by default. The game's own "search the carcass" event is queued directly, so
   the loot arrives without the skinning animation. A carcass you have already
@@ -231,10 +238,16 @@ from the menu: Insert is `KeyMenu` under `[Overlay]`, the other four are
   item alike, it asks the game whether taking that thing would count as
   stealing, and skips it if so. The fruit trees and food plants inside a
   settlement, which the game offers as "Steal" rather than "Gather", are left
-  alone; the same plants out in the wild are gathered as usual.
-- **Respects the bag.** Nothing is sent when the bag is full unless every item
-  the node can give would stack onto a stack you already carry, read from the
-  node's own record. Repeated refusals switch auto mode off.
+  alone. A new plant that reuses the same game ID gets its own check.
+  If the check cannot run safely, auto-gather and F9 skip that target for
+  30 seconds before checking again.
+- **Respects the bag.** Pickups stop if the bag is unreadable or over capacity.
+  At capacity, each possible drop must fit an existing stack within both
+  `StackLimit` and the item's archive limit. Large multipliers may need a
+  free slot even if the game sometimes allows bigger stacks.
+- **Skips stuck pickups for 30 seconds.** If the same target is still there
+  after three attempts, auto-gather and F9 skip it for 30 seconds. Other
+  nearby items remain eligible, even if they are the same kind.
 - **Leaves alone**: standing trees, log chunks, animals and NPCs, furniture,
   breakable pots, market-stall goods and, by default, dropped weapons and
   armour.
@@ -245,12 +258,12 @@ pickup event it sends when you press E.
 ## What the Gatherer does
 
 Every gathering node in the game carries a minimum and a maximum quantity for
-each item it can produce. Desert Tooling multiplies both, in 294 records across
+each item it can produce. Desert Tooling multiplies both, in 300 records across
 five independent families:
 
 | family | what it covers | records |
 |---|---|---|
-| Foraging | plants, fruit, berries, mushrooms, crops, tree branches, wild rock honey, and the water you draw from a **water well** | 97 |
+| Foraging | plants, fruit, berries, mushrooms, crops, tree branches, wild rock honey, Razor Clams, Freshwater Clams, Tumbleweed and the water you draw from a **water well** | 103 |
 | Logging | firewood cut from felled trees (`firewood_*`) and firewood piles | 142 |
 | Mining | the `collect_mine` family: rocks, veins, cave variants, breakable stalactites | 36 |
 | Ore Nodes | the `collect_ore` family: `ore_*` deposits, sulfur stone, collectible stalactites | 16 |
@@ -371,15 +384,13 @@ animation. The total across them is the multiplied amount.
 
 ## Conflicts with DMM (important)
 
-DMM's **"The Desert Gatherer" module pack** and DMM's **built-in gathering
-multiplier preset** change the same minimum/maximum quantities, on disk.
+The standalone **The Desert Gatherer** module pack is retired. Unmount it
+and turn off DMM's **built-in gathering multiplier** before using the ASI.
+Both change gathering quantities on disk. The plugin multiplies those
+quantities again, so a DMM rate of 5x combined with `Mining=2` gives 10x.
 
-If either is mounted while this `.asi` is installed, the two stack: a mounted
-DMM 5X plus `Mining=2` here gives 10x. **Unmount both in DMM before using this
-plugin.** The `desert-gatherer-dmm/` directory in this repository is that pack,
-for players who use DMM without an ASI loader; it is generated from the same
-records this plugin multiplies (all but the three Money records), so every one
-of them stacks.
+You can keep using DMM's ASI tab. Set the rates you want in the plugin's
+Harvest menu or the `[Harvest]` section of `DesertTooling.ini`.
 
 ## Settings (`DesertTooling.ini`)
 
@@ -391,7 +402,12 @@ and `DryRun` exists under `[Harvest]` and `[Dispatch]`.
 
 Auto-loot and the yield multipliers, one section since 0.10.0 (it was `[Looter]`
 and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
-`Enabled` and `Debug` are read by both halves; every other key belongs to one.
+`Enabled` and `Debug` are read by both halves. Every other key belongs to one.
+
+To collect flowers, clams and tumbleweed automatically, turn on **Auto gather** and **Foraging**.
+Each resource category includes nearby nodes even without an interaction
+prompt. F9 uses the same categories for a single pickup. Older INI files
+can keep `GatherUnarmed`. The plugin ignores it.
 
 | key | default | meaning |
 |---|---|---|
@@ -401,10 +417,10 @@ and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
 | `AutoGather` | 0 | 1 = auto mode on from the start (F10 flips it) |
 | `GatherInterval` | 500 | milliseconds between automatic pickups |
 | `NodeCooldown` | 8000 | milliseconds before a node is tried again |
-| `GatherUnarmed` | 1 | also take nodes the game has not "armed" yet (this is what mines whole veins) |
 | `GatherItems` | 1 | pick up plain ground items such as ore chunks |
+| `GroundItems` | 1 | 1..100× for fresh loose food, herbs, ingredients and materials, by hand or automatically. Capped at one normal stack. Gear, currency, quest items and items with an inventory ID keep their original amounts. |
 | `GatherGear` | 0 | also pick up dropped weapons and armour |
-| `GatherForaging` | 1 | 0 = pass over plants, fruit, berries, mushrooms, crops |
+| `GatherForaging` | 1 | 0 = pass over plants, fruit, berries, mushrooms, crops, clams and tumbleweed |
 | `GatherLogging` | 1 | 0 = pass over firewood cut from felled trees |
 | `GatherMining` | 1 | 0 = pass over the `collect_mine` family: rocks, veins, stalactites |
 | `GatherOre` | 1 | 0 = pass over the `collect_ore` family: ore deposits and sulfur stone (separate from Mining; set both to gather all of them) |
@@ -420,14 +436,14 @@ and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
 | `LootLogMoney` | 1 | with `LootLogMinTier` above 0, coins and camp funds still get their line |
 | `LootLogQuest` | 1 | with `LootLogMinTier` above 0, quest and key items still get their line: everything the game files under Key Item in the inventory (books, documents, contracts, posters, bounty notices, memory fragments, abyss artifacts), quest keepsakes and quest rewards, and keys. The list is the game's own inventory groups, read at build time; the log's `[itemlog] quest items:` line says it is in use. Not yet seen in game |
 | `BagTab` | 1 | which inventory tab is the bag for the full check |
-| `StackLimit` | 999 | at a full bag, do not grow a stack past this |
+| `StackLimit` | 999 | additional ceiling for existing stacks when the bag is full |
 | `ScanRange` | 40 | radius of the F11 survey |
 | `SurveyLines` | 200 | how many actor lines one F11 prints; gather nodes and items come first, and the survey says how many it cut |
-| `LogReceived` | 0 | 1 = log every item the game hands you as `[recv] item <key> x<count>`, plugin-caused or not (capped at 500 a session); for measuring yields. Coin props are not logged: measure money with the bag line of two F11 surveys |
+| `LogReceived` | 0 | 1 = log up to 500 observed item grants per session as `[recv] item <key> x<count>`, including manual pickups and items hidden by the HUD filter |
 | `KeyToggle`, `KeyScan`, `KeyGather`, `KeyRecord` | F10, F11, F9, F7 | see the key names below |
-| `DryRun` | 0 | 1 = log every yield change that would be made and write nothing; for troubleshooting and after game updates. The yield multipliers only: auto-loot still runs |
+| `DryRun` | 0 | 1 previews yields, catches, GroundItems, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent. |
 | `DumpTable` | 0 | Not tried on build 26949954. With `DryRun=1` it writes the game's vanilla gimmickinfo table body to `DesertTooling.gimmickinfo.bin` beside the log (about 17 MB on this build), once per session, when the game reads the table at launch; without `DryRun=1` it is ignored. On 26949954 the game was seen to still read the whole table at launch (2026-11-29), which is what the copy needs, so it should work as before; the startup line says `[ini] DumpTable=1 with DryRun=1: the table body is copied when the game loads it at boot (not tried on this build; ...)`. If the first load the plugin sees holds a single record instead, it writes nothing and says so in one `[dump] table NOT dumped: ...` line. A diagnostic; `just extract-tables` reads the same bytes out of the game's archives |
-| `Foraging` | 1 | multiplier for plants and crops, and for the water drawn from a water well, 1..100 |
+| `Foraging` | 1 | multiplier for plants, crops, clams, tumbleweed and well water, 1..100 |
 | `Logging` | 1 | multiplier for firewood, 1..100 |
 | `Mining` | 1 | multiplier for `collect_mine`, 1..100 |
 | `Ore` | 1 | multiplier for `collect_ore`, 1..100 |
@@ -452,7 +468,7 @@ it yourself - lower, crank, take - and the multiplier still applies to what
 you take. When the nearest thing is a well the F9 line says it was refused
 rather than pretending nothing was there.
 
-On the menu, `Enabled`, `AutoGather`, what auto-loot takes, `Hunting`, the item-log filter (under
+On the menu, `Enabled`, `AutoGather`, what auto-loot takes, `GroundItems`, `Hunting`, the item-log filter (under
 "Item log:", `LootLogMinTier`, then "Always show money" and "Always show quest items" on a row
 each), the ranges and pacing and every multiplier are on the Harvest tab; the four keys are on
 Settings; `Debug`, `LogReceived`, `SurveyLines`, `BagTab`, `DryRun` and
@@ -487,19 +503,23 @@ raise it if the menu looks dull next to the game, lower it if it glares.
 ### `[Dispatch]`
 
 Dispatch missions ("faction operations") are the jobs you send workers away on
-from the faction map. This section makes them finish sooner, pay more, and stop
-turning you away.
+from the faction map. To reduce material costs alone, set **Material cost
+reduction** to the discount you want and leave the other controls at their
+defaults. At 50%, a mission that requires 225 camp food and 2,300 Camp Funds
+requires 113 food and the same 2,300 funds. A mission that costs only funds
+stays unchanged.
 
 | key | default | meaning |
 |---|---|---|
 | `Enabled` | `1` | `0` = vanilla. The two hooks are installed at launch either way (a hook can only be put in safely before the game uses the tables) and return at once while this is `0`: nothing is read, remembered or written. Turned off **while the game runs**, every loaded mission and reward row it changed is also put back to vanilla. Turned back on, here or in the menu, it applies to every record the game loads from then on. (Through 0.16.2, `0` at launch meant nothing was read for the whole session and turning it on later did nothing) |
 | `Speed` | `1` | divide every mission's duration by this, 1..100. Vanilla runs 2h to 96h; `4` turns a 16h mission into a 4h one. Nothing ever goes below 6 minutes. All in-game time (the clock runs about 12x real time, so the floor is about half a real minute). Reaches missions already under way |
+| `MaterialReduction` | `0` | 0–99% off required camp food, timber, stone and weapons. Costs round up to whole units. Camp Funds stay unchanged. Set to 0 to restore the original requirements. |
 | `NoSkillRequirement` | `0` | `1` = clear the skill a mission demands of an assigned worker, on the 149 missions that demand one. Checked when a mission starts |
 | `AnyOperatorCount` | `0` | `1` = let every mission start with a single worker. 693 of the game's 939 missions already ask for one, so this changes the other 246, the ones wanting 2, 3, 5, 8, 10 or another number. Checked when a mission starts |
 | `Rewards` | `1` | multiply how much of each item a mission pays, 1..100. Both ends of every reward range are scaled, so 2-3 becomes 6-9 at x3. Reaches rewards already waiting to be paid |
 | `LogRecords` | `1` | `1` = one line per mission in the log, the first time the game loads it |
 | `MaxLines` | `4000` | ceiling on the lines one census pass (every 2 s) writes, 0..20000; what is cut prints on a later pass. The summaries are never capped, and hitting it never stops a change being made |
-| `DryRun` | `0` | `1` = log every change that would be made and write nothing |
+| `DryRun` | `0` | `1` previews missions and rewards. Already loaded records keep their current values until preview ends or the game reloads them. |
 | `Debug` | `0` | `1` = print the loader hooks' `[hook] stat` counters every time they move, rather than at most once a minute |
 | `DumpRaw` | `0` | accepted and does nothing since 0.17.0. Through 0.16.2 it logged each mission's parsed bytes as hex; the hooks now read the record from disk and walk it field by field instead |
 | `DumpRewards` | `1` | `1` = also dump the reward rows the missions name. A diagnostic only: `Rewards` reads and edits those rows either way |
@@ -524,8 +544,7 @@ records and all 324 drop-table rows these settings own that way, with nothing
 refused. Every setting here was at vanilla on that launch, so no edit has
 been seen in game on this build yet.) So the plugin hooks
 the two functions that load those records, the way the yield multipliers have
-always worked, and edits a record's bytes just before the game reads them: four
-settings over five fields (`Rewards` writes both ends of a min/max pair). It
+always worked, and edits a record's bytes just before the game reads them. It
 remembers what each field said on disk, so a setting moved mid-session can be
 applied to the records loaded at that moment (each is held in memory for the
 50 ms the write takes) and put back to vanilla later. Through 0.16.2 the plugin
@@ -632,10 +651,9 @@ than the next launch. Everything below is what that involves and what it looks
 like in the log.
 
 **What the game does.** The gathering rules live in a data table called
-`gimmickinfo`: 14,218 records on build 26949954 and 26636972 (14,210 on 26480954,
-26423880 and 26361232; 13,941 on 25477059), 294 (unchanged since 26361232) of
-which this plugin multiplies: the gather nodes as the game's own data marks
-them, plus the water well, the wild rock honey, three stalactites and the three
+`gimmickinfo`. On build 27311695 the plugin recognizes 300 of its 14,222
+records. These include the water well, wild rock honey, three Freshwater
+Clam variants, three Tumbleweed variants, three stalactites and the three
 placed money records. On build 26949954 the game still reads the whole table
 once at launch (ten to fifteen seconds in, on the two launches so far), through
 the load-time hook: on 2026-11-29 the log counted 14,218 records read, 294
@@ -753,7 +771,7 @@ Everything the plugin touches lives in `bin64` next to the exe:
 | `DesertTooling.asi` | the plugin | yes, that uninstalls it |
 | `DesertTooling.ini` | your settings, read at game start and re-read while it runs | yes, the plugin recreates a bare one at every key's default on the next launch, which means vanilla `1x` for every multiplier (the seven yield multipliers and `Hunting` under `[Harvest]`, `Speed` and `Rewards` under `[Dispatch]`), so deleting it turns them off |
 | `DesertTooling.log` | append-only log of what the plugin did; grows every session | yes, any time |
-| `DesertTooling.yields` | a small cache of "this node gave this item, this many", learned while you play; refines the stacking rule at a full bag | yes, it relearns itself |
+| `DesertTooling.yields` | observed yields for this game build, used only to tighten full-bag checks | yes, it relearns itself |
 | `DesertTooling.ini.tmp` | transient: the menu writes the new ini here and renames it over `DesertTooling.ini`, so it is normally gone a moment later | yes |
 | `DesertTooling.gimmickinfo.bin` | the game's vanilla `gimmickinfo` table body, about 22 MB, a diagnostic copy written under `[Harvest] DumpTable=1` and `DryRun=1` (not tried on build 26949954, see the setting's row) | yes |
 
@@ -780,14 +798,11 @@ update, the log says `NOT FOUND` and that part stays idle; nothing dangerous
 happens. The same goes for the yields: `[gimmick] stream layout unknown on this
 build` means gathering stays vanilla for that session, and nothing is dumped.
 
-The `[gimmick]`, `[live]` and `[dry]` lines record what was **written** to the
-records, not what you received. To measure actual yields, set `LogReceived=1`
-under `[Harvest]` and
-read the `[recv] item <key> x<count>` lines as you gather. That is every item the
-game hands you, and it is how the numbers in this README were measured. The one
-exception is money: picking up a coin prop writes no `[recv]` line at all, so
-measure `Money` with the bag line an F11 survey prints (`Money_Copper key=1
-x<count>`), once before the pickup and once after.
+The `[gimmick]`, `[live]` and `[dry]` lines describe record edits or previews.
+To see reported grants, set `LogReceived=1` under `[Harvest]` and look for
+`[recv] item <key> x<count>`. Build 27311695 uses the game's item notifications.
+Some gains, including coin props, can lack a notification. To check what
+reached your bag, compare F11 surveys before and after a pickup.
 
 ## How it survives game updates
 
@@ -853,7 +868,9 @@ just test-game
 
 ### How it works, briefly
 
-`desert-tooling` is the only `cdylib` and the only `DllMain`. It gates on the
+`desert-tooling` builds the shipped ASI. The separate `desert-pazdump`
+diagnostic DLL has its own `DllMain` and stays out of the release.
+The ASI gates on the
 host exe (the ASI loader also injects into `crashpad_handler.exe`), hands off to
 a thread immediately because the loader lock is held, opens `DesertTooling.log`,
 seeds `DesertTooling.ini` from all three subsystems' schemas if it is missing,
@@ -864,12 +881,9 @@ anything else, because the record-loader hook has to go in before the game
 reads the gather table and must not queue behind the auto-loot's signature scan
 or its 20-second boot grace.
 
-`desert-harvest` has two halves. The looter resolves ten byte signatures,
-hooks four functions with inline trampolines (a per-frame job, for a callback on
-a game thread; the event queue's push, for observation; the loot grant, for
-`Hunting`; and the side item log's line builder, which the item-log filter can
-skip for a line it hides), finds the actor
-manager through its RTTI vtable, and builds pickups exactly as the game's own
+`desert-harvest` has two halves. The looter resolves byte signatures,
+hooks five sites during startup and finds the actor
+manager through its RTTI vtable or the validated client slot, and builds pickups exactly as the game's own
 event builder builds them, queued from inside the hook.
 
 The gatherer hooks the gimmickinfo record loader, which is entered on
@@ -878,8 +892,7 @@ it, and rewrites the yield scalars in the raw bytes; a second hook replaces the
 hard-coded catch count. `desert-dispatch` hooks the `FactionNode` and
 `dropsetinfo` record loaders the same way, since 0.17.0. `desert-overlay` draws the menu with Dear ImGui inside
 the game's DirectX 12 frame and writes the ini. All of them read game memory
-through `ReadProcessMemory` on their own process, so a vanished page can never
-crash the game.
+through guarded copies. A failed read skips the affected operation.
 
 The signature scanning, the trampolines, the guarded reads, the ini and schema
 handling and the logger all live in `desert-core`.

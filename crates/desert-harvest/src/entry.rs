@@ -7,7 +7,7 @@
 //! with nothing waiting in front of them, because the game reads the
 //! gimmickinfo table while it is still loading and the record loader's
 //! prologue can only be patched before any thread runs it. Auto-loot's
-//! signature scan and its four hooks come next, and its 20-second boot grace
+//! signature scan and its five hooks come next, and its 20-second boot grace
 //! is a deadline inside the loop, not a wait in front of anything.
 
 use crate::config::{self, Config};
@@ -19,8 +19,7 @@ use crate::looter::entry::{
     beep, install_enqueue_hook, install_sweep_hook, load_yields, publish_position, resolve_descriptor,
     resolve_event_api, save_yields, tid_now,
 };
-use crate::looter::{events, game, hunting, itemlog, logfilter};
-use crate::module::MainModule;
+use crate::looter::{events, game, ground, hunting, itemlog, logfilter, native, notices};
 
 /// How often this thread stats `DesertTooling.ini` for a modified time
 /// change. The overlay's edit is expected to be picked up within about a
@@ -41,11 +40,7 @@ fn ini_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
 /// file in place is not caught half way. The caller keeps the config it
 /// already has and tries the same file again on the next poll.
 fn read_config(path: &std::path::Path) -> Option<(std::time::SystemTime, Config, Vec<String>)> {
-    let before = ini_mtime(path)?;
-    let text = std::fs::read_to_string(path).ok()?;
-    if text.trim().is_empty() || ini_mtime(path)? != before {
-        return None;
-    }
+    let (before, text) = desert_core::ini::read_stable(path).ok()?;
     let (cfg, warnings) = config::parse(&text);
     Some((before, cfg, warnings))
 }
@@ -106,6 +101,12 @@ fn publish_drop_levers(cfg: &gatherer::config::Config) {
     );
 }
 
+fn publish_pickup_yields(cfg: &Config) {
+    let live = cfg.enabled() && !cfg.gatherer.dry_run;
+    hunting::set_multiplier(if live { cfg.looter.hunting } else { 1 });
+    ground::publish(cfg);
+}
+
 /// Run Desert Harvest for the life of the process. `desert-tooling` calls this
 /// on a thread of its own, straight after `log::init`, the ini seeding and the
 /// migration, and it never returns except when the main module cannot be
@@ -113,7 +114,7 @@ fn publish_drop_levers(cfg: &gatherer::config::Config) {
 ///
 /// Nothing may be inserted ahead of the two yield-hook installs below beyond
 /// reading the ini: there is no boot grace for them.
-pub fn start() {
+pub fn start(module: crate::module::ScanImage) {
     crate::log!(
         "Desert Harvest {} starting, {} gather records known, settings from [{}]",
         crate::VERSION,
@@ -142,15 +143,12 @@ pub fn start() {
     // The yield hook reads this; publish before it can possibly fire.
     gatherer::config::LIVE.publish(&cfg.gatherer);
     publish_drop_levers(&cfg.gatherer);
+    notices::enable(cfg.enabled());
     events::set_log_received(cfg.enabled() && cfg.looter.log_received);
-    hunting::set_multiplier(if cfg.enabled() { cfg.looter.hunting } else { 1 });
+    publish_pickup_yields(&cfg);
     logfilter::LIVE.publish(&cfg.looter);
 
-    // Once for both halves; `events::set_module` still wants its own copy below.
-    let Some(module) = MainModule::locate() else {
-        crate::log!("could not locate the main module; giving up");
-        return;
-    };
+
     crate::log!("[module] base=0x{:X} size=0x{:X}", module.base, module.size);
 
     // The yield hooks first. The catch hook is independent of the loader
@@ -169,7 +167,7 @@ pub fn start() {
         crate::log!("[hook] no yield hook installed; the multipliers are off and the game's yields are untouched");
     }
 
-    // Auto-loot: the signature walk, then its four hooks, installed right
+    // Auto-loot: the signature walk, then its five hooks, installed right
     // away for the same reason as the two above.
     let t0 = std::time::Instant::now();
     let anchors = game::resolve(&module);
@@ -180,19 +178,36 @@ pub fn start() {
         anchors.actor_manager_vtables.len(),
         t0.elapsed().as_secs_f64() * 1000.0
     );
-    let hooked = install_sweep_hook(&module, &anchors);
+    let world_supported = anchors.actor_manager_vtables.len() == 1 || anchors.client_slot.is_some();
+    let can_send = anchors.actor_manager_vtables.len() == 1
+        || anchors.native_events.is_some_and(|ids| ids.pickup.is_some());
+    if !world_supported {
+        crate::log!("[world] No unique actor manager. Auto-loot, auto-gather and coordinates unavailable.");
+    } else if !can_send {
+        crate::log!("[world] Pickup or component checks failed. Only coordinates and survey available.");
+    }
+    let hooked = can_send && install_sweep_hook(&module, &anchors);
     let recorder = install_enqueue_hook(&module, &anchors);
     // The Hunting multiplier's hook, installed regardless of what the key is
     // set to: the callback reads the live value on every grant.
     hunting::install(&module, &anchors);
+    ground::install(&module, &anchors);
     // The item-log filter's gate, the same way: in regardless of
     // `LootLogMinTier`, which the callback reads live; 0 is the vanilla log.
     // Its quest map is built later, by `itemlog::tick` in the loop below.
-    itemlog::install(&module, &anchors);
-    let api_ok = resolve_event_api(&module, &anchors);
-    if let Some(m2) = MainModule::locate() {
-        events::set_module(m2);
-    }
+    let layout_ok = anchors.get(game::ITEM_LOG_SIG)
+        .is_some_and(|target| native::item_notice_layout(module.bytes(), module.rva(target)));
+    let inbox = if itemlog::install(&module, &anchors) && layout_ok {
+        crate::log!("[recv] item notification layout verified, listening for grants");
+        notices::listen()
+    } else {
+        crate::log!("[recv] item notifications unavailable, checking the named event instead");
+        None
+    };
+    let api_ok = can_send && resolve_event_api(&module, &anchors);
+    let cache_header = crate::looter::entry::yield_header(module.bytes());
+    let module = module.into_module();
+    events::set_module(module.clone());
     if cfg.enabled() {
         // The "hooks are in" acknowledgement. Not sounded when the ini says
         // harvest is off; nothing will happen until it says 1.
@@ -200,7 +215,7 @@ pub fn start() {
     }
 
     let mut auto = Gatherer::new(&cfg.looter);
-    load_yields();
+    if let Some(header) = &cache_header { load_yields(header); }
     // Give the game its loading phase before we start walking heap pointers.
     let mut world: Option<game::World> = None;
     let boot_grace = std::time::Duration::from_secs(20);
@@ -214,6 +229,7 @@ pub fn start() {
     let mut k_gather = Hotkey::new(cfg.looter.key_gather);
     let mut k_record = Hotkey::new(cfg.looter.key_record);
     let mut descriptor_ok = false;
+    let mut next_descriptor_try = next_world_try;
     let mut hook_reported = false;
     let ini_poll = std::time::Duration::from_secs(RELOAD_POLL_SECS);
     let mut next_ini_poll = std::time::Instant::now() + ini_poll;
@@ -246,15 +262,17 @@ pub fn start() {
                     // of the file this thread watches. Identical text also
                     // means identical warnings, already logged.
                     if new_cfg != cfg {
+                        events::cancel_pending();
                         let old = std::mem::replace(&mut cfg, new_cfg);
                         for w in warnings {
                             crate::log!("[ini] {w}");
                         }
                         crate::log!("[ini] reloaded: {}", config::ini_summary(&cfg));
+                        publish_pickup_yields(&cfg);
                         if old.looter != cfg.looter {
                             let (o, n) = (&old.looter, &cfg.looter);
+                            notices::enable(n.enabled);
                             events::set_log_received(n.enabled && n.log_received);
-                            hunting::set_multiplier(if n.enabled { n.hunting } else { 1 });
                             logfilter::LIVE.publish(n);
                             auto.apply(n);
                             // Rebuilt only when the binding actually moved: a
@@ -324,25 +342,30 @@ pub fn start() {
         // because somebody switched auto-gathering off would be reporting on
         // this subsystem rather than on the player. Finding the world is the
         // same work either way and it is done once.
-        if world.is_none() && std::time::Instant::now() >= next_world_try {
+        if world.as_ref().is_some_and(|w| crate::looter::actors::find_manager_current(w).is_none()) {
+            events::cancel_pending();
+            auto.clear_world();
+            world = None;
+        }
+        if world_supported && world.is_none() && std::time::Instant::now() >= next_world_try {
             world = game::find_world(&module, &anchors);
             if world.is_none() {
                 next_world_try = std::time::Instant::now() + std::time::Duration::from_secs(3);
             }
         }
         publish_position(world.as_ref());
+        if let Some(inbox) = &inbox { inbox.drain(); }
         if !cfg.enabled() {
             std::thread::sleep(std::time::Duration::from_millis(30));
             continue;
         }
-        if world.is_some() && api_ok && !descriptor_ok {
+        if world.is_some() && api_ok && !descriptor_ok && std::time::Instant::now() >= next_descriptor_try {
             // Same cadence as the world retry: the table exists once the game
             // is past loading, which the world being found implies.
             if let Some(api) = events::api() {
                 descriptor_ok = resolve_descriptor(&module, &api);
                 if !descriptor_ok {
-                    next_world_try = std::time::Instant::now() + std::time::Duration::from_secs(3);
-                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    next_descriptor_try = std::time::Instant::now() + std::time::Duration::from_secs(3);
                 }
             }
         }
@@ -384,7 +407,7 @@ pub fn start() {
             }
         }
         if events::take_yield_dirty() {
-            save_yields();
+            if let Some(header) = &cache_header { save_yields(header); }
         }
         if press_scan {
             beep();
@@ -400,6 +423,7 @@ pub fn start() {
                     game::survey(&module, w, l.scan_range, l.survey_lines as usize, l.debug);
                     crate::log!("[survey] done in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
                 }
+                None if !world_supported => crate::log!("[survey] unavailable without a unique actor manager"),
                 None => crate::log!("[survey] actor manager not found yet (retrying every 3 s)"),
             }
         }

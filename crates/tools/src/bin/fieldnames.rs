@@ -130,8 +130,11 @@ const MSG_RE: &str = r"(?-u)([A-Za-z0-9_:\-]{2,80})\xec\x9d\x98 _([A-Za-z0-9_]{1
 /// `CharacterInfo` `interactionCategoryGroupInfoForPlayer`; `DropSetInfo`
 /// lost `isToVehicle` and `InteractionInfo` `dialogSetInfo` (for
 /// `targetInteractionInfoList`). The four relations below all still hold.
-const EXPECT_PAIRS: usize = 5043;
-const EXPECT_CLASSES: usize = 574;
+/// 27311695 adds 38 net pairs and eight net classes. CharacterInfo gains
+/// transformCharacterInfo and transformCondition, GimmickInfo loses
+/// isHousingGimmick and DyeingColorPalleteInfo arrives with its own table.
+const EXPECT_PAIRS: usize = 5081;
+const EXPECT_CLASSES: usize = 582;
 
 /// (description, class, fields that must be present)
 const ANCHORS: &[(&str, &str, &[&str])] = &[

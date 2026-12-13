@@ -31,12 +31,12 @@ path = "src/lib.rs"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 regex = "1"
 memchr = "2"
 object = { version = "0.37", default-features = false, features = ["read", "std", "pe"] }
 iced-x86 = { version = "1", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
-zip = { version = "2", default-features = false, features = ["deflate", "time"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "time"] }
 # Already in the tree as zip's deflate backend, so naming it directly costs
 # nothing: it is what lets logo-to-rgba's --png preview be a real compressed
 # PNG rather than a stored-zlib one seventy times the size.

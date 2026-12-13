@@ -48,7 +48,7 @@
 //!
 //! Pure and always compiled, so it is unit tested natively on Linux.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use desert_core::dispatch_walk::{self, DropRow, Mission as WalkedMission};
 
@@ -90,6 +90,8 @@ pub struct RememberedMission {
     /// Its position in the record's mission list.
     pub index: u32,
     pub group: u32,
+    /// (item key, original count) in the operation's original order.
+    pub costs: Vec<(u32, i64)>,
     pub steps: u32,
     /// The middle step's duration (tenths of an hour); `None` with fewer than
     /// two steps.
@@ -123,6 +125,8 @@ struct MissionSlot {
     node_missions: AtomicU32,
     index: AtomicU32,
     group: AtomicU32,
+    /// High word item key, low word original amount. Zero ends the list.
+    costs: [AtomicU64; dispatch_walk::MAX_COSTS],
     steps: AtomicU32,
     has_duration: AtomicBool,
     duration: AtomicU32,
@@ -154,6 +158,7 @@ impl MissionSlot {
             node_missions: AtomicU32::new(0),
             index: AtomicU32::new(0),
             group: AtomicU32::new(0),
+            costs: [const { AtomicU64::new(0) }; dispatch_walk::MAX_COSTS],
             steps: AtomicU32::new(0),
             has_duration: AtomicBool::new(false),
             duration: AtomicU32::new(0),
@@ -192,6 +197,8 @@ impl MissionSlot {
             node_missions: r(&self.node_missions),
             index: r(&self.index),
             group: r(&self.group),
+            costs: self.costs.iter().map(|v| v.load(Ordering::Relaxed)).take_while(|v| *v != 0)
+                .map(|v| ((v >> 32) as u32, i64::from(v as u32))).collect(),
             steps: r(&self.steps),
             duration: self.has_duration.load(Ordering::Relaxed).then(|| r(&self.duration)),
             day: r(&self.day),
@@ -251,6 +258,7 @@ fn find<S>(slots: &[S], key: u32, key_of: fn(&S) -> &AtomicU32) -> Option<&S> {
 /// tests can drive a fresh, small one.
 pub struct Missions<const N: usize = MAX_MISSIONS> {
     slots: [MissionSlot; N],
+    published: AtomicUsize,
     refused: AtomicU64,
 }
 
@@ -262,7 +270,7 @@ impl<const N: usize> Default for Missions<N> {
 
 impl<const N: usize> Missions<N> {
     pub const fn new() -> Self {
-        Missions { slots: [const { MissionSlot::new() }; N], refused: AtomicU64::new(0) }
+        Missions { slots: [const { MissionSlot::new() }; N], published: AtomicUsize::new(0), refused: AtomicU64::new(0) }
     }
 
     /// Record mission `m` of the `factionnode` record `node_key` (manager
@@ -279,6 +287,12 @@ impl<const N: usize> Missions<N> {
         w(&s.node_missions, node_missions);
         w(&s.index, m.index as u32);
         w(&s.group, u32::from(m.group));
+        let supported = crate::materials::supported(&m.costs);
+        for (i, word) in s.costs.iter().enumerate() {
+            let packed = m.costs.get(i).filter(|_| supported)
+                .map_or(0, |c| (u64::from(c.item) << 32) | c.count.value as u64);
+            word.store(packed, Ordering::Relaxed);
+        }
         w(&s.steps, m.steps as u32);
         s.has_duration.store(m.duration.is_some(), Ordering::Relaxed);
         w(&s.duration, m.duration.map_or(0, |d| d.value));
@@ -300,7 +314,11 @@ impl<const N: usize> Missions<N> {
         w(&s.nleaves, n as u32);
         w(&s.leaves_total, m.leaves_total as u32);
         s.repeatable.store(m.repeatable, Ordering::Relaxed);
-        s.ready.store(true, Ordering::Release);
+        // Only the first publisher for this key advances the census, even
+        // when two loader threads finish the same slot concurrently.
+        if !s.ready.swap(true, Ordering::Release) {
+            self.published.fetch_add(1, Ordering::Release);
+        }
         true
     }
 
@@ -325,7 +343,7 @@ impl<const N: usize> Missions<N> {
     }
 
     pub fn len(&self) -> usize {
-        self.slots.iter().filter(|s| s.ready.load(Ordering::Acquire)).count()
+        self.published.load(Ordering::Acquire)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -453,8 +471,12 @@ impl RowSlot {
         }
     }
 
-    fn read(&self) -> Option<RememberedRow> {
+    fn read(&self, include: &impl Fn(RowKind) -> bool) -> Option<RememberedRow> {
         if !self.ready.load(Ordering::Acquire) {
+            return None;
+        }
+        let kind = RowKind::from_code(self.kind.load(Ordering::Relaxed));
+        if !include(kind) {
             return None;
         }
         let n = (self.n.load(Ordering::Relaxed) as usize).min(MAX_ROW_ENTRIES);
@@ -474,7 +496,7 @@ impl RowSlot {
         Some(RememberedRow {
             key: self.key.load(Ordering::Relaxed),
             idx: self.idx.load(Ordering::Relaxed),
-            kind: RowKind::from_code(self.kind.load(Ordering::Relaxed)),
+            kind,
             declared: self.declared.load(Ordering::Relaxed),
             total: self.total.load(Ordering::Relaxed),
             draws: self.draws.load(Ordering::Relaxed),
@@ -489,6 +511,7 @@ impl RowSlot {
 /// behind [`rows`] (about 2.6 MB of atomics, in `.bss`: 64 entries a row).
 pub struct Rows<const N: usize = MAX_ROWS> {
     slots: [RowSlot; N],
+    published: AtomicUsize,
     refused: AtomicU64,
 }
 
@@ -500,7 +523,7 @@ impl<const N: usize> Default for Rows<N> {
 
 impl<const N: usize> Rows<N> {
     pub const fn new() -> Self {
-        Rows { slots: [const { RowSlot::new() }; N], refused: AtomicU64::new(0) }
+        Rows { slots: [const { RowSlot::new() }; N], published: AtomicUsize::new(0), refused: AtomicU64::new(0) }
     }
 
     /// Record row `key` (manager index `idx`) as walked. `false` (and counted)
@@ -530,12 +553,21 @@ impl<const N: usize> Rows<N> {
             dst.max.store(e.max.value, Ordering::Relaxed);
         }
         s.n.store(row.entries.len() as u32, Ordering::Relaxed);
-        s.ready.store(true, Ordering::Release);
+        // Only the first publisher for this key advances the census, even
+        // when two loader threads finish the same slot concurrently.
+        if !s.ready.swap(true, Ordering::Release) {
+            self.published.fetch_add(1, Ordering::Release);
+        }
         true
     }
 
     pub fn snapshot(&self) -> Vec<RememberedRow> {
-        self.slots.iter().filter_map(RowSlot::read).collect()
+        self.snapshot_where(|_| true)
+    }
+
+    /// Filter before allocating and copying each row's entries.
+    pub fn snapshot_where(&self, include: impl Fn(RowKind) -> bool) -> Vec<RememberedRow> {
+        self.slots.iter().filter_map(|s| s.read(&include)).collect()
     }
 
     pub fn mark_logged(&self, key: u32) {
@@ -545,7 +577,7 @@ impl<const N: usize> Rows<N> {
     }
 
     pub fn len(&self) -> usize {
-        self.slots.iter().filter(|s| s.ready.load(Ordering::Acquire)).count()
+        self.published.load(Ordering::Acquire)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -637,6 +669,7 @@ mod tests {
         m.key = 0;
         assert!(!t.remember(1, 0, 1, &m));
         assert_eq!(t.refused(), 2);
+        assert_eq!(t.len(), 64);
         // A key already in the full table still rewrites.
         m.key = 5;
         assert!(t.remember(1, 0, 1, &m));
@@ -649,6 +682,8 @@ mod tests {
         let row = dispatch_walk::dropset(&rec, 400005, 12).unwrap();
         assert!(t.remember(400005, 12, RowKind::Lever(RowGroup::Pouch), &row));
         assert!(t.remember(400005, 12, RowKind::Lever(RowGroup::Pouch), &row), "a reload rewrites");
+        assert_eq!(t.len(), 1);
+        assert!(t.snapshot_where(|kind| kind == RowKind::Reward).is_empty());
         let got = t.snapshot();
         assert_eq!(got.len(), 1);
         let r = &got[0];

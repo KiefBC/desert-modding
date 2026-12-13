@@ -44,11 +44,12 @@ The hooks hold no shared state but atomics and call no game function; only the s
 
 ## The levers
 
-Five settings, five fields (`Rewards` writes both halves of a pair):
+The loader and the live pass use different representations of the same settings.
 
 | Lever | Raw field (load) | Parsed field (live) |
 | --- | --- | --- |
 | `Speed` | the **middle** step's `operationProgress`, `u32` tenths of an hour, `vanilla / Speed` floored at one tenth | `steps[1]+0x08` (`STEP_DURATION`) |
+| `MaterialReduction` | `resourceDataList` quantity at row +12, 30-byte stride | list at +0x98, count at +0xA0, quantity at row +8, 32-byte stride |
 | `NoSkillRequirement` | `needSkillInfo`, a `u32` `Skill` **key**: write `0` | `OP_SKILL_REQ` `+0xCA`, a `u16` index: write `0xFFFF` |
 | `AnyOperatorCount` | `needOperatorMinCount`, `u32`: write `1` | `OP_MIN_OPERATORS` `+0xB8` |
 | `Rewards` | the `i64` min/max pair of every entry but kind 13, in `DISPATCH_REWARD_KEYS` rows (221) | entry `+0x38`/`+0x40` |
@@ -56,7 +57,30 @@ Five settings, five fields (`Rewards` writes both halves of a pair):
 
 On 26949954's tables `patch_real` pins what a full set of levers does: all 939 missions' durations move, 149 lose a skill requirement and 246 a minimum above one (693 already ask for one). The skill requirement is the trap `OP_SKILL_REQ` warns about: a key on disk, where `0` means none, and an index once parsed, where `0xFFFF` means none and `0` makes the mission permanently unstartable (§20.16). `OP_MIN_OPERATORS` has the same shape: `0` is stricter, not laxer.
 
-Exactly two places write to the game: `hook.rs`'s `put` (into the stream buffer of the record the call was handed, at offsets the walk returned) and `apply.rs`'s `Ctx::put` (into parsed objects, below). Under `DryRun=1` nothing reaches `hook::put` and the record is counted as "would edit"; the live path is handed vanilla levers, so it writes the remembered vanilla back. Nothing outlives the process: every byte written is a stream buffer the game parses and frees, or a field of a parsed static-info record the game re-reads from disk on every load.
+### Material cost reduction
+
+On build 27311695 the 939 operations have 2,648 cost rows. The slider covers
+1,744 rows across 858 missions. Camp Funds (key 11) are never discounted.
+All 81 funds-only operations, including banking, stay unchanged.
+
+The loader keeps the original counts and item keys in order. A supported list
+has one to five unique keys in 11–15, positive amounts and no alternate
+gimmick, character, coupon or enchant fields. The percentage applies only
+to keys 12–15. Subtract the whole-unit part of the discount from each original
+amount. This rounds the remaining cost up and avoids compounding.
+
+A material-only change schedules a separate pass over loaded missions. The
+worker resolves each parsed item index through `iteminfo` and checks the
+entire vector against a single possible previous percentage. Both paths
+verify the amounts before writing. A refused write triggers a best-effort
+rollback while the original list and item identities still hold. A live pass
+reports a partial edit if recovery cannot be verified.
+
+`DryRun=1` counts proposed loader changes and skips live edits, including
+restoration. `just verify` checks all mission records and the material reader
+in the installed executable. The player confirmed the slider in game on
+build 27311695. At 47%, the log showed 858 missions updated on the first
+pass and zero further changes on the second.
 
 **`[Dispatch] Enabled=0`** leaves both hooks installed (an inline hook can only be installed safely before the loaders are in use) and makes them return after reading one atomic: nothing is read, remembered or written, and every record loaded while it is `0` is vanilla. Set back to `1` mid-session, it takes effect for every record loaded afterwards. Turned off mid-session, the live path also puts the loaded records back. Through 26636972, `Enabled=0` at launch meant nothing was read for the whole session.
 
@@ -65,6 +89,12 @@ Exactly two places write to the game: `hook.rs`'s `put` (into the stream buffer 
 ## The live path
 
 A changed lever reaches every record loaded afterwards through the hooks, but not the records parsed right now, which keep the levers they were loaded with until the game frees them (which for a faction node the player keeps open may be never). `apply::missions` and `apply::rows`, on this subsystem's thread, rewrite those to `vanilla x lever` from `remember`, twice, one watch interval apart, so a record loaded with the old levers between the change and the first pass is caught by the second. Nothing runs at startup: nothing is loaded through the hooks yet (the boot pass comes 10 to 15 s in and is patched at load). A pass collects the loaded candidates (entry key matches, object non-null), **pins** them (`manager::pin`: stamp the entry's expiry to `PINNED`, wait 50 ms, re-read the object pointer) and writes only into objects still in place; a record not loaded is not a skip, the next load applies the levers. Before a field is written, the record's key, its operation or entry count, the operation's key and step count, the entry's kind and weight must be the remembered ones, and the value there now must be the remembered vanilla or something this plugin could have written from it. The parsed `Skill` index is learned from an untouched parsed object or the `Skill` manager's entries, since the disk holds a key. The parsed offsets were derived offline for 26949954 and are **not yet confirmed in game**: no dispatch lever has been moved on this build, so this path, its pin and `node::parsed` have never run there (the census that read `LOOKS RIGHT` on 2026-11-29 comes from the hooks' walk of the raw bytes and says nothing about them). Log: `[live] missions (levers changed; ...): N remembered, N loaded and pinned (N not loaded), N rewritten, N unchanged; N scalars written`, the same for `[live] dropset rows`, and a `[live] WARN` naming any skip reason.
+
+Immediately before each live mission write, the worker verifies the pin,
+node and mission keys, operation and step counts, both array pointers and
+the field's value against the plan. A mismatch stops further edits to that
+mission in this pass and increments the write refusal count. Each field
+has its own check, so an earlier edit can already have succeeded.
 
 ## The census
 

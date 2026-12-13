@@ -67,7 +67,7 @@ use desert_core::telemetry;
 use crate::config::{ColorSpace, Config, FontChoice};
 use crate::dynmodel::{self, DynModel, SectionEntry};
 use crate::logo;
-use crate::store::Flushed;
+use crate::store::{FilePoll, Flushed};
 use crate::theme::{Role, Theme};
 use crate::themes;
 
@@ -587,13 +587,12 @@ impl Overlay {
         }
     }
 
-    /// One frame's worth of watching: the shared ini, once per section. Each
-    /// store stats the same file and re-reads only its own `[Header]` out of
-    /// it, which is a stat per section per second and nothing next to a frame.
+    /// Clean sections share one observation of the ini for this frame.
     fn poll_files(&mut self, now: Instant) {
         let debug = self.cfg.debug;
+        let mut file = FilePoll::default();
         for entry in &mut self.sections {
-            if entry.store.poll(now) && debug {
+            if entry.store.poll_shared(now, &mut file) && debug {
                 crate::log!(
                     "[ini] {} changed on disk, [{}] refreshed",
                     entry.store.file_name(),

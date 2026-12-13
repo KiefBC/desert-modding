@@ -434,7 +434,7 @@ mod entry {
             // Creating a thread is permitted under the loader lock; it does
             // not run until DllMain returns.
             unsafe {
-                CreateThread(
+                let thread = CreateThread(
                     core::ptr::null(),
                     0,
                     Some(main_thread),
@@ -442,6 +442,11 @@ mod entry {
                     0,
                     core::ptr::null_mut(),
                 );
+                // SAFETY: a successful CreateThread returns one owned handle.
+                // Closing it neither terminates the worker nor waits for it.
+                if !thread.is_null() {
+                    windows_sys::Win32::Foundation::CloseHandle(thread);
+                }
             }
         }
         TRUE

@@ -43,21 +43,22 @@ fn stdout(args: &[&str]) -> String {
 fn a_known_function_prologue_decodes_to_the_expected_lines() {
     assert!(exe().is_file(), "CrimsonDesert.exe not found at {}", exe().display());
     // `get_pos` from reference-signatures.txt, converted from its file offset
-    // 0x1A35470 to an RVA (build 26949954; RVA 0x199F370, file 0x199E770, on
+    // 0x1A61F40 to an RVA (build 27311695; RVA 0x1A36070, file 0x1A35470, on
+    // 26949954; RVA 0x199F370, file 0x199E770, on
     // 26636972; RVA 0x19399B0, file 0x1938DB0, on
     // 26480954; RVA 0x1938D70, file 0x1938170, on
     // 26423880; RVA 0x19375C0, file 0x19369C0, on 26361232; RVA 0x1937610, file 0x1936A10, on 26356046 and 26345091; file
     // 0x17F9620, RVA 0x17FA220 on 25477059). This is also the worked example
-    // of that conversion: the two numbers differ by 0xC00 here (`.srdata` this
-    // build, `.reloc` on 26636972, `.text1` on 26480954, raw 0x400 at RVA
+    // of that conversion: the two numbers differ by 0xC00 here (`.shared` this
+    // build, `.srdata` on 26949954, `.reloc` on 26636972, `.text1` on 26480954, raw 0x400 at RVA
     // 0x1000) and by something else in every other section.
-    let s = stdout(&["1a36070", "1a36150"]);
+    let s = stdout(&["1a62b40", "1a62c20"]);
     let lines: Vec<&str> = s.lines().collect();
-    assert_eq!(lines[0], "+1a36070 push rbx");
-    assert_eq!(lines[1], "+1a36072 sub rsp,0x50");
-    assert_eq!(lines[2], "+1a36076 mov rax,QWORD PTR [rcx+0x68]");
-    assert_eq!(lines[3], "+1a3607a mov rcx,QWORD PTR [rax+0x1a0]");
-    assert_eq!(lines[4], "+1a36081 mov rax,QWORD PTR [rcx]");
+    assert_eq!(lines[0], "+1a62b40 push rbx");
+    assert_eq!(lines[1], "+1a62b42 sub rsp,0x50");
+    assert_eq!(lines[2], "+1a62b46 mov rax,QWORD PTR [rcx+0x68]");
+    assert_eq!(lines[3], "+1a62b4a mov rcx,QWORD PTR [rax+0x1a0]");
+    assert_eq!(lines[4], "+1a62b51 mov rax,QWORD PTR [rcx]");
     // The signature comment says this one walks [rcx+0x68] -> [+0x1A0] ->
     // vtbl+0x140; the call through the vtable is the last of those.
     assert!(s.contains("call QWORD PTR [rax+0x140]"), "{s}");
@@ -71,7 +72,8 @@ fn every_address_is_covered_exactly_once_with_no_gap_and_no_overlap() {
     // inside the range. A gap means bytes were skipped; a repeat means the
     // window was rebuilt mid-run.
     //
-    // Function entries on 26949954, the same four `xrefs_cli.rs` pins; on
+    // Function entries on 27311695, the same four `xrefs_cli.rs` pins; on
+    // 26949954 they were 1a36070, 16e81b0, 2c94eb0 and 3d385d0, on
     // 26636972 they were 199f370, 165d9c0, 2b64120 and 3bd3fa0, on
     // 26480954 19399b0, 161ccb0, 2afffb0 and 3b5a4a0, on
     // 26423880 1938d70, 161c490, 2aff360 and 3b596f0, on
@@ -79,10 +81,10 @@ fn every_address_is_covered_exactly_once_with_no_gap_and_no_overlap() {
     // 1937610, 161afd0, 2af9ce0 and 3b53d60, on 25477059 17fa220, 1439060,
     // 2affbf0 and 387bda0.
     for (start, end) in [
-        ("1a36070", "1a36150"), // get_pos
-        ("16e81b0", "16e8270"), // alloc_event
-        ("2c94eb0", "2c94f90"), // a function nothing references
-        ("3d385d0", "3d386b0"), // area_sweep
+        ("1a62b40", "1a62c20"), // get_pos
+        ("17137b0", "1713870"), // alloc_event
+        ("2cb2880", "2cb2960"), // a function nothing references
+        ("3d63620", "3d63700"), // area_sweep
     ] {
         let s = stdout(&[start, end]);
         let addrs: Vec<u64> = s
@@ -101,12 +103,12 @@ fn every_address_is_covered_exactly_once_with_no_gap_and_no_overlap() {
 #[test]
 #[ignore = "needs the installed CrimsonDesert.exe"]
 fn an_instruction_straddling_the_end_address_still_decodes_whole() {
-    // 0x1A36072 (build 26949954; 0x199F372 on 26636972, 0x19399B2 on 26480954, 0x1938D72 on 26423880, 0x19375C2 on 26361232, 0x1937612 on 26356046, 0x17FA222 on 25477059) is `sub rsp,0x50`,
+    // 0x1A62B42 (build 27311695; 0x1A36072 on 26949954, 0x199F372 on 26636972, 0x19399B2 on 26480954, 0x1938D72 on 26423880, 0x19375C2 on 26361232, 0x1937612 on 26356046, 0x17FA222 on 25477059) is `sub rsp,0x50`,
     // four bytes. Asking for a range that ends one byte into it must print it
     // whole, not a truncated `(bad)` - the decoder is given 15 bytes of slack
     // past the end for this. `objdump --stop-address` behaves the same way.
-    let s = stdout(&["1a36072", "1a36073"]);
-    assert_eq!(s, "+1a36072 sub rsp,0x50\n");
+    let s = stdout(&["1a62b42", "1a62b43"]);
+    assert_eq!(s, "+1a62b42 sub rsp,0x50\n");
 }
 
 #[test]
@@ -116,14 +118,15 @@ fn rip_relative_operands_resolve_to_rvas() {
     // decoded a bare buffer from 0, every one of these would silently become
     // an offset into that buffer - still plausible-looking, still wrong.
     //
-    // `get_pos`+0x3F, build 26949954. On 26636972 it was
+    // `get_pos`+0x3F, build 27311695. On 26949954 it was
+    // `+1a360af lea rax,[0x5ed9a88]`; on 26636972
     // `+199f3af lea rax,[0x5d45b68]`; on 26480954
     // `+19399ef lea rax,[0x5cca470]`; on 26423880
     // `+1938daf lea rax,[0x5cc8500]`; on 26361232
     // `+19375ff lea rax,[0x5cc2178]`, the same target on 26356046 (0x5cc1178
     // on 26345091); on 25477059 `+17fa25f lea rax,[0x5912e60]`.
-    let s = stdout(&["1a360af", "1a360b6"]);
-    assert_eq!(s, "+1a360af lea rax,[0x5ed9a88]\n");
+    let s = stdout(&["1a62b7f", "1a62b86"]);
+    assert_eq!(s, "+1a62b7f lea rax,[0x5edf598]\n");
 }
 
 #[test]
@@ -131,9 +134,9 @@ fn rip_relative_operands_resolve_to_rvas() {
 fn no_line_is_wider_than_a_hundred_columns() {
     // A wall of prefixes in data can format to hundreds of characters. The
     // `SetAdditionalCollectDropRate` literal, which is data decoded as code:
-    // RVA 0x5D6DE48 on build 26949954, 0x5BDC030 on 26636972, 0x5B5FE28 on 26480954, 0x5B5DD88 on 26423880, 0x5B58050 on 26356046 and 26361232,
+    // RVA 0x5DA8558 on build 27311695, 0x5D6DE48 on 26949954, 0x5BDC030 on 26636972, 0x5B5FE28 on 26480954, 0x5B5DD88 on 26423880, 0x5B58050 on 26356046 and 26361232,
     // 0x57AFC28 on 25477059.
-    let s = stdout(&["5d6de48", "5d6de88"]);
+    let s = stdout(&["5da8558", "5da8598"]);
     assert!(s.lines().all(|l| l.chars().count() <= 100));
     assert!(!s.is_empty());
 }

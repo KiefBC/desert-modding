@@ -4,7 +4,18 @@ This page replaces the root TODO file the repo carried until 2026-11-01, kept to
 
 The findings notes cited below live in `docs/findings/`, which is gitignored and local-only, so they are named as paths rather than linked. Offsets quoted from before build 26361232 use that era's record layout (see [Known drift](known-drift.md)).
 
+## Build 27311695
+
+In a loaded save, verify that coordinates follow movement and clear across a
+reload. Verify that three timeouts on one item let other items through
+during its 30-second pause. Verify that owned goods stay put. Skinning and
+the inventory receipt comparison passed on December 13. The older named
+descriptor remains unavailable. See [loose item grants](#loose-item-grants)
+for the new multiplier's outstanding checks.
+
 ## Build 26949954 in game
+
+**Build 27031466 (2026-11-30) is a re-pin of 26949954, launched to the menu** (`docs/findings/2026-11-30-build-27031466-retarget.md` §8 is its checklist). Everything below is about 26949954 and carries over unchanged.
 
 **Seen in game 2026-11-29, in part; what is left is listed here.** 0.17.0 was re-targeted to 26949954 offline (`docs/findings/2026-11-29-build-26949954-retarget.md`) and launched twice that day (that note's §14 and §15). The first launch installed every hook and patched nothing: at boot the game parses `gimmickinfo`, `FactionNode` and `dropsetinfo` whole through the hooked loaders (one stream over the table body, cursor at the record's file offset), and both hooks, written for one-record streams, refused every one. Both guards were made to read either shape the same day, inside 0.17.0, and the second launch (`Debug=1`, the gathering multipliers at 10, `Critters=26`, every dispatch lever at 1) showed:
 
@@ -59,17 +70,17 @@ The findings notes cited below live in `docs/findings/`, which is gitignored and
 
 ## The Python catalogue on 26949954
 
-**OPEN.** `analysis/catalog_db.py build --build 26949954` was not run: 13 of the 14 catalogue scripts fail on the 26949954 record layouts (the moved record prefix, the inline condition trees and the moved parsed offsets). The re-target used a raw-record diff instead (`docs/findings/2026-11-29-catalog-diff.md`: the old records re-assembled into the new shape and compared byte for byte, plus the gather blocks, dropsets and dispatch missions compared field by field). The generators (`gen-collect-names`, `gen-species`, `gen-containers`, `gen-dropsets`, `gen-quest-items`, `dmm-pack`) are Rust and were all re-run; the dropset generator's note on the unwalked sources ("checked against the catalogue database ... repeat that query after an update") has not been repeated for this build.
+**OPEN.** `analysis/catalog_db.py build --build 26949954` was not run: 13 of the 14 catalogue scripts fail on the 26949954 record layouts (the moved record prefix, the inline condition trees and the moved parsed offsets). The re-target used a raw-record diff instead (`docs/findings/2026-11-29-catalog-diff.md`: the old records re-assembled into the new shape and compared byte for byte, plus the gather blocks, dropsets and dispatch missions compared field by field). All the Rust table generators were re-run for that build, but the dropset generator's note on the unwalked sources ("checked against the catalogue database ... repeat that query after an update") has not been repeated for this build.
 
 **Settles it:** port each failing script to the 26949954 layouts (`analysis/gimmick_tail.py` `layout()` detects the layout per record and is the pattern), build the database, run `catalog_db.py diff` against `catalog-26636972.db`, and re-run the `item_source` query for the 103 `dropset_table` rows.
 
-## The item-instance lever
+## Loose item grants
 
-**OPEN, untested.** Objects that hand the player a pre-built item instance never read their gimmickinfo `DropInfoData` block, so a table edit multiplies nothing in them. The proof is from the 2026-09-12 session: `gimmick_item_trade_pepper_01`/`_03` patched `1->3` still granted `[recv] item 1000608 x1`, and the water pot paid a flat 4 to 6 across a 100x range. `FUN_1429db730` calls the yield producer only when the actor's `comp+0xC0` instance pointer is null. The granted count sits at `instance+0x10`, a heap field that lives only while the prop does, and the looter's `actors::classify` already finds those actors (`Kind::Item`) and their record (`comp+0x48`).
-
-The lever would be a plugin-thread `safe::write`: no hook, no patch (the shape dispatch had through 26636972; since 26949954 dispatch patches at load through two loader hooks, because static-info records are evicted and re-parsed, but an item instance is a heap object, not a static-info record, so that change does not reach this lever). It is deferred on two blockers in the design note: the live read of `instance+0x08` (`1 @8`) does not reconcile with it being an `iteminfo` row index, so the link from `comp+0xC0` to the built object is PLAUSIBLE only; and nothing yet tells a game-spawned drop from a stack the player dropped. The write must also be idempotent per instance, skip the player's own equipment (`actors::refers_to_player`), and may be clamped by `ItemInfo._maxStackCount`.
-
-**Settles it:** read a dropped prop's `instance+0x10`, write `vanilla * n`, pick it up with `[Harvest] LogReceived=1` and read `[recv] item <key> x<count>`. That one result decides trade goods and most of the unclassified records below. Design: `docs/findings/2026-09-12-design-instance-lever.md` (local).
+**Implemented in 0.18.0, verified offline.** [Ground item yield](looter.md#ground-item-yield)
+changes the temporary grant copy. The original proposal to edit a scene
+object from the worker thread is retired. Confirm the receipt and bag
+change for a fresh pickup and a player discard in game. Trade goods and
+collection props remain outside the eligible groups.
 
 ## Survey truncation at 64 lines
 

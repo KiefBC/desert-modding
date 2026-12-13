@@ -81,6 +81,12 @@ pub fn item_slot_addr() -> Option<usize> {
     ITEM_SLOT_ADDR.get().copied()
 }
 
+/// Resolve an instance index even when the parsed record has been evicted.
+pub(super) fn item_key(idx: u16) -> Option<u32> {
+    let (count, entries) = desert_core::manager::view(item_slot_addr()?)?;
+    (u32::from(idx) < count).then(|| desert_core::manager::key(entries, usize::from(idx))).flatten()
+}
+
 /// The item record's key through the latched [`ItemLayout`], or `None` while
 /// no layout has latched. Unlike [`item_record_key`] it never starts a probe,
 /// which walks the whole table: this is for callers on a game thread that
@@ -94,26 +100,16 @@ fn item_slot() -> Option<usize> {
     ITEM_INFO_SLOT.get().copied()
 }
 
-fn gimmick_slot() -> Option<usize> {
+pub(super) fn gimmick_slot() -> Option<usize> {
     GIMMICK_INFO_SLOT.get().copied()
 }
 
 /// Resolve both slots by content and log one line each, in the style of
 /// `game::resolve`'s `[sig]` lines. Called once at startup; a failure for one
 /// table leaves the other working.
-pub fn resolve_slots(m: &MainModule) {
-    // Every slot comes out of one scan. Finding the getters and accessor
-    // functions does not depend on which table is being asked about - the
-    // name is consulted only afterwards - so a resolve per table searched the
-    // whole 363 MB image once per table. Measured 0.53-0.65 s per-call against
-    // 0.25-0.28 s shared, 2.1-2.4x (build 25246367).
-    //
-    // `None`, not `m.base`: this subsystem wants tables a `lea` accessor
-    // names, and declines the indirect encoding it has no use for. Through
-    // 26480954 that also halved the image walk; since 26636972 the walk is the
-    // same either way (on 26949954 one walk for the getters and their
-    // callers' slot votes).
-    let sites = match desert_core::gimmick::AccessorSites::scan(m.bytes(), None) {
+pub fn resolve_slots(m: &crate::module::ScanImage) {
+    // Reuse the direct-encoding scan that resolved Harvest's record loader.
+    let sites = match m.direct_accessors() {
         Ok(sites) => sites,
         Err(e) => {
             crate::log!("[slot] the accessor template could not be scanned: {e}");
@@ -739,4 +735,13 @@ pub fn gimmick_record_drops(rec: usize) -> Option<Vec<DropOutput>> {
     let layout = record_layout();
     let outputs = desert_core::gimmick::parsed_outputs(rec, &layout, &read_bytes)?;
     Some(outputs.into_iter().map(|o| DropOutput { item: o.item, min: o.min, max: o.max }).collect())
+}
+
+/// Synthetic module slots used only by the isolated Windows replay process.
+#[cfg(test)]
+pub(super) fn replay_slots(base: usize) {
+    GIMMICK_INFO_SLOT.set(0).unwrap();
+    READABLE_SLOTS.set(vec![0]).unwrap();
+    CHARACTER_SLOT_ADDR.set(base + 8).unwrap();
+    ITEM_SLOT_ADDR.set(base + 32).unwrap();
 }

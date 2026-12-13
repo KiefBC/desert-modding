@@ -20,6 +20,7 @@
 # FrameEventAttrGroupInfo, RecoverableLostItemInfo; `frameeventattrgroupinfo`
 # left the archive too, 135 tables where there were 136), so 212 names. On this build the lazy accessors pass 139 of the names; the
 # rest are read by whole-table accessors the census does not walk.
+# 2026-12-11, build 27311695 adds DyeingColorPalleteInfo (213 names).
 
 AIActionAttributeInfo
 AIDialogStringInfo
@@ -56,6 +57,7 @@ DetectReactionInfo
 DialogVoiceInfo
 DropSetInfo
 DyeColorGroupInfo
+DyeingColorPalleteInfo
 EffectInfo
 ElementalMaterialInfo
 EntitlementInfo

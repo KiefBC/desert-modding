@@ -50,17 +50,17 @@ fn a_rebuild_passes_every_self_check() {
         !text.contains("FAIL"),
         "a self-check moved; explain it before trusting the inventory:\n{text}"
     );
-    // Build 26949954: 5043 pairs, 574 classes (itemised at `EXPECT_PAIRS` in
+    // Build 27311695: 5081 pairs, 582 classes (itemised at `EXPECT_PAIRS` in
     // the tool). 26636972: 5045 / 579. Builds 26423880 and 26480954: 5037 / 581, three pairs more
     // than 26345091, 26356046 and 26361232 (5034). On 25477059 these were 4712 pairs and 537 classes, and on
     // 25246367 4675 and 536; the growth is schema change, itemised at
     // `EXPECT_PAIRS` in the tool.
     assert!(
-        text.contains("5043 (class, field) pairs, expected 5043"),
+        text.contains("5081 (class, field) pairs, expected 5081"),
         "{text}"
     );
     assert!(
-        text.contains("574 distinct classes, expected 574"),
+        text.contains("582 distinct classes, expected 582"),
         "{text}"
     );
     assert!(dir.path().join("analysis/fieldnames.json").is_file());
@@ -96,7 +96,7 @@ fn every_rva_matches_an_independent_section_walk() {
         .collect();
 
     let pairs = doc["pairs"].as_array().unwrap();
-    assert_eq!(pairs.len(), 5043); // build 26949954; 5045 on 26636972, 5037 on 26423880 and 26480954, 5034 on 26345091, 26356046 and 26361232, 4712 on 25477059, 4675 on 25246367
+    assert_eq!(pairs.len(), 5081); // build 27311695; 5045 on 26636972, 5037 on 26423880 and 26480954, 5034 on 26345091, 26356046 and 26361232, 4712 on 25477059, 4675 on 25246367
     for p in pairs {
         let off = p["message_off"].as_u64().unwrap() as u32;
         let want = secs
@@ -142,12 +142,12 @@ fn a_lookup_answers_from_the_json_without_the_exe() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // Build 26949954: 224 (stringKey out, staticInfoIndex,
+    // Build 27311695 removed isHousingGimmick. 26949954 had 224 (stringKey out, staticInfoIndex,
     // syncChannelWithPlayer and isAttackThrowable in). 222 on 26636972 (the
     // two constraint lists), 220 on 26345091 through 26480954, 213 on
     // 25477059 and 211 on 25246367; the fields that moved are listed at
     // `EXPECT_PAIRS` in the tool.
-    assert!(text.contains("GimmickInfo  (224 fields)"), "{text}");
+    assert!(text.contains("GimmickInfo  (223 fields)"), "{text}");
 }
 
 /// A missing exe with no inventory to fall back on is the one failure a user

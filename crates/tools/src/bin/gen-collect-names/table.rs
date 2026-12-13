@@ -3,7 +3,7 @@
 //!
 //! **Per record** (`record_pays`): `desert_tools::outputs`, the tools' one port
 //! of `desert_core::gimmick::output_lists` and `block_ok` (both equality
-//! clauses included, and the walk `dmm-pack` writes the pack from), run over
+//! clauses included), run over
 //! one record's bytes as the archive header splits them. That is exactly what the plugin's
 //! record-loader hook sees and multiplies, so a record this walk finds nothing
 //! in is a record no multiplier reaches, and it is never a row. The loose
@@ -84,17 +84,18 @@ pub struct Calibration {
 /// records lost their names and gained an index, and every interaction
 /// override lost a `u32`, so the lists sit nearer their record's start:
 /// 1723, 702 and 1310 bytes in (1796, 731 and 1393 on 26636972), at body
-/// offsets 9776432, 3264834 and 777340. The record headers come out of the
-/// header file, not a body scan.
+/// offsets 9776432, 3264834 and 777340. On 27311695 the anchors sit at
+/// 9770164, 3264226 and 776628 with the same relative offsets. Four
+/// records arrived and the flag run lost isHousingGimmick.
 pub const CALIBRATION: Calibration = Calibration {
     build: desert_tools::paths::CALIBRATED_BUILD,
     lists: 581,
     blocks: 904,
-    records: 14218,
+    records: 14222,
     anchors: &[
-        (9776432, 1002971, "firewood_0001", 1723),
-        (3264834, 1001081, "gimmick_well_0001_parts01", 702),
-        (777340, 21030076, "Background_Breakable_66", 1310),
+        (9770164, 1002971, "firewood_0001", 1723),
+        (3264226, 1001081, "gimmick_well_0001_parts01", 702),
+        (776628, 21030076, "Background_Breakable_66", 1310),
     ],
 };
 

@@ -276,17 +276,11 @@ static INIT_STATE: InitState = InitState::new();
 static mut PIPELINE: OnceCell<Mutex<Pipeline<D3D12RenderEngine>>> = OnceCell::new();
 static mut RENDER_LOOP: OnceCell<Box<dyn ImguiRenderLoop + Send + Sync>> = OnceCell::new();
 
-// The thread `render` last ran on, or `0` before the first frame.
-//
-// `PIPELINE` and `RENDER_LOOP` are `static mut` cells with no synchronization
-// of their own, and `reset_pipeline` `take()`s both. `take` needs `&mut`, and
-// it replaces the whole cell - including the internal state `get_or_try_init`
-// is using - so a reset racing an initializing `Present` is a data race on the
-// cell itself, not merely a lost pipeline. The thirteen `reset_pipeline` calls
-// inside `render` cannot race it (same thread, sequentially); the five that
-// reach it through `release_swap_chain_references` are the ones that can, and
-// this is what lets that function tell the difference. See DESERT-CHANGES.md
-// item 10.
+// Serialize access to the cells themselves, including initialization and
+// teardown. The inner pipeline mutex cannot protect a concurrent take().
+// Never wait on another hook or hold this gate across a DXGI trampoline.
+static PIPELINE_ACCESS: Mutex<()> = Mutex::new(());
+// Thread affinity remains a separate restriction on reset.
 static PRESENT_TID: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_CONTEXT: Mutex<Option<ActiveDx12Context>> = Mutex::new(None);
 static COLOR_SPACE: Mutex<Option<ColorSpaceRecord>> = Mutex::new(None);
@@ -519,6 +513,7 @@ fn create_active_context(
     })
 }
 
+// SAFETY: caller holds PIPELINE_ACCESS, with no outstanding borrow of PIPELINE.
 unsafe fn reset_pipeline(reason: &str) {
     // Info, not warn: with ReShade in the chain the game resizes and recreates
     // its swapchain once at every launch, so this is routine there and only
@@ -557,20 +552,7 @@ unsafe fn holds_swap_chain_references() -> bool {
 // It is a no-op when nothing is initialized. Everything is rebuilt on the next
 // `Present` through the same path as at first start.
 unsafe fn release_swap_chain_references(operation: &str) {
-    // Checked before `holds_swap_chain_references`, which reads `PIPELINE`:
-    // the point is to touch none of the unsynchronized cells from a thread that
-    // has no business in them.
-    //
-    // Refuse the reset rather than race it. `PRESENT_TID` is `0` only before the
-    // first frame, when there is no pipeline to race with.
-    //
-    // Skipping means we still hold a swap-chain reference across the call the
-    // caller is about to make, so `ResizeBuffers` may return `E_INVALIDARG` and
-    // the overlay may not come back until the next swap-chain creation. That is
-    // a degraded overlay in a log we can read; the alternative is undefined
-    // behaviour in the renderer. If this ever fires, the fix is to make
-    // `PIPELINE` and `RENDER_LOOP` real `Mutex<Option<_>>` cells - and this line
-    // is the evidence that it is worth the diff against upstream.
+    let Some(_access) = PIPELINE_ACCESS.try_lock() else { return };
     let present = PRESENT_TID.load(Ordering::Relaxed);
     let current = GetCurrentThreadId();
     if present != 0 && present != current {
@@ -720,6 +702,7 @@ fn validate_active_context(swap_chain: &IDXGISwapChain3) -> Result<bool> {
 
 unsafe fn handle_present_result(where_: &str, result: HRESULT) {
     if result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET {
+        let Some(_access) = PIPELINE_ACCESS.try_lock() else { return };
         reset_pipeline(where_);
     }
 }
@@ -749,7 +732,10 @@ unsafe fn handle_swap_chain_created(
         return;
     };
 
-    if let Some(active) = ACTIVE_CONTEXT.lock().clone() {
+    let Some(_access) = PIPELINE_ACCESS.try_lock() else { return };
+    // Drop the context guard before reset_pipeline takes that lock again.
+    let active = ACTIVE_CONTEXT.lock().clone();
+    if let Some(active) = active {
         let hwnd = hwnd.0 as usize;
         if hwnd != 0 && active.hwnd != 0 && hwnd != active.hwnd {
             return;
@@ -815,6 +801,7 @@ fn update_pipeline_display_size_from_swap_chain(
 }
 
 unsafe fn wait_for_pipeline_idle() -> Result<()> {
+    let Some(_access) = PIPELINE_ACCESS.try_lock() else { return Ok(()) };
     if let Some(pipeline) = PIPELINE.get() {
         pipeline.lock().wait_idle()?;
     }
@@ -833,6 +820,7 @@ unsafe fn update_display_size_after_swap_chain_change(
     swap_chain: &IDXGISwapChain3,
     operation: &str,
 ) {
+    let Some(_access) = PIPELINE_ACCESS.try_lock() else { return };
     let Some(pipeline) = PIPELINE.get() else {
         return;
     };
@@ -847,6 +835,7 @@ unsafe fn update_display_size_after_swap_chain_change(
 }
 
 fn render(swap_chain: &IDXGISwapChain3) -> Result<()> {
+    let Some(_access) = PIPELINE_ACCESS.try_lock() else { return Ok(()) };
     unsafe {
         // Every frame, not once: if the game ever moves its present loop to
         // another thread, the guard in `release_swap_chain_references` has to
@@ -917,8 +906,9 @@ unsafe extern "system" fn dxgi_swap_chain_present_impl(
         INIT_STATE.lock().insert_swap_chain(swap_chain3);
     }
 
-    let Trampolines { dxgi_swap_chain_present, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { dxgi_swap_chain_present, .. }) = TRAMPOLINES.get() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
 
     if let Some(swap_chain3) = &swap_chain3 {
         if let Err(e) = render(swap_chain3) {
@@ -950,8 +940,9 @@ unsafe extern "system" fn dxgi_swap_chain_present1_impl(
         INIT_STATE.lock().insert_swap_chain(swap_chain3);
     }
 
-    let Trampolines { dxgi_swap_chain_present1, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { dxgi_swap_chain_present1, .. }) = TRAMPOLINES.get() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
 
     if let Some(swap_chain3) = &swap_chain3 {
         if let Err(e) = render(swap_chain3) {
@@ -981,8 +972,9 @@ unsafe extern "system" fn dxgi_swap_chain_resize_buffers_impl(
     flags: u32,
 ) -> HRESULT {
     let _hook_ejection_guard = HOOK_EJECTION_BARRIER.acquire_ejection_guard();
-    let Trampolines { dxgi_swap_chain_resize_buffers, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { dxgi_swap_chain_resize_buffers, .. }) = TRAMPOLINES.get() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
 
     wait_for_pipeline_idle_before("ResizeBuffers");
     release_swap_chain_references("ResizeBuffers");
@@ -1010,8 +1002,9 @@ unsafe extern "system" fn dxgi_swap_chain_set_source_size_impl(
     height: u32,
 ) -> HRESULT {
     let _hook_ejection_guard = HOOK_EJECTION_BARRIER.acquire_ejection_guard();
-    let Trampolines { dxgi_swap_chain_set_source_size, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { dxgi_swap_chain_set_source_size, .. }) = TRAMPOLINES.get() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
 
     wait_for_pipeline_idle_before("SetSourceSize");
     release_swap_chain_references("SetSourceSize");
@@ -1035,8 +1028,9 @@ unsafe extern "system" fn dxgi_swap_chain_set_color_space1_impl(
     color_space: DXGI_COLOR_SPACE_TYPE,
 ) -> HRESULT {
     let _hook_ejection_guard = HOOK_EJECTION_BARRIER.acquire_ejection_guard();
-    let Trampolines { dxgi_swap_chain_set_color_space1, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { dxgi_swap_chain_set_color_space1, .. }) = TRAMPOLINES.get() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
 
     trace!("Call IDXGISwapChain3::SetColorSpace1 trampoline");
     let result = dxgi_swap_chain_set_color_space1(swap_chain.clone(), color_space);
@@ -1062,8 +1056,9 @@ unsafe extern "system" fn dxgi_swap_chain_resize_buffers1_impl(
     present_queue: *const Option<IUnknown>,
 ) -> HRESULT {
     let _hook_ejection_guard = HOOK_EJECTION_BARRIER.acquire_ejection_guard();
-    let Trampolines { dxgi_swap_chain_resize_buffers1, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { dxgi_swap_chain_resize_buffers1, .. }) = TRAMPOLINES.get() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
 
     wait_for_pipeline_idle_before("ResizeBuffers1");
     release_swap_chain_references("ResizeBuffers1");
@@ -1103,10 +1098,12 @@ unsafe extern "system" fn dxgi_swap_chain_resize_buffers1_impl(
 
     match command_queue {
         PresentQueueCapture::Valid(command_queue) => {
+            let Some(_access) = PIPELINE_ACCESS.try_lock() else { return result };
             reset_pipeline("ResizeBuffers1 present queue update");
             complete_initialization_from_queue(&swap_chain, &command_queue);
         },
         PresentQueueCapture::Invalid => {
+            let Some(_access) = PIPELINE_ACCESS.try_lock() else { return result };
             reset_pipeline("ResizeBuffers1 unsupported present queue configuration");
         },
         PresentQueueCapture::Missing => {
@@ -1135,8 +1132,9 @@ unsafe extern "system" fn d3d12_command_queue_execute_command_lists_impl(
         }
     }
 
-    let Trampolines { d3d12_command_queue_execute_command_lists, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { d3d12_command_queue_execute_command_lists, .. }) = TRAMPOLINES.get() else {
+        return;
+    };
 
     d3d12_command_queue_execute_command_lists(command_queue, num_command_lists, command_lists);
 }
@@ -1148,8 +1146,9 @@ unsafe extern "system" fn dxgi_factory_create_swap_chain_impl(
     swap_chain: *mut Option<IDXGISwapChain>,
 ) -> HRESULT {
     let _hook_ejection_guard = HOOK_EJECTION_BARRIER.acquire_ejection_guard();
-    let Trampolines { dxgi_factory_create_swap_chain, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { dxgi_factory_create_swap_chain, .. }) = TRAMPOLINES.get() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
 
     release_swap_chain_references("swap-chain creation");
 
@@ -1177,8 +1176,9 @@ unsafe extern "system" fn dxgi_factory_create_swap_chain_for_hwnd_impl(
     swap_chain: *mut Option<IDXGISwapChain1>,
 ) -> HRESULT {
     let _hook_ejection_guard = HOOK_EJECTION_BARRIER.acquire_ejection_guard();
-    let Trampolines { dxgi_factory_create_swap_chain_for_hwnd, .. } =
-        TRAMPOLINES.get().expect("DirectX 12 trampolines uninitialized");
+    let Some(Trampolines { dxgi_factory_create_swap_chain_for_hwnd, .. }) = TRAMPOLINES.get() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
 
     release_swap_chain_references("swap-chain creation");
 
@@ -1203,7 +1203,7 @@ unsafe extern "system" fn dxgi_factory_create_swap_chain_for_hwnd_impl(
     result
 }
 
-fn get_target_addrs() -> (
+fn get_target_addrs() -> windows::core::Result<(
     DXGIFactoryCreateSwapChainType,
     DXGIFactoryCreateSwapChainForHwndType,
     DXGISwapChainPresentType,
@@ -1213,16 +1213,15 @@ fn get_target_addrs() -> (
     DXGISwapChainSetColorSpace1Type,
     DXGISwapChainResizeBuffers1Type,
     D3D12CommandQueueExecuteCommandListsType,
-) {
-    let dummy_hwnd = DummyHwnd::new();
+)> {
+    let dummy_hwnd = DummyHwnd::try_new()?;
 
     let factory: IDXGIFactory2 =
-        unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }.unwrap();
-    let adapter = unsafe { factory.EnumAdapters(0) }.unwrap();
+        unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }?;
+    let adapter = unsafe { factory.EnumAdapters(0) }?;
 
     let device: ID3D12Device =
-        util::try_out_ptr(|v| unsafe { D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, v) })
-            .expect("D3D12CreateDevice failed");
+        util::try_out_ptr(|v| unsafe { D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, v) })?;
 
     let command_queue: ID3D12CommandQueue = unsafe {
         device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
@@ -1231,10 +1230,9 @@ fn get_target_addrs() -> (
             Flags: D3D12_COMMAND_QUEUE_FLAG_NONE,
             NodeMask: 0,
         })
-    }
-    .unwrap();
+    }?;
 
-    let swap_chain: IDXGISwapChain = match util::try_out_ptr(|v| unsafe {
+    let swap_chain: IDXGISwapChain = util::try_out_ptr(|v| unsafe {
         factory
             .CreateSwapChain(
                 &command_queue,
@@ -1258,16 +1256,10 @@ fn get_target_addrs() -> (
                 v,
             )
             .ok()
-    }) {
-        Ok(swap_chain) => swap_chain,
-        Err(e) => {
-            util::print_dxgi_debug_messages();
-            panic!("{e:?}");
-        },
-    };
+    })?;
 
-    let swap_chain2: IDXGISwapChain2 = swap_chain.cast().unwrap();
-    let swap_chain3: IDXGISwapChain3 = swap_chain.cast().unwrap();
+    let swap_chain2: IDXGISwapChain2 = swap_chain.cast()?;
+    let swap_chain3: IDXGISwapChain3 = swap_chain.cast()?;
 
     let create_swap_chain_ptr: DXGIFactoryCreateSwapChainType =
         unsafe { mem::transmute(factory.vtable().base__.base__.CreateSwapChain) };
@@ -1296,7 +1288,7 @@ fn get_target_addrs() -> (
     let cqecl_ptr: D3D12CommandQueueExecuteCommandListsType =
         unsafe { mem::transmute(command_queue.vtable().ExecuteCommandLists) };
 
-    (
+    Ok((
         create_swap_chain_ptr,
         create_swap_chain_for_hwnd_ptr,
         present_ptr,
@@ -1306,7 +1298,7 @@ fn get_target_addrs() -> (
         set_color_space1_ptr,
         resize_buffers1_ptr,
         cqecl_ptr,
-    )
+    ))
 }
 
 /// Hooks for DirectX 12.
@@ -1330,7 +1322,7 @@ impl ImguiDx12Hooks {
     /// # Safety
     ///
     /// yolo
-    pub unsafe fn new<T>(t: T) -> Self
+    pub unsafe fn new<T>(t: T) -> std::result::Result<Self, crate::mh::MH_STATUS>
     where
         T: ImguiRenderLoop + Send + Sync + 'static,
     {
@@ -1344,64 +1336,73 @@ impl ImguiDx12Hooks {
             dxgi_swap_chain_set_color_space1_addr,
             dxgi_swap_chain_resize_buffers1_addr,
             d3d12_command_queue_execute_command_lists_addr,
-        ) = get_target_addrs();
+        ) = get_target_addrs().map_err(|e| {
+            error!("DX12 discovery failed: {e:?}");
+            crate::mh::MH_STATUS::MH_UNKNOWN
+        })?;
+
+        // None of these hooks can execute until Hudhook::apply. Remove
+        // only targets created by this attempt if a later creation fails.
+        let mut created = Vec::with_capacity(9);
+        let mut create = |addr, detour| {
+            let hook = MhHook::new(addr, detour).inspect_err(|_| {
+                for target in created.drain(..) {
+                    let _ = crate::mh::MH_RemoveHook(target);
+                }
+            })?;
+            created.push(addr);
+            Ok::<_, crate::mh::MH_STATUS>(hook)
+        };
 
         trace!(
             "IDXGIFactory::CreateSwapChain = {:p}",
             dxgi_factory_create_swap_chain_addr as *const c_void
         );
-        let hook_create_swap_chain = MhHook::new(
+        let hook_create_swap_chain = create(
             dxgi_factory_create_swap_chain_addr as *mut _,
             dxgi_factory_create_swap_chain_impl as *mut _,
-        )
-        .expect("couldn't create IDXGIFactory::CreateSwapChain hook");
+        )?;
         trace!(
             "IDXGIFactory2::CreateSwapChainForHwnd = {:p}",
             dxgi_factory_create_swap_chain_for_hwnd_addr as *const c_void
         );
-        let hook_create_swap_chain_for_hwnd = MhHook::new(
+        let hook_create_swap_chain_for_hwnd = create(
             dxgi_factory_create_swap_chain_for_hwnd_addr as *mut _,
             dxgi_factory_create_swap_chain_for_hwnd_impl as *mut _,
-        )
-        .expect("couldn't create IDXGIFactory2::CreateSwapChainForHwnd hook");
+        )?;
         trace!("IDXGISwapChain::Present = {:p}", dxgi_swap_chain_present_addr as *const c_void);
-        let hook_present = MhHook::new(
+        let hook_present = create(
             dxgi_swap_chain_present_addr as *mut _,
             dxgi_swap_chain_present_impl as *mut _,
-        )
-        .expect("couldn't create IDXGISwapChain::Present hook");
+        )?;
         trace!("IDXGISwapChain1::Present1 = {:p}", dxgi_swap_chain_present1_addr as *const c_void);
-        let hook_present1 = MhHook::new(
+        let hook_present1 = create(
             dxgi_swap_chain_present1_addr as *mut _,
             dxgi_swap_chain_present1_impl as *mut _,
-        )
-        .expect("couldn't create IDXGISwapChain1::Present1 hook");
-        let hook_resize_buffers = MhHook::new(
+        )?;
+        let hook_resize_buffers = create(
             dxgi_swap_chain_resize_buffers_addr as *mut _,
             dxgi_swap_chain_resize_buffers_impl as *mut _,
-        )
-        .expect("couldn't create IDXGISwapChain::ResizeBuffers hook");
-        let hook_set_source_size = MhHook::new(
+        )?;
+        let hook_set_source_size = create(
             dxgi_swap_chain_set_source_size_addr as *mut _,
             dxgi_swap_chain_set_source_size_impl as *mut _,
-        )
-        .expect("couldn't create IDXGISwapChain2::SetSourceSize hook");
-        let hook_set_color_space1 = MhHook::new(
+        )?;
+        let hook_set_color_space1 = create(
             dxgi_swap_chain_set_color_space1_addr as *mut _,
             dxgi_swap_chain_set_color_space1_impl as *mut _,
-        )
-        .expect("couldn't create IDXGISwapChain3::SetColorSpace1 hook");
-        let hook_resize_buffers1 = MhHook::new(
+        )?;
+        let hook_resize_buffers1 = create(
             dxgi_swap_chain_resize_buffers1_addr as *mut _,
             dxgi_swap_chain_resize_buffers1_impl as *mut _,
-        )
-        .expect("couldn't create IDXGISwapChain3::ResizeBuffers1 hook");
-        let hook_cqecl = MhHook::new(
+        )?;
+        let hook_cqecl = create(
             d3d12_command_queue_execute_command_lists_addr as *mut _,
             d3d12_command_queue_execute_command_lists_impl as *mut _,
-        )
-        .expect("couldn't create ID3D12CommandQueue::ExecuteCommandLists hook");
+        )?;
 
+        // Initialization precedes activation of this batch.
+        let _access = PIPELINE_ACCESS.lock();
         RENDER_LOOP.get_or_init(|| Box::new(t));
 
         TRAMPOLINES.get_or_init(|| Trampolines {
@@ -1443,7 +1444,7 @@ impl ImguiDx12Hooks {
             >(hook_cqecl.trampoline()),
         });
 
-        Self([
+        Ok(Self([
             hook_create_swap_chain,
             hook_create_swap_chain_for_hwnd,
             hook_present,
@@ -1453,17 +1454,17 @@ impl ImguiDx12Hooks {
             hook_set_color_space1,
             hook_resize_buffers1,
             hook_cqecl,
-        ])
+        ]))
     }
 }
 
 impl Hooks for ImguiDx12Hooks {
-    fn from_render_loop<T>(t: T) -> Box<Self>
+    fn from_render_loop<T>(t: T) -> std::result::Result<Box<Self>, crate::mh::MH_STATUS>
     where
         Self: Sized,
         T: ImguiRenderLoop + Send + Sync + 'static,
     {
-        Box::new(unsafe { Self::new(t) })
+        unsafe { Self::new(t) }.map(Box::new)
     }
 
     fn hooks(&self) -> &[MhHook] {
@@ -1471,6 +1472,7 @@ impl Hooks for ImguiDx12Hooks {
     }
 
     unsafe fn unhook(&mut self) {
+        let _access = PIPELINE_ACCESS.lock();
         TRAMPOLINES.take();
         PIPELINE.take().map(|p| p.into_inner().take());
         RENDER_LOOP.take();

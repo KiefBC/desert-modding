@@ -28,6 +28,46 @@ The ini is shared, so its mtime moves for other sections' keys too, and `[Harves
 
 Measured in game on build 25116796 on a `Foraging` node: a gather pays out **one** of the record's output blocks, apparently at random, rolled between that block's min and max. Multiplying every block scales the whole distribution. Single-block records (firewood, ore) follow by the same arithmetic but `Logging`, `Mining` and `Ore` have not been observed in play. Measure with the looter's `LogReceived=1` (`[recv]` lines), not with the `[gimmick]`/`[live]` lines, which show only what was written.
 
+## Freshwater Clams, Tumbleweed and ground pickups
+
+On Steam build 27311695, the first interaction alone cannot tell us which
+multiplier a pickup uses. The December 13 survey showed Freshwater Clam
+`1006478` at 2.1 m with no interaction object or loose item instance. A
+manual pickup produced item `1000431` through the gather source (`0x1C`).
+The bag count went from one to two with Foraging at 31× and Ground Items
+at 10×. The nearby object disappeared. Ordinary loose potatoes in the same
+session used source `0x20` and paid ten each.
+
+We checked all 14,222 records in the extracted `gimmickinfo` table. We
+selected records whose first override resolved to `Gimmick_PickUp` in
+`interactioninfo`, then matched world record keys against the `items`
+tool's output blocks, the family table and the explicit exclusions in
+`extra-families.json`. The 1,175 matches break down as follows.
+
+| Pickup records | Count |
+|---|---:|
+| No output block recognized by the yield code | 775 |
+| Already covered by Logging, Ore or Money | 161 |
+| Explicit exclusions, including market and donation props | 22 |
+| Freshwater Clams added to Foraging | 3 |
+| Tumbleweed added to Foraging | 3 |
+| Other records with outputs outside the gathering families | 211 |
+
+Only the three clam variants match `Item_Rare_Collect_*`. Each pays one
+`1000431` from a single block. The generator validates their keys, names
+and item IDs. Razor Clam (`1000856`) already pays a different item
+(`1000518`) through Foraging. Loose items use a separate grant path.
+
+The three `BackGround_Tumbleweed` records (`1010579`–`1010581`) each
+pay one Tumbleweed (`1004112`). The inventory group is Provision and
+the stack limit is 50. Only these three records were added to Foraging.
+The loose-item filter still excludes the general Provision group.
+
+The replay simulates Tumbleweed using the clam's scene layout. A live
+survey and receipt would establish whether the game builds a loose item
+instance or uses the gather output directly. The remaining 211 records
+include dried fish props, hanging meat, trade goods and special items.
+
 ## The catch hook
 
 `Bugs`, `Fish` and `Critters` are not gimmickinfo: a creature caught by hand is a character, and the amount granted is a hard-coded `mov r8d,1` (`docs/reference-internals.md` §17). `catch.rs` scans for the 21-byte `CATCH_SITE` (must hit once), checks the 13 bytes it will overwrite, and installs a stub from `desert_core::trampoline::count_hook_stub` through `hook::install_raw` that **replaces** the immediate with its callback's return value. The stub hands the callback the creature actor from whichever register the game's own code reads `+0x68` of just past the patched call (`creature::catch_actor_register`, callee-saved bases only, else the hook refuses): `r15` through 26480954, `rsi` on 26636972, where the hard-coded `r15` left every catch at 1x on the first launch. The callback reads the actor's type and class bytes through `safe` and decides first by species: `species.rs` stores a `SpeciesClass` per characterinfo row from the generated `desert_core::species_table` (`just gen-species`; a bag catch is an `Insect_Catch` record with a convert item, classed Bug/Fish/Critter by its tribe group), and `creature::catch_class_by_species` answers from it, so ducks and raccoons (`NotHandCatchable`) are never multiplied (the table also carries `Body`, `FriendlyBody` and `Protected` rows, which the looter uses and the catch hook treats as not catchable). Only a species the table does not know falls back to the class-byte lists (`BUG_CLASSES` etc.). It returns 1 for anything that is not a recorded bug, fish or critter. A game update that moves this site disables only this hook, with a `[catch]` line. On 26949954 (2026-11-29, `Bugs=10`, `Fish=10`, `Critters=26`) the hook saw 16 grants, bugs, fish and critters, each decided by species (`[catch] debug: ... type=03 class=87 chr=3860 species=critter`), and the last `[catch] stat` read `grants seen 16, type unreadable 0, ... unknown class 0, multiplied 14, left at 1x 2`; the amounts that reached the bag were not counted.
@@ -38,4 +78,4 @@ Measured in game on build 25116796 on a `Foraging` node: a gather pays out **one
 
 `Pouches` and `Breakables` are parsed with this half's multipliers but never read by its hooks: `Config::drop_levers` (1/1 under `Enabled=0`, plus `DryRun`) is published into `desert_core::drop_levers` at startup and whenever it moves, and `desert-dispatch` writes the drop-table rows, since 26949954 through its `dropsetinfo` loader hook (see [Dispatch internals](dispatch.md)). A reload that moves only those two publishes and runs no `hook::reapply` (`Config::without_drop_levers`). An ini from 0.15, which had them under `[Dispatch]`, is fixed at launch by `migrate::move_drop_keys`, called from `desert-tooling` after the `[Looter]`/`[Gatherer]` merge.
 
-DMM's Desert Gatherer pack (`desert-gatherer-dmm/`, generated by `dmm-pack`) and DMM's built-in gathering multiplier edit the same scalars on disk; mounting either with this plugin multiplies yields twice.
+The retired Desert Gatherer pack and DMM's built-in gathering multiplier each change the same quantities on disk. Disable both before using the ASI to avoid multiplying yields twice.
