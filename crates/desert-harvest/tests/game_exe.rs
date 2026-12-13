@@ -119,6 +119,12 @@ fn all_signatures_unique_and_call_targets_verified() {
     // ones `looter::itemlog::ITEM_LOG_PROLOGUE` checks (that module is
     // Windows-only, so they are spelled again here).
     let il = rva("item_log");
+    assert!(native::item_notice_layout(&img, il), "item notification grant layout changed");
+    let ctor = rel32_target(&img, il + 0x648).unwrap();
+    let mut img = img;
+    img[ctor + 0x72] ^= 1;
+    assert!(!native::item_notice_layout(&img, il), "quantity offset changed");
+    assert!(!native::item_notice_layout(&img, usize::MAX));
     assert_eq!(
         &img[il..il + 15],
         &[0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20]

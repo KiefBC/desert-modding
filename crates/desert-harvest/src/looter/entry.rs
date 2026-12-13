@@ -167,12 +167,15 @@ pub(crate) fn resolve_descriptor(module: &MainModule, api: &events::EventApi) ->
                 d.name, d.id, d.payload_size, d.dispatch, d.ptr, t.elapsed().as_secs_f64() * 1000.0
             );
             events::set_descriptor(d);
-            match events::find_descriptor(module, api, events::HANDLE_GAME_EVENT) {
-                Ok(h) => {
-                    crate::log!("[event] {} id={} payload={} (yield learning armed)", h.name, h.id, h.payload_size);
-                    events::set_handle_descriptor(h.ptr);
+            // One receipt source per session. Observing both doubles skin totals.
+            if !super::notices::available() {
+                match events::find_descriptor(module, api, events::HANDLE_GAME_EVENT) {
+                    Ok(h) => {
+                        crate::log!("[event] {} id={} payload={} (yield learning armed)", h.name, h.id, h.payload_size);
+                        events::set_handle_descriptor(h.ptr);
+                    }
+                    Err(e) => crate::log!("[event] {}: {e}; yields will not be learned", events::HANDLE_GAME_EVENT),
                 }
-                Err(e) => crate::log!("[event] {}: {e}; yields will not be learned", events::HANDLE_GAME_EVENT),
             }
             // The catch event is optional: without it insects are simply
             // not caught, and gathering carries on exactly as before.

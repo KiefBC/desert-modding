@@ -593,7 +593,7 @@ pub(crate) fn fields() -> Vec<Field> {
             "LogReceived",
             "Log received items",
             Kind::Bool { default: d.log_received },
-            "Logs every item the game hands the player as [recv] item <key> x<count>, whether or not this plugin caused it, capped at 500 a session. This is how a gathering yield is actually measured. Coin props are the exception: picking one up writes no line, so measure money with the bag count an F11 survey prints.",
+            "Logs up to 500 observed item grants per session as [recv] item <key> x<count>, including manual pickups and lines hidden by the HUD filter. Use F11 to verify the bag balance and money.",
         ))),
         on(
             Tab::Debug,

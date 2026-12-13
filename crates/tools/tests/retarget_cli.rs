@@ -327,6 +327,15 @@ fn report_flags_a_missing_manager_even_when_the_code_matches() {
 }
 
 #[test]
+fn a_unique_handler_alone_does_not_prove_the_grant_layout() {
+    let f = Fixture::new();
+    let sigs = f.file("notice.txt", &GOOD_SIGS.replace("callee", "item_log"));
+    let o = f.run(&["report", "--sigs", p(&sigs), "--names", p(&f.names())], "27311695");
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("unverified item notification layout"));
+}
+
+#[test]
 fn report_exits_one_when_dirty_and_zero_when_clean() {
     let f = Fixture::new();
     let names = f.names();

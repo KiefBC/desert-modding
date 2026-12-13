@@ -34,6 +34,8 @@ pub mod hunting;
 #[cfg(windows)]
 pub mod itemlog;
 #[cfg(windows)]
+pub(crate) mod notices;
+#[cfg(windows)]
 pub mod tables;
 
 /// The helpers the one harvest thread (`crate::entry`) calls for this half:

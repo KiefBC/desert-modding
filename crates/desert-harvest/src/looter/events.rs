@@ -22,6 +22,7 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::looter::actors;
+use crate::looter::tracking::Ack;
 use crate::module::MainModule;
 use crate::safe;
 
@@ -245,19 +246,6 @@ pub struct PickupRequest {
 }
 
 static API: OnceLock<EventApi> = OnceLock::new();
-/// Eids the game said would be stealing; skipped for the rest of the session.
-static OWNED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-
-pub fn is_owned(eid: u32) -> bool {
-    OWNED.lock().unwrap_or_else(|e| e.into_inner()).contains(&eid)
-}
-
-fn mark_owned(eid: u32) {
-    let mut o = OWNED.lock().unwrap_or_else(|e| e.into_inner());
-    if !o.contains(&eid) {
-        o.push(eid);
-    }
-}
 
 /// Everything `FUN_14251BA50`'s character branch dereferences without a null
 /// check, verified before we hand it a creature (section 14 and section 15 of
@@ -322,19 +310,6 @@ fn creature_preflight(target: usize, ty: u8) -> Result<(), String> {
     Ok(())
 }
 
-/// [`creature_preflight`] gated on the target's type byte, which is what
-/// decides whether any of it applies: type 7 is a gimmick and reaches none of
-/// those reads, and a type byte that will not read at all is left alone
-/// deliberately - in [`would_steal`] an `Err` here costs the eid its whole
-/// session, because the caller marks it owned, and the readability checks
-/// standing directly in front of the game function do not go away either way.
-fn preflight_unless_gimmick(target: usize) -> Result<(), String> {
-    match desert_core::creature::type_byte(target) {
-        Some(7) | None => Ok(()),
-        Some(ty) => creature_preflight(target, ty),
-    }
-}
-
 /// Ask the game whether picking `target` up would be stealing, exactly as
 /// its interaction code does (`FUN_1429DB730`): the acting actor is
 /// `*(*(player+0xA0)+0xD0)`, the first argument its component at
@@ -348,21 +323,17 @@ fn preflight_unless_gimmick(target: usize) -> Result<(), String> {
 /// with no null check of its own, so [`creature_preflight`] verifies what it
 /// will touch first (section 15). Gimmick targets are unaffected: nothing
 /// about the type-7 path changed.
-/// Game thread only. `Err` means "could not ask": treated as owned.
+/// Game thread only. If we cannot ask, refuse the pickup and retry later.
 unsafe fn would_steal(api: &EventApi, player: usize, target: usize) -> Result<bool, String> {
     if api.steal_check == 0 || api.steal_ctx == 0 {
         return Err("steal check not resolved".into());
     }
-    // Every type but the gimmick branch's 7 reaches the reads this checks.
-    // The owner record belongs to the character branch's own test (`cVar5 == 4
-    // || (byte)(cVar5 - 5) < 2`, types 4/5/6) and `creature_preflight` gates
-    // on that itself; the status and transform reads after it are shared, so a
-    // type-3 `Catch` target - the Firefly Colony, section 15.5 - needs them
-    // checked exactly as a type-6 one does. An unreadable type byte is left
-    // alone deliberately: `Err` here marks the eid owned for the whole
-    // session, and the readability checks below still stand in front of the
-    // call.
-    preflight_unless_gimmick(target)?;
+    // Only a known gimmick skips the character preflight. An unreadable
+    // type cannot establish which pointers the game is going to follow.
+    let ty = desert_core::creature::type_byte(target).ok_or("target type unreadable")?;
+    if ty != 7 {
+        creature_preflight(target, ty)?;
+    }
     let link = safe::read_ptr(player + 0xA0).ok_or("player+0xA0 is null")?;
     let acting = safe::read_ptr(link + 0xD0).ok_or("acting actor is null")?;
     let sub = safe::read_ptr(acting + 0x68).ok_or("acting actor has no sub-object")?;
@@ -398,7 +369,7 @@ static SKIN_DESCRIPTOR_SLOT: OnceLock<Descriptor> = OnceLock::new();
 struct Parked {
     request: PickupRequest,
     queued: Instant,
-    ack: mpsc::SyncSender<Instant>,
+    ack: mpsc::SyncSender<Ack>,
 }
 
 static PENDING: Mutex<Option<Parked>> = Mutex::new(None);
@@ -548,6 +519,13 @@ fn recv_counts() -> [u64; 7] {
 pub fn log_recv_counters(last: &mut Option<[u64; 7]>) {
     let now = recv_counts();
     let [seen, parsed, size, unreadable, zeros, kind, range] = now;
+    if super::notices::available() {
+        if *last != Some(now) && (parsed != 0 || LOG_RECEIVED.load(Ordering::Acquire)) {
+            *last = Some(now);
+            crate::log!("[recv] stat: item notifications parsed {parsed}");
+        }
+        return;
+    }
     let due = if seen > 0 { *last != Some(now) } else { last.is_none() && LOG_RECEIVED.load(Ordering::Acquire) };
     if !due {
         return;
@@ -587,10 +565,10 @@ pub fn take_yield_dirty() -> bool {
 }
 
 /// Add one arrival to the open carcass window, if there is one.
-fn note_skin_received(item: u32, count: u32) {
+fn note_skin_received(item: u32, count: u32, at: Instant) {
     let mut g = SKIN_PENDING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(p) = g.as_mut() else { return };
-    if p.at.elapsed() > YIELD_PAIR_WINDOW {
+    if at < p.at || at.duration_since(p.at) > YIELD_PAIR_WINDOW {
         return;
     }
     match p.items.iter_mut().find(|(k, _)| *k == item) {
@@ -631,7 +609,7 @@ fn flush_skin_yield_inner(force: bool) {
     let secs = format!("{:.1}", p.at.elapsed().as_secs_f32().min(YIELD_PAIR_WINDOW.as_secs_f32()));
     if p.items.is_empty() {
         crate::log!(
-            "[skin] {} cat={:02X} eid={:08X} gave nothing within {secs}s",
+            "[skin] {} cat={:02X} eid={:08X} no receipt observed within {secs}s",
             if p.body { "body" } else { "carcass" }, p.cat, p.eid
         );
         return;
@@ -655,12 +633,18 @@ fn flush_skin_yield_inner(force: bool) {
     );
 }
 
-fn note_received(item: u32, count: u32) {
-    let sent = LAST_SENT.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let Some((record, when)) = sent else { return };
-    if when.elapsed() > YIELD_PAIR_WINDOW {
-        return;
-    }
+fn note_received(item: u32, count: u32, at: Instant) {
+    let record = {
+        let mut pending = LAST_SENT.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((record, sent)) = *pending else { return };
+        if at < sent || at.duration_since(sent) > YIELD_PAIR_WINDOW
+            || !crate::gatherer::remember::declares(record, item)
+        {
+            return;
+        }
+        *pending = None;
+        record
+    };
     // Decide under the lock, log after dropping it. `crate::log!` takes the
     // logger's own mutex, which all four subsystems in this one plugin share,
     // and this runs on whatever game thread queued the event - so holding
@@ -738,6 +722,12 @@ fn watch_received(desc: usize, ev: usize) {
             return;
         }
     };
+    received(item, count, Instant::now(), true);
+}
+
+/// A game-reported grant is evidence of an item and quantity. It does not
+/// prove the final bag balance or which pickup produced it.
+pub(super) fn received(item: u32, count: u32, at: Instant, gather: bool) {
     RECV_PARSED.fetch_add(1, Ordering::Relaxed);
     if LOG_RECEIVED.load(Ordering::Acquire) {
         let bump = |n: u32| (n < RECV_LOG_CAP).then_some(n + 1);
@@ -745,8 +735,8 @@ fn watch_received(desc: usize, ev: usize) {
             crate::log!("[recv] item {item} x{count}");
         }
     }
-    note_received(item, count);
-    note_skin_received(item, count);
+    if gather { note_received(item, count, at); }
+    note_skin_received(item, count, at);
 }
 
 pub fn descriptor() -> Option<&'static Descriptor> {
@@ -779,13 +769,15 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 pub fn cancel_pending() {
     let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     GENERATION.fetch_add(1, Ordering::AcqRel);
+    *LAST_SENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *SKIN_PENDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *pending = None;
     PENDING_FLAG.store(false, Ordering::Release);
 }
 
-/// Acknowledgement is per request. Cancellation, timeout and failed preflight
-/// drop the sender, so the worker never charges an unsent pickup as a retry.
-pub fn request(r: PickupRequest) -> Option<mpsc::Receiver<Instant>> {
+/// Ownership refusals return to the requesting tracker. Cancellation and
+/// other preflight failures disconnect it. Only Sent consumes an attempt.
+pub fn request(r: PickupRequest) -> Option<mpsc::Receiver<Ack>> {
     let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_some() { return None; }
     let (ack, receiver) = mpsc::sync_channel(1);
@@ -866,14 +858,14 @@ pub unsafe extern "system" fn on_sweep(this: usize, item: usize, _r8: usize, _r9
         // SAFETY: `send_pickup` may only run on the game thread, which is
         // exactly where the `area_sweep` trampoline calls this callback from;
         // `r` is plain data the plugin thread parked and we took ownership of.
-        match unsafe { send_pickup(&r, generation) } {
+        match unsafe { send_pickup(&r, generation, &ack) } {
             Ok((ev, sent)) => {
                 SENT.fetch_add(1, Ordering::Relaxed);
-                let _ = ack.try_send(sent);
+                let _ = ack.try_send(Ack::Sent(sent));
                 arm_recv_dump();
                 *LAST_SENT.lock().unwrap_or_else(|e| e.into_inner()) = r.record_key
                     .filter(|&key| key != 0 && r.mode == PickupMode::Gather)
-                    .map(|key| (key, std::time::Instant::now()));
+                    .map(|key| (key, sent));
                 let what = match r.mode {
                     PickupMode::Catch => "PushCharacterToInventory",
                     PickupMode::Skin => "ProcessLootingDeadDrop",
@@ -933,7 +925,11 @@ fn current_actors(r: &PickupRequest, generation: u64) -> Result<(usize, usize), 
 }
 
 /// Build and enqueue one gather event. Game thread only.
-unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<(usize, Instant), String> {
+unsafe fn send_pickup(
+    r: &PickupRequest,
+    generation: u64,
+    ack: &mpsc::SyncSender<Ack>,
+) -> Result<(usize, Instant), String> {
     let (player, target) = current_actors(r, generation)?;
     let api = API.get().ok_or("event api not resolved")?;
     // Three descriptors, three payload layouts: neither a catch nor a skinning
@@ -957,71 +953,24 @@ unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<(usize, Inst
     if size != want {
         return Err(format!("payload size {size} != {want}; refusing"));
     }
-    // Every request but a `Skin`, gather nodes included: the game's own
-    // interaction handler asks this for every target with no category filter
-    // (section 14).
-    //
-    // **`Skin` deliberately does not ask it.** This is the one behavioural
-    // divergence between skinning and the other three modes, it was decided
-    // rather than defaulted, and there are three reasons for it
-    // (`docs/findings/2026-09-15-skinning.md` sections 3 and 7):
-    //
-    // 1. A carcass cannot be stolen in game. Skinning is not a take-or-steal
-    //    interaction and no ownership prompt is ever shown at one, so there is
-    //    no vanilla behaviour here for this check to preserve.
-    // 2. The game's own carcass path does not make this call either. It uses a
-    //    different gate entirely - `FUN_142a75360` reads the owner id at
-    //    `*(*(target+0x68)+0x118)+0x20`, reaches it only when
-    //    `status+0x273 != 0`, and refuses only when that id is not `-1` - so
-    //    asking the generic mode-7 take-or-steal check here would hold
-    //    skinning to a test vanilla never applies to it.
-    // 3. The failure arms of this call are permanent. Both `Ok(true)` and
-    //    `Err` run `mark_owned`, which lasts for the session, so a carcass
-    //    whose owner record or status component happened to read oddly once
-    //    would stay unskinnable until the game restarts.
-    //
-    // What is **not** skipped is the memory safety. `preflight_unless_gimmick`
-    // still runs, because the dead-drop handler dereferences the very fields
-    // `creature_preflight` proves readable, and with no null check of its own:
-    // `FUN_142ab8140` reads `*(u16*)(*(*(carcass+0x68)+0x20)+0x30)` and
-    // `FUN_1428330b0` reads `*(*(actor+0x68)+0x1A0)+0x4D8`, items 2 and 3 of
-    // that document's crash surface. A fault on either is a fault on the game
-    // thread, which is a crash to desktop. It is the steal *call* that is
-    // skipped here, never the reads that make it safe to point an event at a
-    // creature at all.
+    // Skinning uses the game's dead-drop path. Animals have no take-or-steal
+    // prompt. Bodies also require a fresh owner check because a quest can
+    // claim one after selection. See the skinning findings, sections 3 and 7.
     match r.mode {
-        // Not `preflight_unless_gimmick`: its `None => Ok(())` leniency is
-        // justified only inside `would_steal`, where an `Err` would cost the
-        // eid its whole session through `mark_owned` and where readability
-        // checks still stand between it and the game call. Neither holds here
-        // - `Skin` never marks anything owned, and nothing stands after this
-        // point except building the event and queueing it. An unreadable type
-        // byte is `*(actor+0x88)` failing, which is itself item 4 of the
-        // findings' crash surface (a stale owner back-pointer mid-despawn), so
-        // it is the strongest signal to refuse on, not to wave through: the
-        // carcass was classified on the plugin thread and may have despawned
-        // before this sweep. `Some(7)` cannot occur, because `Kind::Carcass`
-        // requires type 3 or 6.
         PickupMode::Skin => {
             match desert_core::creature::type_byte(target) {
                 Some(ty) => creature_preflight(target, ty)?,
                 None => return Err("carcass type byte unreadable (despawned?); skipped".into()),
             }
-            // A body is held to the game's own corpse-loot gate, asked again
-            // here because the plugin thread asked it a frame or more ago:
-            // three `safe` reads (`actors::corpse_owner`). An owner id that is
-            // set marks the eid for the session, which `review` then retires;
-            // an unreadable one only skips this send, since it may be a
-            // despawn in progress rather than anything about the body.
-            // Carcasses are not asked (reason 2 above).
             if r.body {
                 match crate::looter::actors::corpse_owner(target) {
                     crate::looter::actors::Owner::Unowned => {}
                     crate::looter::actors::Owner::Id(id) => {
-                        mark_owned(r.target_eid);
+                        let _ = ack.try_send(Ack::Owned);
                         return Err(format!("body has an owner/trigger (id={id:X}); skipped"));
                     }
                     crate::looter::actors::Owner::Unreadable => {
+                        let _ = ack.try_send(Ack::OwnershipUnknown(Instant::now()));
                         return Err("body owner id unreadable; skipped".into());
                     }
                 }
@@ -1034,11 +983,11 @@ unsafe fn send_pickup(r: &PickupRequest, generation: u64) -> Result<(usize, Inst
             match unsafe { would_steal(api, player, target) } {
                 Ok(false) => {}
                 Ok(true) => {
-                    mark_owned(r.target_eid);
+                    let _ = ack.try_send(Ack::Owned);
                     return Err("the game says taking this would be stealing; skipped".into());
                 }
                 Err(e) => {
-                    mark_owned(r.target_eid);
+                    let _ = ack.try_send(Ack::OwnershipUnknown(Instant::now()));
                     return Err(format!("ownership unknown ({e}); skipped"));
                 }
             }

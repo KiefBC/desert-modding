@@ -168,6 +168,15 @@ impl RecvReject {
     }
 }
 
+/// Decode a copy of Grant[8..24] from the item notification. The first
+/// field is a table index. Only a resolved item key can become a yield.
+pub fn notice_fields(fields: &[u8]) -> Option<(u16, u32)> {
+    let index = u16::from_le_bytes(fields.get(..2)?.try_into().ok()?);
+    let amount = i64::from_le_bytes(fields.get(8..16)?.try_into().ok()?);
+    let count = u32::try_from(amount).ok()?;
+    (index != u16::MAX && (1..=RECV_MAX_COUNT).contains(&count)).then_some((index, count))
+}
+
 /// `(item key, count)` out of a `HandleGameEvent` payload's first bytes, or
 /// the first check it fails. Fewer than [`RECV_MIN_SIZE`] bytes is
 /// [`RecvReject::Size`].
@@ -197,6 +206,21 @@ pub fn decode_received(p: &[u8]) -> Result<(u32, u32), RecvReject> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_requires_a_real_index_and_a_bounded_signed_quantity() {
+        let mut data = [0; 16];
+        data[..2].copy_from_slice(&1297u16.to_le_bytes());
+        for amount in [-1, 0, i64::from(RECV_MAX_COUNT) + 1, 0x1_0000_0001, i64::MAX] {
+            data[8..].copy_from_slice(&amount.to_le_bytes());
+            assert_eq!(notice_fields(&data), None);
+        }
+        data[8..].copy_from_slice(&31i64.to_le_bytes());
+        assert_eq!(notice_fields(&data), Some((1297, 31)));
+        assert_eq!(notice_fields(&data[..15]), None);
+        data[..2].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert_eq!(notice_fields(&data), None);
+    }
 
     #[test]
     fn gather_payload_layout() {

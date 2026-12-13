@@ -10,9 +10,19 @@ use std::time::{Duration, Instant};
 pub const MAX_ATTEMPTS: u8 = 3;
 pub const RETRY_PAUSE: Duration = Duration::from_secs(30);
 
+/// The channel belongs to one actor in one world. Dropping its receiver on a
+/// world change also discards any late acknowledgement from the old sweep.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ack {
+    Sent(Instant),
+    Owned,
+    OwnershipUnknown(Instant),
+}
+
 enum Status {
-    Queued(mpsc::Receiver<Instant>),
+    Queued(mpsc::Receiver<Ack>),
     Pending(Instant),
+    Owned,
     Granted,
     Retry,
     Paused(Instant),
@@ -41,7 +51,7 @@ impl Pickup {
         Self { actor, name: name.to_owned(), catch_row, attempts: 0, status: Status::Retry }
     }
 
-    pub fn queued(&mut self, ack: mpsc::Receiver<Instant>) {
+    pub fn queued(&mut self, ack: mpsc::Receiver<Ack>) {
         self.status = Status::Queued(ack);
     }
 
@@ -73,13 +83,20 @@ impl Pickup {
         current: Option<usize>,
         granted: impl FnOnce(u16, Instant) -> bool,
         candidate: impl FnOnce(usize) -> bool,
-        owned: impl FnOnce() -> bool,
     ) -> Review {
         let present = current == Some(self.actor);
         let keep_if = |keep| if keep { Review::Keep } else { Review::Forget };
         let sent = match &self.status {
             Status::Queued(ack) => match ack.try_recv() {
-                Ok(sent) => {
+                Ok(Ack::Owned) => {
+                    self.status = Status::Owned;
+                    return keep_if(present);
+                }
+                Ok(Ack::OwnershipUnknown(at)) => {
+                    self.status = Status::Paused(at);
+                    return keep_if(present && now.saturating_duration_since(at) < RETRY_PAUSE);
+                }
+                Ok(Ack::Sent(sent)) => {
                     self.attempts = self.attempts.saturating_add(1);
                     self.status = Status::Pending(sent);
                     sent
@@ -90,7 +107,7 @@ impl Pickup {
                     return keep_if(present && self.attempts > 0);
                 }
             },
-            Status::Granted | Status::Retry => return keep_if(present),
+            Status::Owned | Status::Granted | Status::Retry => return keep_if(present),
             Status::Paused(start) => return keep_if(present && now.saturating_duration_since(*start) < RETRY_PAUSE),
             Status::Pending(sent) => *sent,
         };
@@ -104,9 +121,6 @@ impl Pickup {
         let age = now.saturating_duration_since(sent);
         if !present || !candidate(self.actor) {
             return Review::Gone(age);
-        }
-        if owned() {
-            return Review::Forget;
         }
         if age < cooldown {
             return Review::Keep;
@@ -125,10 +139,32 @@ impl Pickup {
 mod tests {
     use super::*;
 
-    fn sent(at: Instant) -> mpsc::Receiver<Instant> {
+    fn sent(at: Instant) -> mpsc::Receiver<Ack> {
         let (tx, rx) = mpsc::sync_channel(1);
-        tx.try_send(at).unwrap();
+        tx.try_send(Ack::Sent(at)).unwrap();
         rx
+    }
+
+    #[test]
+    fn ownership_refusals_are_scoped_to_the_actor_and_never_consume_attempts() {
+        let now = Instant::now();
+        for result in [Ack::Owned, Ack::OwnershipUnknown(now)] {
+            let confirmed = result == Ack::Owned;
+            let (tx, rx) = mpsc::sync_channel(1);
+            let mut p = Pickup::new(11, "drop", None);
+            p.queued(rx);
+            tx.try_send(result).unwrap();
+            let review = |p: &mut Pickup, elapsed, actor| {
+                p.review(now + elapsed, Duration::ZERO, actor, |_, _| panic!(), |_| panic!())
+            };
+            assert_eq!(review(&mut p, Duration::ZERO, Some(11)), Review::Keep);
+            assert_eq!(p.attempts(), 0);
+            assert!(p.blocks_pickup());
+            assert_eq!(review(&mut p, Duration::from_millis(29_999), Some(11)), Review::Keep);
+            assert_eq!(review(&mut p, RETRY_PAUSE, Some(11)), if confirmed { Review::Keep } else { Review::Forget });
+            assert_eq!(review(&mut p, RETRY_PAUSE, Some(12)), Review::Forget);
+            assert_eq!(review(&mut p, RETRY_PAUSE, None), Review::Forget);
+        }
     }
 
     #[test]
@@ -140,7 +176,7 @@ mod tests {
             assert!(!p.blocks_pickup());
             p.queued(sent(now));
             now += cooldown;
-            let result = p.review(now, cooldown, Some(11), |_, _| panic!(), |_| true, || false);
+            let result = p.review(now, cooldown, Some(11), |_, _| panic!(), |_| true);
             assert_eq!(p.attempts(), attempt);
             if attempt == 3 {
                 assert_eq!(result, Review::Paused);
@@ -151,14 +187,14 @@ mod tests {
             p.queued(rx);
             assert!(p.needs_review());
             drop(tx);
-            assert_eq!(p.review(now, cooldown, Some(11), |_, _| panic!(), |_| panic!(), || panic!()), Review::Keep);
+            assert_eq!(p.review(now, cooldown, Some(11), |_, _| panic!(), |_| panic!()), Review::Keep);
             assert_eq!(p.attempts(), attempt);
         }
         assert!(p.on_cooldown());
         assert!(!p.needs_review());
         for (ms, expected) in [(29_999, Review::Keep), (30_000, Review::Forget)] {
             let at = now + Duration::from_millis(ms);
-            assert_eq!(p.review(at, cooldown, Some(11), |_, _| panic!(), |_| panic!(), || panic!()), expected);
+            assert_eq!(p.review(at, cooldown, Some(11), |_, _| panic!(), |_| panic!()), expected);
         }
     }
 
@@ -171,7 +207,7 @@ mod tests {
             let result = p.review(now, Duration::ZERO, current, |row, at| {
                 assert!(current.is_none());
                 row == 3850 && at == now
-            }, |_| panic!(), || panic!());
+            }, |_| panic!());
             assert_eq!(result, expected);
             assert_eq!(p.granted(), current.is_none());
         }

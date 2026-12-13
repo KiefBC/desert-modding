@@ -211,6 +211,24 @@ pub fn remember(key: u32, idx: u16, blocks: &[OutputBlock]) -> bool {
     TABLE.remember(key, idx, blocks)
 }
 
+/// Match an observed item to the immutable output keys captured at load.
+/// No snapshot allocation or access to the game's evictable record.
+pub fn declares(key: u32, item: u32) -> bool {
+    if key == 0 || item == 0 { return false; }
+    let start = key as usize % MAX_RECORDS;
+    for i in 0..MAX_RECORDS {
+        let Some(slot) = TABLE.slots.get((start + i) % MAX_RECORDS) else { return false };
+        let found = slot.key.load(Ordering::Acquire);
+        if found == 0 { return false; }
+        if found == key {
+            return slot.ready.load(Ordering::Acquire)
+                && slot.blocks.iter().take(slot.nblocks.load(Ordering::Relaxed) as usize)
+                    .any(|b| b.item.load(Ordering::Relaxed) == item);
+        }
+    }
+    false
+}
+
 /// Every record remembered so far. See [`Table::snapshot`].
 pub fn snapshot() -> Vec<Remembered> {
     TABLE.snapshot()

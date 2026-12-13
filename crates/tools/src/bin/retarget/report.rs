@@ -175,6 +175,14 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
     let actor_type = desert_tools::pattern::Pattern::literal(b".?AVClientActorManager@pa@@\0");
     let actor_hits = actor_type.find_all_overlapping(&exe.image).len();
     writeln!(out, "| ClientActorManager RTTI | `looter/game.rs`, `game_exe.rs` | {actor_hits} exact type name(s) |")?;
+    // Custom --sigs lists can omit the HUD hook entirely.
+    if let Some(row) = rows.iter().find(|row| row.sig.name == "item_log") {
+        let notice = matches!(row.hits.as_slice(), [rva] if native::item_notice_layout(&exe.image, *rva));
+        writeln!(out, "| Item notification grant layout | `looter/native.rs` | verified {notice} |")?;
+        if !notice {
+            why.push("unverified item notification layout".to_owned());
+        }
+    }
     if actor_hits == 0 {
         let mut hits = std::collections::HashMap::new();
         for (name, pattern) in native::SIGNATURES {

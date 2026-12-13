@@ -36,6 +36,7 @@ pub(in crate::looter) fn install(queue_slot: usize, event: usize, descriptor: us
     };
     DESCRIPTOR.set(desc(PICKUP_DESCRIPTOR, 2062, 13)).unwrap();
     CATCH_DESCRIPTOR_SLOT.set(desc(CATCH_DESCRIPTOR, 2052, 8)).unwrap();
+    SKIN_DESCRIPTOR_SLOT.set(desc(SKIN_DESCRIPTOR, 2026, 7)).unwrap();
     assert_eq!(sweep(false), None); // establish the simulated game thread
 }
 
@@ -52,8 +53,13 @@ pub(in crate::looter) fn sweep(is_owned: bool) -> Option<String> {
     assert_eq!(event, EVENT.load(Ordering::Relaxed));
     assert_eq!(safe::read::<u32>(event + 0x50), Some(0xA0100001));
     let size = safe::read::<u16>(event + 0x68).unwrap();
-    assert!(matches!(size, 8 | 13));
+    assert!(matches!(size, 7 | 8 | 13));
     let mut bytes = vec![0; usize::from(size)];
     assert!(safe::read_into(safe::read_ptr(event + 0x70).unwrap(), &mut bytes));
     Some(hex(&bytes))
+}
+
+/// Observe the receipt window without synthesizing a receipt from the game.
+pub(in crate::looter) fn skin_window() -> Option<(u32, bool, u8)> {
+    SKIN_PENDING.lock().unwrap().as_ref().map(|p| (p.eid, p.body, p.cat))
 }

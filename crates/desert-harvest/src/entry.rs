@@ -19,7 +19,7 @@ use crate::looter::entry::{
     beep, install_enqueue_hook, install_sweep_hook, load_yields, publish_position, resolve_descriptor,
     resolve_event_api, save_yields, tid_now,
 };
-use crate::looter::{events, game, hunting, itemlog, logfilter};
+use crate::looter::{events, game, hunting, itemlog, logfilter, native, notices};
 
 /// How often this thread stats `DesertTooling.ini` for a modified time
 /// change. The overlay's edit is expected to be picked up within about a
@@ -137,6 +137,7 @@ pub fn start(module: crate::module::ScanImage) {
     // The yield hook reads this; publish before it can possibly fire.
     gatherer::config::LIVE.publish(&cfg.gatherer);
     publish_drop_levers(&cfg.gatherer);
+    notices::enable(cfg.enabled());
     events::set_log_received(cfg.enabled() && cfg.looter.log_received);
     hunting::set_multiplier(if cfg.enabled() && !cfg.gatherer.dry_run { cfg.looter.hunting } else { 1 });
     logfilter::LIVE.publish(&cfg.looter);
@@ -187,7 +188,15 @@ pub fn start(module: crate::module::ScanImage) {
     // The item-log filter's gate, the same way: in regardless of
     // `LootLogMinTier`, which the callback reads live; 0 is the vanilla log.
     // Its quest map is built later, by `itemlog::tick` in the loop below.
-    itemlog::install(&module, &anchors);
+    let layout_ok = anchors.get(game::ITEM_LOG_SIG)
+        .is_some_and(|target| native::item_notice_layout(module.bytes(), module.rva(target)));
+    let inbox = if itemlog::install(&module, &anchors) && layout_ok {
+        crate::log!("[recv] item notification layout verified, listening for grants");
+        notices::listen()
+    } else {
+        crate::log!("[recv] item notifications unavailable, checking the named event instead");
+        None
+    };
     let api_ok = can_send && resolve_event_api(&module, &anchors);
     let cache_header = crate::looter::entry::yield_header(module.bytes());
     let module = module.into_module();
@@ -255,6 +264,7 @@ pub fn start(module: crate::module::ScanImage) {
                         hunting::set_multiplier(if cfg.enabled() && !cfg.gatherer.dry_run { cfg.looter.hunting } else { 1 });
                         if old.looter != cfg.looter {
                             let (o, n) = (&old.looter, &cfg.looter);
+                            notices::enable(n.enabled);
                             events::set_log_received(n.enabled && n.log_received);
                             logfilter::LIVE.publish(n);
                             auto.apply(n);
@@ -337,6 +347,7 @@ pub fn start(module: crate::module::ScanImage) {
             }
         }
         publish_position(world.as_ref());
+        if let Some(inbox) = &inbox { inbox.drain(); }
         if !cfg.enabled() {
             std::thread::sleep(std::time::Duration::from_millis(30));
             continue;

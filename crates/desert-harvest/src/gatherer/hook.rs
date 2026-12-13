@@ -810,7 +810,6 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
         return;
     }
     let blocks = edits.len().div_ceil(2);
-    let detail = describe(&edits);
 
     // Once per key, or every load under `Debug=1`: an evicted record is
     // reloaded through here every time the game wants it again.
@@ -818,6 +817,7 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     if cfg.dry_run {
         RECORDS_PATCHED.fetch_add(1, Ordering::Relaxed);
         if say {
+            let detail = describe(&edits);
             crate::log!(
                 "[dry] {name} key={} {family:?} x{mult} blocks={blocks} would write {}: {detail}",
                 header.key,
@@ -847,6 +847,7 @@ pub unsafe extern "system" fn on_record_load(mgr: usize, status: usize, idx: usi
     }
     EDITS_WRITTEN.fetch_add(written, Ordering::Relaxed);
     if say || applied != edits.len() {
+        let detail = describe(&edits);
         crate::log!(
             "[gimmick] {name} key={} {family:?} x{mult} blocks={blocks} applied {applied}/{}: {detail}",
             header.key,

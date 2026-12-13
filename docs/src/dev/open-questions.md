@@ -9,9 +9,9 @@ The findings notes cited below live in `docs/findings/`, which is gitignored and
 In a loaded save, verify that coordinates follow movement and clear across a
 reload. Verify that three timeouts on one item let other items through
 during its 30-second pause. Check a carcass against
-the inventory and the event log. Verify that owned goods stay put. The native
-builders cover outgoing events only. Yield learning still needs an independently
-identified receive descriptor on builds without type names.
+the inventory and the event log. Verify that owned goods stay put. The item notification reader passes the executable check and replay. During
+the next release session, compare one `[recv]` quantity and learned yield with
+the change in the bag. The older named descriptor remains unavailable.
 
 ## Build 26949954 in game
 

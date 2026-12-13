@@ -73,8 +73,31 @@ use crate::patch::Kinds;
 use crate::remember::{self, RememberedMission, RememberedRow, RowKind, UNKNOWN};
 use crate::{manager, safe};
 
-/// The one game write on the live path. Counted, so the summary line says
-/// what landed.
+/// A pinned node can still replace its operation or step array. Keep the
+/// exact path used to plan the edits and verify it before each scalar write.
+struct MissionPath<'a> {
+    mission: &'a RememberedMission,
+    ops: usize,
+    op: usize,
+    steps: usize,
+}
+
+impl MissionPath<'_> {
+    fn current(&self, entries: usize, idx: usize, obj: usize, key: u32) -> bool {
+        let m = self.mission;
+        idx == m.node_idx as usize && key == m.node_key
+            && manager::key(entries, idx) == Some(key)
+            && manager::still_pinned(entries, idx, obj)
+            && safe::read::<u32>(obj + parsed::REC_KEY) == Some(key)
+            && safe::read::<u32>(obj + parsed::REC_OP_COUNT) == Some(m.node_missions)
+            && safe::read_ptr(obj + parsed::REC_OPS) == Some(self.ops)
+            && safe::read::<u32>(self.op + parsed::OP_KEY) == Some(m.key)
+            && safe::read::<u32>(self.op + parsed::OP_STEP_COUNT) == Some(m.steps)
+            && safe::read_ptr(self.op + parsed::OP_STEPS) == Some(self.steps)
+    }
+}
+
+/// Pinned record and counters for the live pass.
 struct Ctx {
     pin: Option<(usize, usize, usize, u32)>,
     written: usize,
@@ -86,10 +109,10 @@ impl Ctx {
         Ctx { pin: None, written: 0, failed: 0 }
     }
 
-    fn put<T: safe::Scalar>(&mut self, at: usize, v: T) -> bool {
-        if !self.pin.is_some_and(|(entries, idx, obj, key)| {
-            manager::key(entries, idx) == Some(key) && manager::still_pinned(entries, idx, obj)
-        }) {
+    fn put<T: safe::Scalar + PartialEq>(&mut self, path: &MissionPath<'_>, at: usize, expected: T, v: T) -> bool {
+        if !self.pin.is_some_and(|(entries, idx, obj, key)| path.current(entries, idx, obj, key))
+            || safe::read::<T>(at) != Some(expected)
+        {
             self.failed += 1;
             return false;
         }
@@ -281,6 +304,10 @@ fn mission(
     m: &RememberedMission,
     lev: &Levers,
 ) {
+    if m.index >= m.node_missions || m.steps as usize <= parsed::DURATION_STEP {
+        out.shape += 1;
+        return;
+    }
     let Some(op) = (m.index as usize).checked_mul(parsed::OP_STRIDE).and_then(|o| ops.checked_add(o)) else {
         out.read += 1;
         return;
@@ -303,6 +330,7 @@ fn mission(
         out.shape += 1;
         return;
     }
+    let path = MissionPath { mission: m, ops, op, steps };
     let dur_at = steps + parsed::DURATION_STEP * parsed::STEP_STRIDE + parsed::STEP_DURATION;
     let Some(cur_dur) = safe::read::<u32>(dur_at) else {
         out.read += 1;
@@ -351,13 +379,13 @@ fn mission(
         return;
     }
     if let Some(v) = plan.duration {
-        if !ctx.put(dur_at, v) { return; }
+        if !ctx.put(&path, dur_at, cur_dur, v) { return; }
     }
     if let Some(v) = plan.skill {
-        if !ctx.put(op + parsed::OP_SKILL_REQ, v) { return; }
+        if !ctx.put(&path, op + parsed::OP_SKILL_REQ, f.skill_req, v) { return; }
     }
     if let Some(v) = plan.min_operators {
-        if !ctx.put(op + parsed::OP_MIN_OPERATORS, v) { return; }
+        if !ctx.put(&path, op + parsed::OP_MIN_OPERATORS, f.min_operators, v) { return; }
     }
     out.rewritten += 1;
 }
@@ -471,5 +499,96 @@ fn entry(ctx: &mut Ctx, out: &mut Outcome, arr: usize, e: &remember::RowEntry, f
         RewardPlan::Unchanged | RewardPlan::NotAnItemDrop => out.unchanged += 1,
         RewardPlan::Mismatch => out.shape += 1,
         RewardPlan::Refused => out.refused += 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desert_core::dispatch_walk::{self, fixture};
+
+    fn field(buf: &mut [u8], offset: usize, value: impl safe::Scalar) {
+        let bytes = value.encode();
+        let raw = bytes.as_ref();
+        buf[offset..offset + raw.len()].copy_from_slice(raw);
+    }
+
+    #[test]
+    fn live_mission_edits_recheck_each_link_and_the_planned_value() {
+        let spec = fixture::MissionSpec {
+            key: 51, duration: 160, min_operators: 3, skill_req: 66036, reward: 1015055, condition: true,
+        };
+        let record = fixture::faction_node(77, 0, &[spec]);
+        let node = dispatch_walk::faction_node(&record, 77, 0).unwrap();
+        let missions = remember::Missions::<8>::new();
+        assert!(missions.remember(77, 0, 1, &node.missions[0]));
+        let mut m = missions.snapshot().pop().unwrap();
+        m.parsed_skill = 123;
+
+        // The real guarded reads and writes run against this test's own buffers.
+        let mut steps = vec![0u8; parsed::STEP_STRIDE * m.steps as usize];
+        let duration = parsed::DURATION_STEP * parsed::STEP_STRIDE + parsed::STEP_DURATION;
+        field(&mut steps, duration, 160u32);
+        let mut op = [0u8; parsed::OP_STRIDE];
+        field(&mut op, parsed::OP_KEY, m.key);
+        field(&mut op, parsed::OP_STEPS, steps.as_mut_ptr() as usize);
+        field(&mut op, parsed::OP_STEP_COUNT, m.steps);
+        field(&mut op, parsed::OP_SKILL_REQ, 123u16);
+        field(&mut op, parsed::OP_MIN_OPERATORS, 3u32);
+        let mut rec = [0u8; parsed::REC_OP_COUNT + 4];
+        field(&mut rec, parsed::REC_KEY, m.node_key);
+        field(&mut rec, parsed::REC_OPS, op.as_mut_ptr() as usize);
+        field(&mut rec, parsed::REC_OP_COUNT, m.node_missions);
+        let mut entry = [0u8; manager::ENTRY_STRIDE];
+        let obj = rec.as_mut_ptr() as usize;
+        field(&mut entry, manager::ENTRY_KEY, m.node_key);
+        field(&mut entry, manager::ENTRY_OBJECT, obj);
+        field(&mut entry, manager::ENTRY_EXPIRY, manager::PINNED);
+        let mut ctx = Ctx::new();
+        ctx.pin = Some((entry.as_mut_ptr() as usize, 0, obj, m.node_key));
+        let ops = op.as_mut_ptr() as usize;
+        let path = MissionPath { mission: &m, ops, op: ops, steps: steps.as_mut_ptr() as usize };
+        let at = path.steps + duration;
+        let lev = Levers { speed: 2, clear_skill: true, any_operators: true, ..Levers::VANILLA };
+        let mut out = Outcome::default();
+        for (levers, dur, skill, min) in [(lev, 80, parsed::SKILL_NONE, 1), (Levers::VANILLA, 160, 123, 3)] {
+            mission(&mut ctx, &mut out, &mut None, None, ops, &m, &levers);
+            assert_eq!(safe::read::<u32>(at), Some(dur));
+            assert_eq!(safe::read::<u16>(ops + parsed::OP_SKILL_REQ), Some(skill));
+            assert_eq!(safe::read::<u32>(ops + parsed::OP_MIN_OPERATORS), Some(min));
+        }
+        assert_eq!((out.rewritten, ctx.written, ctx.failed), (2, 6, 0));
+
+        // Simulate replacement after planning, including identical copies
+        // where checking just the keys, counts and field values would pass.
+        let mut other_op = op;
+        let mut other_steps = steps.clone();
+        let mut refused = || {
+            assert!(!ctx.put(&path, at, 160u32, 80));
+            assert_eq!(safe::read::<u32>(at), Some(160));
+        };
+        field(&mut rec, parsed::REC_OPS, other_op.as_mut_ptr() as usize);
+        refused();
+        field(&mut rec, parsed::REC_OPS, ops);
+        field(&mut op, parsed::OP_STEPS, other_steps.as_mut_ptr() as usize);
+        refused();
+        field(&mut op, parsed::OP_STEPS, path.steps);
+        let mut changed = |buf: &mut [u8], offset, original: u32| {
+            field(buf, offset, original + 1);
+            refused();
+            field(buf, offset, original);
+        };
+        changed(&mut rec, parsed::REC_KEY, m.node_key);
+        changed(&mut rec, parsed::REC_OP_COUNT, m.node_missions);
+        changed(&mut op, parsed::OP_KEY, m.key);
+        changed(&mut op, parsed::OP_STEP_COUNT, m.steps);
+        field(&mut entry, manager::ENTRY_EXPIRY, 0u64);
+        refused();
+        field(&mut entry, manager::ENTRY_EXPIRY, manager::PINNED);
+        field(&mut steps, duration, 155u32);
+        assert!(!ctx.put(&path, at, 160u32, 80));
+        assert_eq!(safe::read::<u32>(at), Some(155));
+        assert_eq!((ctx.written, ctx.failed), (6, 8));
+        assert!(ctx.put(&path, at, 155u32, 80));
     }
 }

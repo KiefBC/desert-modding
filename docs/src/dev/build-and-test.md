@@ -26,10 +26,20 @@ payloads twice. With Harvest debugging off it expects zero diagnostic payload
 reads. With debugging on it expects one per request and identical queued bytes.
 
 Additional scenarios cover two distinct hedgehogs, a lingering catch, an
-inventory that fills after selection, a refusal by the ownership check,
-a replaced actor, cancelling a queued request, coordinates and losing the
-world. The retry test advances the clock directly to either side of 30 seconds.
+inventory that fills after selection, ownership changes, unreadable actor
+types, reused IDs, cancelled requests, coordinates and world resets. The
+retry test advances the clock directly to either side of 30 seconds.
+Synthetic carcass and body scenes check the seven-byte requests, ownership
+at selection and send time, friendly and protected characters, and how
+Hunting scales eligible drops exactly once across repeated callbacks.
+The item notification replay combines the Marigold index, source and key
+from the log with synthetic quantities. It rejects an unrelated catch, a
+different plant, invalid amounts, stale notices and duplicate learning.
 A missing or renamed replay test fails the recipe.
+
+The Windows Dispatch test uses local buffers to apply and restore speed,
+skill and worker settings. It changes pointers, keys, counts, pin expiry
+and the planned value to check that stale writes are refused.
 
 The replay checks what the plugin sends and how it responds to simulated
 observations. It cannot show that the game accepted an event, credited a
@@ -51,6 +61,7 @@ fixtures cannot reproduce. Capture several such checks in one session.
 | Test | `replay` | Isolated Windows pickup scenarios using the checked-in fixture |
 | | `verify` | Run `test` and `test-game` without installing or launching the game |
 | | `test` | `test-native` then `test-win` (Windows binaries through WSL interop) |
+| | `verify-fixtures` | Check the executable, extraction build and SHA-256 of every extracted static-info header and body |
 | | `test-game` | The `#[ignore]`d tests against the real exe and tables (`game_exe`; every ignored `desert-core` test, which is `gimmick_real` and `dispatch_walk_real`; `banking_real`; `patch_real`) |
 | | `tools-check` | Tools clippy and unit tests |
 | | `tools-check-game` | The tools' `#[ignore]`d tests (exe, table or a built plugin) |
@@ -89,7 +100,9 @@ nix develop --command cargo test --target x86_64-unknown-linux-gnu -p desert-cor
   - `crates/desert-dispatch/tests/banking_real.rs` (2): both `[banking]` gate signatures resolve exactly once to zero-initialised data, and both dispatch record loaders resolve with the 16-byte prologue the hooks check.
   - `crates/desert-dispatch/tests/patch_real.rs` (2): the load-time patch over every mission and every lever row of the archive tables changes exactly the bytes it says, to exactly the wanted values (939 + 149 + 246 mission edits; 103 lever rows and 221 reward rows).
 
-  The table tests read `analysis/tables/` (from `just extract-tables`) or `CD_TABLES`. Both `just verify` and `just test-game` require the fixtures. A missing fixture fails the run.
+  The table tests read `analysis/tables/` (from `just extract-tables`) or `CD_TABLES`. Both `just verify` and `just test-game` run `just verify-fixtures` first. It checks `build-id.txt` against `CALIBRATED_BUILD` and uses the reviewed `crates/tools/fixtures/<build>.sha256` manifest to check the executable (`EXE` or `CD_BIN64`) and every extracted static-info file. Extra tables fail too. Other files such as localization data are outside the extraction.
+
+  When retargeting, extract into a fresh directory with `just extract-tables --out DIR`. Confirm the Steam build and executable digest against the retarget report. Create the next manifest with SHA-256 sums for `CrimsonDesert.exe` and the extracted header and body files, using each basename and two spaces after the digest. Review the new manifest alongside the calibration change. The verifier never rewrites its reference from the files under test.
 - **Tool game tests**, `just tools-check-game`: the tools' `#[ignore]`d tests, among them `crates/tools/src/bin/retarget/expect.rs`, which pins `retarget census` and `triage` to the supported build. `crates/tools/tests/retarget_cli.rs` runs every `retarget` subcommand against a synthetic PE under plain `just tools-check`.
 
 ## CI and release

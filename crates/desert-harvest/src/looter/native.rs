@@ -116,3 +116,18 @@ pub fn event_ids(img: &[u8], hit: impl Fn(&str) -> Option<usize>, queue: usize) 
         skin,
     }
 }
+
+/// The item notification reads the item index from grant+8. Follow the
+/// handler's call to ItemLogData and check that it copies the same grant's
+/// 64-bit quantity at +0x10. A layout change disables only this reader.
+pub fn item_notice_layout(img: &[u8], handler: usize) -> bool {
+    let Some(body) = img.get(handler..) else { return false };
+    let has = |code: &[u8], offset, bytes: &[u8]| code.get(offset..).is_some_and(|s: &[u8]| s.starts_with(bytes));
+    let Some(call) = handler.checked_add(0x648) else { return false };
+    let Some(ctor) = rel(img, call, 5).and_then(|p| img.get(p..)) else { return false };
+    has(body, 0x29, &[0x4c, 0x8b, 0xea]) // r13 = grant
+        && has(body, 0xe1, &[0x41, 0x0f, 0xb7, 0x55, 8])
+        && has(body, 0x642, &[0x49, 0x8b, 0xd5, 0x48, 0x8b, 0xce, 0xe8])
+        && has(ctor, 0x22, &[0x48, 0x8b, 0xf2, 0x4c, 0x8b, 0xf1]) // rsi = grant
+        && has(ctor, 0x6f, &[0x48, 0x8b, 0x46, 0x10, 0x49, 0x89, 0x86, 0xe0, 0, 0, 0])
+}

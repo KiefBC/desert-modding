@@ -737,4 +737,5 @@ pub(super) fn replay_slots(base: usize) {
     GIMMICK_INFO_SLOT.set(0).unwrap();
     READABLE_SLOTS.set(vec![0]).unwrap();
     CHARACTER_SLOT_ADDR.set(base + 8).unwrap();
+    ITEM_SLOT_ADDR.set(base + 32).unwrap();
 }

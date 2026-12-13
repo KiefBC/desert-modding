@@ -108,8 +108,12 @@ test-native:
 test-win: replay
     {{nix}} cargo test
 
+# Require the calibrated executable and the complete, matching table extraction.
+verify-fixtures:
+    {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin verify-fixtures
+
 # The #[ignore]d tests against the real CrimsonDesert.exe: signatures, vtable, record loader. Run after a game update.
-test-game:
+test-game: verify-fixtures
     CD_REQUIRE_TABLES=1 {{nix}} cargo test --release --target {{native}} --no-fail-fast -p desert-core -p desert-harvest -p desert-dispatch -- --ignored --nocapture
 
 # Clippy on both targets; any warning fails.

@@ -26,7 +26,7 @@ updated plugin identifies the client through the logout and player routines,
 checks component access against the gimmick table and reads event IDs from
 the native builders. A subsequent loaded save confirmed automatic catches
 and flower pickups. The coordinate display still needs a live check.
-Yield learning remains unavailable without a verified receive descriptor.
+The item notification reader and yield learning pass offline checks. A live quantity comparison remains open.
 See [Current state](current-state.md#game-build) for the in-game results.
 
 ## Measured on an older build

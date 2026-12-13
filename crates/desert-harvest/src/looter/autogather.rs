@@ -14,7 +14,7 @@ use crate::looter::events;
 use crate::looter::game::{self, Scene, World};
 use crate::module::MainModule;
 use crate::looter::{actors, selection};
-use crate::looter::tracking::{Pickup, Review, MAX_ATTEMPTS, RETRY_PAUSE};
+use crate::looter::tracking::{Ack, Pickup, Review, MAX_ATTEMPTS, RETRY_PAUSE};
 
 // The scene and the grant handler can hold different objects for the same
 // entity. Match their entity ID and character row. Compare client addresses
@@ -147,14 +147,14 @@ impl Gatherer {
     }
 
     fn skip(&self, eid: u32) -> bool {
-        self.pickups.get(&eid).is_some_and(Pickup::blocks_pickup) || events::is_owned(eid)
+        self.pickups.get(&eid).is_some_and(Pickup::blocks_pickup)
     }
 
     fn on_cooldown(&self) -> usize {
         self.pickups.values().filter(|p| p.on_cooldown()).count()
     }
 
-    fn track(&mut self, eid: u32, actor: usize, name: &str, catch_row: Option<u16>, ack: mpsc::Receiver<Instant>) {
+    fn track(&mut self, eid: u32, actor: usize, name: &str, catch_row: Option<u16>, ack: mpsc::Receiver<Ack>) {
         self.pickups.entry(eid).or_insert_with(|| Pickup::new(actor, name, catch_row)).queued(ack);
     }
 
@@ -181,7 +181,6 @@ impl Gatherer {
                 now, cooldown, current,
                 |row, sent| catch_granted(eid, row, sent),
                 &candidate,
-                || events::is_owned(eid),
             );
             match outcome {
                 Review::Keep => {}
@@ -362,9 +361,9 @@ impl Gatherer {
 mod tests {
     use super::*;
 
-    fn sent(at: Instant) -> mpsc::Receiver<Instant> {
+    fn sent(at: Instant) -> mpsc::Receiver<Ack> {
         let (tx, rx) = mpsc::sync_channel(1);
-        tx.try_send(at).unwrap();
+        tx.try_send(Ack::Sent(at)).unwrap();
         rx
     }
 

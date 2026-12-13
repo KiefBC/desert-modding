@@ -5,7 +5,8 @@
 
 > **Build 27311695 is a test build.** In-game tests confirmed gathering
 > yields, Dispatch, automatic catches and flower pickups. The 30-second
-> retry pause and the coordinate display still need an in-game check.
+> retry pause, coordinate display and item notification counts have offline coverage.
+> Their live checks remain open.
 >
 > **0.17.0 was seen working in game on 2026-11-29, in part.** It was
 > re-targeted to build 26949954 offline, against the new exe and the new
@@ -235,7 +236,9 @@ from the menu: Insert is `KeyMenu` under `[Overlay]`, the other four are
   item alike, it asks the game whether taking that thing would count as
   stealing, and skips it if so. The fruit trees and food plants inside a
   settlement, which the game offers as "Steal" rather than "Gather", are left
-  alone; the same plants out in the wild are gathered as usual.
+  alone. A new plant that reuses the same game ID gets its own check.
+  If the check cannot run safely, auto-gather and F9 skip that target for
+  30 seconds before checking again.
 - **Respects the bag.** Pickups stop if the bag is unreadable or over capacity.
   At capacity, each possible drop must fit an existing stack within both
   `StackLimit` and the item's archive limit. Large multipliers may need a
@@ -435,7 +438,7 @@ can keep `GatherUnarmed`. The plugin ignores it.
 | `StackLimit` | 999 | additional ceiling for existing stacks when the bag is full |
 | `ScanRange` | 40 | radius of the F11 survey |
 | `SurveyLines` | 200 | how many actor lines one F11 prints; gather nodes and items come first, and the survey says how many it cut |
-| `LogReceived` | 0 | 1 = log every item the game hands you as `[recv] item <key> x<count>`, plugin-caused or not (capped at 500 a session); for measuring yields. Coin props are not logged: measure money with the bag line of two F11 surveys |
+| `LogReceived` | 0 | 1 = log up to 500 observed item grants per session as `[recv] item <key> x<count>`, including manual pickups and items hidden by the HUD filter |
 | `KeyToggle`, `KeyScan`, `KeyGather`, `KeyRecord` | F10, F11, F9, F7 | see the key names below |
 | `DryRun` | 0 | 1 previews yields, catches, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent. |
 | `DumpTable` | 0 | Not tried on build 26949954. With `DryRun=1` it writes the game's vanilla gimmickinfo table body to `DesertTooling.gimmickinfo.bin` beside the log (about 17 MB on this build), once per session, when the game reads the table at launch; without `DryRun=1` it is ignored. On 26949954 the game was seen to still read the whole table at launch (2026-11-29), which is what the copy needs, so it should work as before; the startup line says `[ini] DumpTable=1 with DryRun=1: the table body is copied when the game loads it at boot (not tried on this build; ...)`. If the first load the plugin sees holds a single record instead, it writes nothing and says so in one `[dump] table NOT dumped: ...` line. A diagnostic; `just extract-tables` reads the same bytes out of the game's archives |
@@ -792,14 +795,11 @@ update, the log says `NOT FOUND` and that part stays idle; nothing dangerous
 happens. The same goes for the yields: `[gimmick] stream layout unknown on this
 build` means gathering stays vanilla for that session, and nothing is dumped.
 
-The `[gimmick]`, `[live]` and `[dry]` lines record what was **written** to the
-records, not what you received. To measure actual yields, set `LogReceived=1`
-under `[Harvest]` and
-read the `[recv] item <key> x<count>` lines as you gather. That is every item the
-game hands you, and it is how the numbers in this README were measured. The one
-exception is money: picking up a coin prop writes no `[recv]` line at all, so
-measure `Money` with the bag line an F11 survey prints (`Money_Copper key=1
-x<count>`), once before the pickup and once after.
+The `[gimmick]`, `[live]` and `[dry]` lines describe record edits or previews.
+To see reported grants, set `LogReceived=1` under `[Harvest]` and look for
+`[recv] item <key> x<count>`. Build 27311695 uses the game's item notifications.
+Some gains, including coin props, can lack a notification. To check what
+reached your bag, compare F11 surveys before and after a pickup.
 
 ## How it survives game updates
 

@@ -28,6 +28,14 @@ The retry pause, inventory recheck and paired write recovery were tested offline
 - Keep auto-gather running when a pickup gets stuck. After three attempts,
   auto-gather and F9 skip that individual target for 30 seconds. Only sent
   events count. A matching catch grant stops retries while the actor lingers.
+- Clear ownership refusals when the actor disappears, its ID is reused or
+  the world changes. Retry an inconclusive ownership check after 30 seconds.
+- Recheck mission and step arrays and the planned field value before each
+  live Dispatch edit. Skip further edits to the mission on a mismatch.
+- Format gathering edit details only when the hook logs them.
+- Read item grants from the existing HUD notification callback on 27311695.
+  Learn a yield only for a matching output after a gather request. The
+  executable and replay checks passed offline. Live quantities remain unverified.
 - Recheck inventory before sending. Stop above capacity and enforce item
   limits on existing stacks when full. Scope learned yields to the game build.
 - Verify paired harvest and dispatch amounts after writing. If the second
