@@ -14,6 +14,7 @@
 //!
 //! | Lever | Raw field | Written | Never |
 //! | --- | --- | --- | --- |
+//! | `MaterialReduction` | resourceDataList count, i64 | rounded-up percentage remaining | Camp Funds |
 //! | `Speed` | the middle step's `operationProgress`, `u32` tenths of an hour | `vanilla / Speed`, floored at one tenth | `0` |
 //! | `NoSkillRequirement` | `needSkillInfo`, a `u32` `Skill` **key** | [`RAW_SKILL_NONE`] (`0`): the reader resolves it to the parsed `0xFFFF` | anything else |
 //! | `AnyOperatorCount` | `needOperatorMinCount`, `u32` | `1` | `0` |
@@ -30,6 +31,7 @@ use desert_core::dropset_table::DropsetRow;
 use desert_core::walk::DROP_KIND_ITEM;
 
 use crate::config::Levers;
+use crate::materials::{self, Change};
 use crate::node::{self, parsed::dropset::ENTRY_KIND_NOT_AN_ITEM, DropRowRefusal};
 
 /// The raw "no skill requirement": key `0`, which no `Skill` record has (2163
@@ -82,6 +84,8 @@ impl Edit {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
     pub edits: Vec<Edit>,
+    /// Independent 64-bit quantities, separate from paired reward ranges.
+    pub materials: Vec<Change>,
     /// Missions (or entries) at least one edit is for.
     pub touched: usize,
     /// Missions (or entries) left alone because a vanilla value was out of
@@ -126,7 +130,21 @@ pub fn plan_node(node: &FactionNode, lev: &Levers) -> Plan {
         if want != m.min_operators.value && want != 0 {
             plan.edits.push(Edit::u32(m.min_operators.at, m.min_operators.value, want));
         }
-        if plan.edits.len() > before {
+        let initial = plan.materials.len();
+        if lev.material_reduction != 0 {
+            if materials::supported(&m.costs) {
+                for c in &m.costs {
+                    let old = c.count.value;
+                    let new = materials::amount(c.item, old, lev.material_reduction);
+                    if new != old {
+                        plan.materials.push(Change { item: c.item, at: c.count.at, old, new });
+                    }
+                }
+            } else {
+                plan.out_of_band += 1;
+            }
+        }
+        if plan.edits.len() > before || plan.materials.len() > initial {
             plan.touched += 1;
         }
     }
@@ -236,7 +254,26 @@ mod tests {
         MissionSpec { key, duration, min_operators: min, skill_req: skill, reward: 0, condition: false }
     }
 
-    const ALL: Levers = Levers { speed: 4, rewards: 3, clear_skill: true, any_operators: true };
+    const ALL: Levers = Levers { speed: 4, rewards: 3, clear_skill: true, any_operators: true, material_reduction: 0 };
+
+    #[test]
+    fn malformed_or_unrecognised_requirements_skip_the_whole_list() {
+        let bytes = fixture::faction_node(77, 0, &[spec(51, 160, 3, 66036)]);
+        let node = desert_core::dispatch_walk::faction_node(&bytes, 77, 0).unwrap();
+        let lev = Levers { material_reduction: 50, ..Levers::VANILLA };
+        let plan = plan_node(&node, &lev);
+        assert_eq!((plan.touched, plan.materials.len()), (1, 2));
+        assert!(plan.edits.is_empty());
+        let at = node.missions[0].costs[2].count.at;
+        for (offset, value) in [(at - 12, 16), (at - 12, 12), (at - 8, 1), (at - 4, 1),
+                                 (at, 0), (at + 8, 1), (at + 16, 1)] {
+            let mut bad = bytes.clone();
+            bad[offset] = value;
+            let record = desert_core::dispatch_walk::faction_node(&bad, 77, 0).unwrap();
+            assert!(plan_node(&record, &lev).materials.is_empty());
+            assert!(!plan_node(&record, &ALL).edits.is_empty());
+        }
+    }
 
     #[test]
     fn vanilla_levers_plan_nothing() {

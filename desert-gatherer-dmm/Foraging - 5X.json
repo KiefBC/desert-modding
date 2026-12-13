@@ -1,6 +1,6 @@
 {
   "name": "Foraging - 5X",
-  "version": "1.10",
+  "version": "1.12",
   "author": "KiefBC",
   "description": "Multiplies foraging node minimum and maximum yields by 5. Select no more than one Foraging rate in DMM.",
   "game": "Crimson Desert Enhanced",
@@ -10,20 +10,74 @@
   "allow_partial_apply": true,
   "modinfo": {
     "name": "Foraging - 5X",
-    "version": "1.10",
+    "version": "1.12",
     "author": "KiefBC",
     "description": "5x yields for foraging nodes.",
     "allow_partial_apply": true
   },
   "coverage": {
-    "records": 97,
-    "resource_outputs": 337,
-    "scalar_patches": 674
+    "records": 103,
+    "resource_outputs": 343,
+    "scalar_patches": 686
   },
   "patches": [
     {
       "game_file": "gamedata/gimmickinfo.pabgb",
       "changes": [
+        {
+          "offset": 691845,
+          "record_key": 1006477,
+          "record_rel_offset": 1327,
+          "record_name": "Item_Rare_Collect_RazorClam_02",
+          "label": "Foraging: Item_Rare_Collect_RazorClam_02 output 1.1 minimum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 691853,
+          "record_key": 1006477,
+          "record_rel_offset": 1335,
+          "record_name": "Item_Rare_Collect_RazorClam_02",
+          "label": "Foraging: Item_Rare_Collect_RazorClam_02 output 1.1 maximum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 693632,
+          "record_key": 1006478,
+          "record_rel_offset": 1327,
+          "record_name": "Item_Rare_Collect_RazorClam_03",
+          "label": "Foraging: Item_Rare_Collect_RazorClam_03 output 1.1 minimum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 693640,
+          "record_key": 1006478,
+          "record_rel_offset": 1335,
+          "record_name": "Item_Rare_Collect_RazorClam_03",
+          "label": "Foraging: Item_Rare_Collect_RazorClam_03 output 1.1 maximum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 695419,
+          "record_key": 1006510,
+          "record_rel_offset": 1327,
+          "record_name": "Item_Rare_Collect_RazorClam_04",
+          "label": "Foraging: Item_Rare_Collect_RazorClam_04 output 1.1 minimum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 695427,
+          "record_key": 1006510,
+          "record_rel_offset": 1335,
+          "record_name": "Item_Rare_Collect_RazorClam_04",
+          "label": "Foraging: Item_Rare_Collect_RazorClam_04 output 1.1 maximum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
         {
           "offset": 3264263,
           "record_key": 1001081,
@@ -41,6 +95,60 @@
           "label": "Foraging: gimmick_well_0001_parts01 output 1.1 maximum (5 -> 25)",
           "original": "0500000000000000",
           "patched": "1900000000000000"
+        },
+        {
+          "offset": 5391018,
+          "record_key": 1010579,
+          "record_rel_offset": 1426,
+          "record_name": "gimmick_tumbleweed_0001",
+          "label": "Foraging: gimmick_tumbleweed_0001 output 1.1 minimum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 5391026,
+          "record_key": 1010579,
+          "record_rel_offset": 1434,
+          "record_name": "gimmick_tumbleweed_0001",
+          "label": "Foraging: gimmick_tumbleweed_0001 output 1.1 maximum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 5392832,
+          "record_key": 1010580,
+          "record_rel_offset": 1319,
+          "record_name": "gimmick_tumbleweed_0002",
+          "label": "Foraging: gimmick_tumbleweed_0002 output 1.1 minimum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 5392840,
+          "record_key": 1010580,
+          "record_rel_offset": 1327,
+          "record_name": "gimmick_tumbleweed_0002",
+          "label": "Foraging: gimmick_tumbleweed_0002 output 1.1 maximum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 5394646,
+          "record_key": 1010581,
+          "record_rel_offset": 1319,
+          "record_name": "gimmick_tumbleweed_0003",
+          "label": "Foraging: gimmick_tumbleweed_0003 output 1.1 minimum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
+        },
+        {
+          "offset": 5394654,
+          "record_key": 1010581,
+          "record_rel_offset": 1327,
+          "record_name": "gimmick_tumbleweed_0003",
+          "label": "Foraging: gimmick_tumbleweed_0003 output 1.1 maximum (1 -> 5)",
+          "original": "0100000000000000",
+          "patched": "0500000000000000"
         },
         {
           "offset": 6301927,

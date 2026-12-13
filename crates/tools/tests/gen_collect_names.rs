@@ -94,12 +94,12 @@ fn the_extracted_tables_regenerate_the_same_file() {
     let o = run(&["--tables".as_ref(), real_tables().as_os_str(), "--out".as_ref(), out.as_os_str()]);
     assert!(o.status.success(), "{}", stderr(&o));
     let stdout = String::from_utf8_lossy(&o.stdout);
-    assert!(stdout.contains("rows: 294 = Foraging 97, Logging 142, Mining 36, Ore 16, Money 3"), "{stdout}");
+    assert!(stdout.contains("rows: 300 = Foraging 103, Logging 142, Mining 36, Ore 16, Money 3"), "{stdout}");
     assert_eq!(fs::read_to_string(&out).unwrap(), committed_collect_rs());
     // Run over its own output, it reports no change.
     let o = run(&["--tables".as_ref(), real_tables().as_os_str(), "--out".as_ref(), out.as_os_str()]);
     let stdout = String::from_utf8_lossy(&o.stdout);
-    assert!(stdout.contains("294 rows before, 0 added, 0 removed, 0 moved family"), "{stdout}");
+    assert!(stdout.contains("300 rows before, 0 added, 0 removed, 0 moved family"), "{stdout}");
 }
 
 /// The table is the authority on what an override pays, and a disagreement is

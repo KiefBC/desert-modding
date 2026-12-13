@@ -322,7 +322,7 @@ pub(crate) fn presets() -> Vec<Preset> {
         ),
         preset(
             "Plants only",
-            "Foraging only: plants, fruit, berries, mushrooms, crops.",
+            "Foraging only: plants, fruit, berries, mushrooms, crops, clams and tumbleweed.",
             (true, false, false, false),
         ),
         preset(
@@ -370,7 +370,7 @@ pub(crate) fn fields() -> Vec<Field> {
                 "GatherForaging",
                 "Foraging",
                 Kind::Bool { default: d.gather_foraging },
-                "Plants, fruit, berries, mushrooms, crops. Never the water well: taking its \
+                "Plants, fruit, berries, mushrooms, crops, clams and tumbleweed. Never the water well: taking its \
                  bucket with a forged pickup leaves the well empty for good, so the plugin \
                  refuses that one record whatever this is set to.",
             ),

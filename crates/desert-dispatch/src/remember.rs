@@ -90,6 +90,8 @@ pub struct RememberedMission {
     /// Its position in the record's mission list.
     pub index: u32,
     pub group: u32,
+    /// (item key, original count) in the operation's original order.
+    pub costs: Vec<(u32, i64)>,
     pub steps: u32,
     /// The middle step's duration (tenths of an hour); `None` with fewer than
     /// two steps.
@@ -123,6 +125,8 @@ struct MissionSlot {
     node_missions: AtomicU32,
     index: AtomicU32,
     group: AtomicU32,
+    /// High word item key, low word original amount. Zero ends the list.
+    costs: [AtomicU64; dispatch_walk::MAX_COSTS],
     steps: AtomicU32,
     has_duration: AtomicBool,
     duration: AtomicU32,
@@ -154,6 +158,7 @@ impl MissionSlot {
             node_missions: AtomicU32::new(0),
             index: AtomicU32::new(0),
             group: AtomicU32::new(0),
+            costs: [const { AtomicU64::new(0) }; dispatch_walk::MAX_COSTS],
             steps: AtomicU32::new(0),
             has_duration: AtomicBool::new(false),
             duration: AtomicU32::new(0),
@@ -192,6 +197,8 @@ impl MissionSlot {
             node_missions: r(&self.node_missions),
             index: r(&self.index),
             group: r(&self.group),
+            costs: self.costs.iter().map(|v| v.load(Ordering::Relaxed)).take_while(|v| *v != 0)
+                .map(|v| ((v >> 32) as u32, i64::from(v as u32))).collect(),
             steps: r(&self.steps),
             duration: self.has_duration.load(Ordering::Relaxed).then(|| r(&self.duration)),
             day: r(&self.day),
@@ -280,6 +287,12 @@ impl<const N: usize> Missions<N> {
         w(&s.node_missions, node_missions);
         w(&s.index, m.index as u32);
         w(&s.group, u32::from(m.group));
+        let supported = crate::materials::supported(&m.costs);
+        for (i, word) in s.costs.iter().enumerate() {
+            let packed = m.costs.get(i).filter(|_| supported)
+                .map_or(0, |c| (u64::from(c.item) << 32) | c.count.value as u64);
+            word.store(packed, Ordering::Relaxed);
+        }
         w(&s.steps, m.steps as u32);
         s.has_duration.store(m.duration.is_some(), Ordering::Relaxed);
         w(&s.duration, m.duration.map_or(0, |d| d.value));

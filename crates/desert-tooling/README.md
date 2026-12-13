@@ -1,12 +1,12 @@
 # Desert Tooling
 
-**Version 0.18.0**, for Crimson Desert Enhanced, Steam build **27311695**.
+**Version 0.19.2**, for Crimson Desert Enhanced, Steam build **27311695**.
 [Changelog](CHANGELOG.md) · [versioning](../VERSIONING.md).
 
-> **Build 27311695 is a test build.** In-game tests confirmed Dispatch,
-> gathering, skinning, catches, automatic pickups and item notification counts
-> on 0.17.2. The 0.18.0 ground item multiplier has offline coverage only.
-> The retry pause and coordinate display also need live checks.
+> **Steam build 27311695 works in game.** The player confirmed the plugin
+> on 2026-12-13. Tests in a loaded save covered gathering, automatic pickups,
+> skinning, catches, ground item yields and Dispatch material reduction.
+> Freshwater Clams and Tumbleweed use the existing Foraging controls.
 >
 > **0.17.0 was seen working in game on 2026-11-29, in part.** It was
 > re-targeted to build 26949954 offline, against the new exe and the new
@@ -260,12 +260,12 @@ pickup event it sends when you press E.
 ## What the Gatherer does
 
 Every gathering node in the game carries a minimum and a maximum quantity for
-each item it can produce. Desert Tooling multiplies both, in 294 records across
+each item it can produce. Desert Tooling multiplies both, in 300 records across
 five independent families:
 
 | family | what it covers | records |
 |---|---|---|
-| Foraging | plants, fruit, berries, mushrooms, crops, tree branches, wild rock honey, and the water you draw from a **water well** | 97 |
+| Foraging | plants, fruit, berries, mushrooms, crops, tree branches, wild rock honey, Razor Clams, Freshwater Clams, Tumbleweed and the water you draw from a **water well** | 103 |
 | Logging | firewood cut from felled trees (`firewood_*`) and firewood piles | 142 |
 | Mining | the `collect_mine` family: rocks, veins, cave variants, breakable stalactites | 36 |
 | Ore Nodes | the `collect_ore` family: `ore_*` deposits, sulfur stone, collectible stalactites | 16 |
@@ -408,7 +408,7 @@ Auto-loot and the yield multipliers, one section since 0.10.0 (it was `[Looter]`
 and `[Gatherer]` before; see [Upgrading](#upgrading-from-09-and-earlier)).
 `Enabled` and `Debug` are read by both halves. Every other key belongs to one.
 
-For automatic flower pickups, turn on **Auto gather** and **Foraging**.
+To collect flowers, clams and tumbleweed automatically, turn on **Auto gather** and **Foraging**.
 Each resource category includes nearby nodes even without an interaction
 prompt. F9 uses the same categories for a single pickup. Older INI files
 can keep `GatherUnarmed`. The plugin ignores it.
@@ -424,7 +424,7 @@ can keep `GatherUnarmed`. The plugin ignores it.
 | `GatherItems` | 1 | pick up plain ground items such as ore chunks |
 | `GroundItems` | 1 | 1..100× for fresh loose food, herbs, ingredients and materials, by hand or automatically. Capped at one normal stack. Gear, currency, quest items and items with an inventory ID keep their original amounts. |
 | `GatherGear` | 0 | also pick up dropped weapons and armour |
-| `GatherForaging` | 1 | 0 = pass over plants, fruit, berries, mushrooms, crops |
+| `GatherForaging` | 1 | 0 = pass over plants, fruit, berries, mushrooms, crops, clams and tumbleweed |
 | `GatherLogging` | 1 | 0 = pass over firewood cut from felled trees |
 | `GatherMining` | 1 | 0 = pass over the `collect_mine` family: rocks, veins, stalactites |
 | `GatherOre` | 1 | 0 = pass over the `collect_ore` family: ore deposits and sulfur stone (separate from Mining; set both to gather all of them) |
@@ -447,7 +447,7 @@ can keep `GatherUnarmed`. The plugin ignores it.
 | `KeyToggle`, `KeyScan`, `KeyGather`, `KeyRecord` | F10, F11, F9, F7 | see the key names below |
 | `DryRun` | 0 | 1 previews yields, catches, GroundItems, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent. |
 | `DumpTable` | 0 | Not tried on build 26949954. With `DryRun=1` it writes the game's vanilla gimmickinfo table body to `DesertTooling.gimmickinfo.bin` beside the log (about 17 MB on this build), once per session, when the game reads the table at launch; without `DryRun=1` it is ignored. On 26949954 the game was seen to still read the whole table at launch (2026-11-29), which is what the copy needs, so it should work as before; the startup line says `[ini] DumpTable=1 with DryRun=1: the table body is copied when the game loads it at boot (not tried on this build; ...)`. If the first load the plugin sees holds a single record instead, it writes nothing and says so in one `[dump] table NOT dumped: ...` line. A diagnostic; `just extract-tables` reads the same bytes out of the game's archives |
-| `Foraging` | 1 | multiplier for plants and crops, and for the water drawn from a water well, 1..100 |
+| `Foraging` | 1 | multiplier for plants, crops, clams, tumbleweed and well water, 1..100 |
 | `Logging` | 1 | multiplier for firewood, 1..100 |
 | `Mining` | 1 | multiplier for `collect_mine`, 1..100 |
 | `Ore` | 1 | multiplier for `collect_ore`, 1..100 |
@@ -507,13 +507,17 @@ raise it if the menu looks dull next to the game, lower it if it glares.
 ### `[Dispatch]`
 
 Dispatch missions ("faction operations") are the jobs you send workers away on
-from the faction map. This section makes them finish sooner, pay more, and stop
-turning you away.
+from the faction map. To reduce material costs alone, set **Material cost
+reduction** to the discount you want and leave the other controls at their
+defaults. At 50%, a mission that requires 225 camp food and 2,300 Camp Funds
+requires 113 food and the same 2,300 funds. A mission that costs only funds
+stays unchanged.
 
 | key | default | meaning |
 |---|---|---|
 | `Enabled` | `1` | `0` = vanilla. The two hooks are installed at launch either way (a hook can only be put in safely before the game uses the tables) and return at once while this is `0`: nothing is read, remembered or written. Turned off **while the game runs**, every loaded mission and reward row it changed is also put back to vanilla. Turned back on, here or in the menu, it applies to every record the game loads from then on. (Through 0.16.2, `0` at launch meant nothing was read for the whole session and turning it on later did nothing) |
 | `Speed` | `1` | divide every mission's duration by this, 1..100. Vanilla runs 2h to 96h; `4` turns a 16h mission into a 4h one. Nothing ever goes below 6 minutes. All in-game time (the clock runs about 12x real time, so the floor is about half a real minute). Reaches missions already under way |
+| `MaterialReduction` | `0` | 0–99% off required camp food, timber, stone and weapons. Costs round up to whole units. Camp Funds stay unchanged. Set to 0 to restore the original requirements. |
 | `NoSkillRequirement` | `0` | `1` = clear the skill a mission demands of an assigned worker, on the 149 missions that demand one. Checked when a mission starts |
 | `AnyOperatorCount` | `0` | `1` = let every mission start with a single worker. 693 of the game's 939 missions already ask for one, so this changes the other 246, the ones wanting 2, 3, 5, 8, 10 or another number. Checked when a mission starts |
 | `Rewards` | `1` | multiply how much of each item a mission pays, 1..100. Both ends of every reward range are scaled, so 2-3 becomes 6-9 at x3. Reaches rewards already waiting to be paid |
@@ -544,8 +548,7 @@ records and all 324 drop-table rows these settings own that way, with nothing
 refused. Every setting here was at vanilla on that launch, so no edit has
 been seen in game on this build yet.) So the plugin hooks
 the two functions that load those records, the way the yield multipliers have
-always worked, and edits a record's bytes just before the game reads them: four
-settings over five fields (`Rewards` writes both ends of a min/max pair). It
+always worked, and edits a record's bytes just before the game reads them. It
 remembers what each field said on disk, so a setting moved mid-session can be
 applied to the records loaded at that moment (each is held in memory for the
 50 ms the write takes) and put back to vanilla later. Through 0.16.2 the plugin
@@ -652,10 +655,9 @@ than the next launch. Everything below is what that involves and what it looks
 like in the log.
 
 **What the game does.** The gathering rules live in a data table called
-`gimmickinfo`: 14,218 records on build 26949954 and 26636972 (14,210 on 26480954,
-26423880 and 26361232; 13,941 on 25477059), 294 (unchanged since 26361232) of
-which this plugin multiplies: the gather nodes as the game's own data marks
-them, plus the water well, the wild rock honey, three stalactites and the three
+`gimmickinfo`. On build 27311695 the plugin recognizes 300 of its 14,222
+records. These include the water well, wild rock honey, three Freshwater
+Clam variants, three Tumbleweed variants, three stalactites and the three
 placed money records. On build 26949954 the game still reads the whole table
 once at launch (ten to fifteen seconds in, on the two launches so far), through
 the load-time hook: on 2026-11-29 the log counted 14,218 records read, 294

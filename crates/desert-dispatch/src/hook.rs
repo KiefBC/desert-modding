@@ -303,7 +303,7 @@ impl Counters {
     }
 }
 
-/// Mission fields are single u32s. A reward plan stores each maximum
+/// The non-material mission fields are single u32s. A reward plan stores each maximum
 /// immediately before its minimum. Never issue half a malformed pair.
 fn put(buf: usize, edit: &Edit, edits: &mut std::slice::Iter<'_, Edit>) -> Option<u64> {
     let at = buf.checked_add(edit.at)?;
@@ -500,7 +500,7 @@ fn walk_failed(t: Table, key: u32, idx: usize, stop: desert_core::walk::Stop, le
 /// was anything to do.
 fn carry_out(s: &Stats, dry: bool, buf: usize, plan: &patch::Plan) -> bool {
     s.out_of_band.fetch_add(plan.out_of_band as u64, Ordering::Relaxed);
-    if plan.edits.is_empty() {
+    if plan.edits.is_empty() && plan.materials.is_empty() {
         return false;
     }
     if dry {
@@ -516,6 +516,24 @@ fn carry_out(s: &Stats, dry: bool, buf: usize, plan: &patch::Plan) -> bool {
             return false;
         };
         n += written;
+    }
+    if !plan.materials.is_empty() {
+        // SAFETY: the loader owns this stream until it returns. The walk
+        // validated each field and the plan contains no funds. Recheck item
+        // identity at count - 12 as well as the old count before each write.
+        let result = unsafe {
+            crate::materials::write_costs(buf, &plan.materials, |c| {
+                c.at.checked_sub(12).and_then(|off| buf.checked_add(off))
+                    .and_then(safe::read::<u32>) == Some(c.item)
+            })
+        };
+        if result != desert_core::range::Outcome::Complete {
+            s.written.fetch_add(n, Ordering::Relaxed);
+            bump(&s.refused);
+            crate::log!("[hook] material costs: {result:?}");
+            return false;
+        }
+        n += plan.materials.len() as u64;
     }
     s.touched.fetch_add(plan.touched as u64, Ordering::Relaxed);
     bump(&s.edited);
@@ -740,6 +758,37 @@ mod tests {
         assert_eq!(pair, [2, 5]);
         assert_eq!(put(at, &max, &mut [min].iter()), Some(2));
         assert_eq!(pair, [4, 10]);
+    }
+
+    #[test]
+    fn material_only_load_respects_preview_and_stale_lists() {
+        use desert_core::dispatch_walk::fixture;
+        let spec = fixture::MissionSpec {
+            key: 51, duration: 160, min_operators: 3, skill_req: 66036, reward: 1015055, condition: true,
+        };
+        let mut raw = fixture::faction_node(77, 0, &[spec]);
+        let original = raw.clone();
+        let walk = |b: &[u8]| dispatch_walk::faction_node(b, 77, 0).unwrap();
+        let node = walk(&raw);
+        let lev = crate::config::Levers { material_reduction: 50, ..crate::config::Levers::VANILLA };
+        let plan = patch::plan_node(&node, &lev);
+        let stats = Stats::new();
+        let addr = raw.as_mut_ptr() as usize;
+        assert!(carry_out(&stats, true, addr, &plan));
+        assert_eq!(raw, original);
+        let last = plan.materials.last().unwrap().at;
+        raw[last] ^= 1;
+        assert!(!carry_out(&stats, false, addr, &plan));
+        raw[last] ^= 1;
+        assert_eq!(raw, original);
+        assert!(carry_out(&stats, false, addr, &plan));
+        let mut expected = node;
+        expected.missions[0].costs[1].count.value = 113;
+        expected.missions[0].costs[2].count.value = 60;
+        assert_eq!(walk(&raw), expected);
+        assert_eq!(stats.written.load(Ordering::Relaxed), 2);
+        assert!(!carry_out(&stats, false, addr, &plan));
+        assert_eq!(walk(&raw), expected);
     }
 
     #[test]

@@ -45,6 +45,14 @@ Disable DMM's built-in gathering multiplier preset if it is mounted; it edits th
 
 This pack changes the minimum and maximum item quantities produced by genuine foraging, logging, mining, and ore collection nodes. It does not alter enemy loot, chests, fishing, skinning, quests, Abyss objects, artifacts, gates, or fast travel.
 
+Version 1.12 (2026-12-13) adds all three Tumbleweed records to Foraging
+on Steam build **27311695**. Each combined rate covers 297 records and
+1,218 quantity edits. DMM mounting remains untested.
+
+Version 1.11 (2026-12-13) adds all three Freshwater Clam records to Foraging
+on Steam build **27311695**. Each rate now covers 294 records and 1,212
+quantity edits across the four categories. DMM mounting remains untested.
+
 Version 1.10 (2026-12-11) targets Steam build **27311695**. The game changed
 the size of gimmick records. All twelve modules now use the new offsets.
 The generator verified 291 records and 1,206 quantity edits per combined
@@ -79,7 +87,7 @@ Version 1.3 targeted the same build 26361232. That build changed the table more 
 
 ## Verified coverage
 
-- Foraging: 97 records, 337 outputs, 674 scalar edits per rate option
+- Foraging: 103 records, 343 outputs, 686 scalar edits per rate option
 - Logging: 142 records, 142 outputs, 284 scalar edits per rate option
 - Mining: 36 records, 108 outputs, 216 scalar edits per rate option
 - Ore Nodes: 16 records, 16 outputs, 32 scalar edits per rate option

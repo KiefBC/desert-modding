@@ -50,6 +50,8 @@ pub const SPEED_MAX: u32 = 100;
 /// Bounds on `Rewards`, the same band and for the same reasons.
 pub const REWARDS_MIN: u32 = 1;
 pub const REWARDS_MAX: u32 = 100;
+/// A positive cost must always retain at least one unit.
+pub const MATERIAL_MAX: u32 = 99;
 
 /// Bounds on `Pouches` and `Breakables`: the `Rewards` band, for the same
 /// reasons, and because [`derived_amount`] recognises a whole multiple of a
@@ -150,6 +152,8 @@ pub struct Config {
     /// applied to, which is upstream of it. `Rewards=50` really is fifty
     /// times.
     pub rewards: u32,
+    /// Percentage removed from non-monetary camp costs.
+    pub material_reduction: u32,
     /// 1 = clear the hard skill gate on the 149 missions that carry one: at
     /// load, the raw `Skill` key `0` (`crate::patch::RAW_SKILL_NONE`, which
     /// the game resolves to "none"); live, the parsed [`SKILL_NONE`] - **never
@@ -180,6 +184,7 @@ impl Default for Config {
             // nothing about dispatch until the player asks for it.
             speed: 1,
             rewards: 1,
+            material_reduction: 0,
             no_skill_requirement: false,
             any_operator_count: false,
             dry_run: false,
@@ -203,6 +208,7 @@ impl Config {
         Levers {
             speed: self.speed,
             rewards: self.rewards,
+            material_reduction: self.material_reduction,
             clear_skill: self.no_skill_requirement,
             any_operators: self.any_operator_count,
         }
@@ -300,6 +306,8 @@ impl DropLevers {
 pub struct Levers {
     pub speed: u32,
     pub rewards: u32,
+    /// Percentage removed from non-monetary camp costs.
+    pub material_reduction: u32,
     pub clear_skill: bool,
     pub any_operators: bool,
 }
@@ -308,7 +316,7 @@ impl Levers {
     /// Every lever off. What `Enabled=0` reaches the write path as, and what a
     /// revert pass runs with.
     pub const VANILLA: Levers =
-        Levers { speed: 1, rewards: 1, clear_skill: false, any_operators: false };
+        Levers { speed: 1, rewards: 1, material_reduction: 0, clear_skill: false, any_operators: false };
 
     /// True when nothing would be changed from vanilla. A pass still runs -
     /// that is how anything already written gets put back - but the log calls
@@ -377,14 +385,14 @@ impl Levers {
         }
     }
 
-    /// `Speed=4 Rewards=3 NoSkillRequirement=1 AnyOperatorCount=0`, for the
-    /// pass's summary line. All four are always named, so one `grep` over a
+    /// `Speed=4 Rewards=3 NoSkillRequirement=1 AnyOperatorCount=0 MaterialReduction=0`, for the
+    /// pass's summary line. All five are always named, so one `grep` over a
     /// log finds what a pass was running with whether or not it was doing
     /// anything.
     pub fn summary(&self) -> String {
         format!(
-            "Speed={} Rewards={} NoSkillRequirement={} AnyOperatorCount={}",
-            self.speed, self.rewards, self.clear_skill as u8, self.any_operators as u8
+            "Speed={} Rewards={} NoSkillRequirement={} AnyOperatorCount={} MaterialReduction={}",
+            self.speed, self.rewards, self.clear_skill as u8, self.any_operators as u8, self.material_reduction
         )
     }
 }
@@ -538,6 +546,20 @@ pub fn schema() -> Section {
                 )
             },
             f(
+                "MaterialReduction",
+                "Material cost reduction",
+                Kind::Int {
+                    default: i64::from(d.material_reduction),
+                    min: 0,
+                    max: i64::from(MATERIAL_MAX),
+                    step: 1,
+                    slider: true,
+                    format: Some("%d%%".to_string()),
+                },
+                "Reduces required camp food, timber, stone and weapons. Camp Funds stay the same. \
+                 0% restores normal costs. Fractions round up, so 50% turns 225 food into 113.",
+            ),
+            f(
                 "NoSkillRequirement",
                 "No skill requirement",
                 Kind::Bool { default: d.no_skill_requirement },
@@ -687,6 +709,12 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
             "dumprewards" => cfg.dump_rewards = ini::parse_bool(v),
             "dumpbuffs" => cfg.dump_buffs = ini::parse_bool(v),
             "noskillrequirement" => cfg.no_skill_requirement = ini::parse_bool(v),
+            "materialreduction" => match v.parse::<u32>() {
+                Ok(n) if n <= MATERIAL_MAX => cfg.material_reduction = n,
+                _ => warnings.push(format!(
+                    "{k}: bad value {v:?} (0..{MATERIAL_MAX}), keeping {}", cfg.material_reduction
+                )),
+            },
             "anyoperatorcount" => cfg.any_operator_count = ini::parse_bool(v),
             "dryrun" => cfg.dry_run = ini::parse_bool(v),
             "maxlines" => match v.parse::<u32>() {
@@ -749,6 +777,20 @@ mod tests {
 
     /// The install-and-nothing-happens property. Every lever ships at vanilla,
     /// so a fresh install changes no dispatch mission until the player asks.
+    #[test]
+    fn material_slider_preserves_other_levers_and_rejects_invalid_values() {
+        for pct in [0, 1, 50, 99] {
+            let (cfg, warnings) = parse(&format!("[Dispatch]\nMaterialReduction={pct}"));
+            assert!(warnings.is_empty());
+            assert_eq!(cfg.levers(), Levers { material_reduction: pct, ..Levers::VANILLA });
+        }
+        for bad in ["-1", "100", "50%", ""] {
+            let (cfg, warnings) = parse(&format!("[Dispatch]\nMaterialReduction=25\nMaterialReduction={bad}"));
+            assert_eq!(cfg.material_reduction, 25);
+            assert_eq!(warnings.len(), 1);
+        }
+    }
+
     #[test]
     fn every_lever_ships_at_vanilla() {
         let c = Config::default();
@@ -877,7 +919,7 @@ mod tests {
     // -----------------------------------------------------------------------
 
     fn levers(speed: u32, rewards: u32, clear_skill: bool, any_operators: bool) -> Levers {
-        Levers { speed, rewards, clear_skill, any_operators }
+        Levers { speed, rewards, clear_skill, any_operators, material_reduction: 0 }
     }
 
     #[test]
@@ -1152,11 +1194,11 @@ mod tests {
     fn the_lever_summary_always_names_all_four() {
         assert_eq!(
             levers(4, 3, true, false).summary(),
-            "Speed=4 Rewards=3 NoSkillRequirement=1 AnyOperatorCount=0"
+            "Speed=4 Rewards=3 NoSkillRequirement=1 AnyOperatorCount=0 MaterialReduction=0"
         );
         assert_eq!(
             Levers::VANILLA.summary(),
-            "Speed=1 Rewards=1 NoSkillRequirement=0 AnyOperatorCount=0"
+            "Speed=1 Rewards=1 NoSkillRequirement=0 AnyOperatorCount=0 MaterialReduction=0"
         );
     }
 
@@ -1174,6 +1216,7 @@ mod tests {
             dump_buffs: true,
             speed: 6,
             rewards: 9,
+            material_reduction: 37,
             no_skill_requirement: true,
             any_operator_count: true,
             dry_run: true,
@@ -1294,6 +1337,7 @@ mod tests {
 
         for (key, min, max, default) in [
             ("Speed", SPEED_MIN, SPEED_MAX, Config::default().speed),
+            ("MaterialReduction", 0, MATERIAL_MAX, Config::default().material_reduction),
             ("Rewards", REWARDS_MIN, REWARDS_MAX, Config::default().rewards),
         ] {
             match s.field(key).map(|f| f.kind.clone()) {
@@ -1312,7 +1356,7 @@ mod tests {
     }
 
     /// Where the menu draws each of these keys. Everything that only writes to
-    /// the log is on the shared Debug tab; the four levers that change the game
+    /// the log is on the shared Debug tab; the five levers that change the game
     /// stay on this section's own tab, which is also what keeps it in the tab
     /// bar - a section with nothing left on [`Tab::Section`] gets no tab at all.
     #[test]
@@ -1322,7 +1366,7 @@ mod tests {
         for key in ["LogRecords", "MaxLines", "DryRun", "Debug", "DumpRaw", "DumpRewards", "DumpBuffs"] {
             assert_eq!(field(key).tab, Tab::Debug, "{key}");
         }
-        for key in ["Speed", "NoSkillRequirement", "AnyOperatorCount", "Rewards", "Enabled"] {
+        for key in ["Speed", "MaterialReduction", "NoSkillRequirement", "AnyOperatorCount", "Rewards", "Enabled"] {
             assert_eq!(field(key).tab, Tab::Section, "{key}");
         }
         assert!(s.fields.iter().any(|f| f.tab == Tab::Section), "Dispatch must keep a tab");

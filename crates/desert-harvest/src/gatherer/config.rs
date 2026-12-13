@@ -281,8 +281,8 @@ pub(crate) fn fields() -> Vec<Field> {
             heading: Some("Yield multipliers:".to_string()),
             ..mult(
                 "Foraging",
-                "Plants, fruit, berries, mushrooms, crops, and the water you draw from a water \
-                 well. 97 records. A well pays a fixed amount, so at 3 a well that gave 5 gives \
+                "Plants, fruit, berries, mushrooms, crops, clams, tumbleweed and water from a water \
+                 well. 103 records. A well pays a fixed amount, so at 3 a well that gave 5 gives \
                  exactly 15.",
             )
         },

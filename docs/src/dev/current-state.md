@@ -7,8 +7,25 @@ Sources: `git tag`, `git ls-remote --tags origin`, `gh release list`, `git log` 
 **Steam build 27311695, tested in a loaded save on 2026-12-13.** The player
 confirmed logging, skinning, automatic logging and skinning, mining, ore,
 insects, critters, fishing and Dispatch on 0.17.2. Loose dried fish,
-carrots, herbs and timber arrived at 1×. The new 0.18.0 ground item
-multiplier has passed offline checks only.
+carrots, herbs and timber arrived at 1×. On 0.19.0 the player confirmed both new controls.
+The log shows 10× carrot and potato grants and a 47% material reduction
+applied to 858 missions. The second pass changed none.
+
+**Player confirmation on 2026-12-13.** The player reported that everything
+worked in game on build 27311695. The latest local session log identifies
+the plugin as 0.19.0. For the later Foraging additions, the local evidence
+comes from archive tests and a Windows replay. The separate DMM pack has
+its own verification status below.
+
+**Tumbleweed on 0.19.2.** All three variants use Foraging. The archive
+provides the item, quantity and stack limit. The replay simulates a
+nearby pickup without a prompt.
+
+**Freshwater Clams on 0.19.1.** The earlier survey on 0.19.0 showed record
+1006478 as inert at 2.1 m. Manual pickup paid item 1000431 via source
+`0x1C` and raised the bag count from one to two. The three world records
+1006477, 1006478 and 1006510 now use Foraging. A replay checks automatic
+selection and the archive tests check the quantity edits.
 
 **2026-12-12.** The player
 confirmed manual foraging, logging, mining, ore, bug and fish yields. The log
@@ -32,8 +49,7 @@ The next session, with the extra filter removed, confirmed ten Marigold
 and six False Hellebore pickups. Two loose Pink Rosemary drops also worked.
 One other ground item (`B010040D`) stayed in place for three attempts and
 triggered the old global shutoff at 253.144 s. The revised build pauses only
-that target for 30 seconds. It still needs a live retry test.
-Coordinate display remains a separate check.
+that target for 30 seconds. The replay checks that it becomes eligible again.
 
 **Inventory and catch checks on 2026-12-12.** The bag already read 146/145 at
 two earlier Marigold sends. The log does not establish what caused the extra
@@ -76,7 +92,7 @@ Before that, Steam build **26361232**, installed 2026-11-01 about 16:55 UTC, the
 | --- | --- | --- |
 | `main` | `a166149`, 2026-11-16 | PR #15 (the DMM pack's v3 schema, pack 1.7). Same as `origin/main`. The re-target branches since 26423880 (PRs #13, #14, #15) were cut from and merged into `main`. |
 | `dev` | `baef642`, 2026-11-02 | Same as `origin/dev`; an ancestor of `main`, 38 commits behind it. |
-| `chore/retarget-27311695` | Based on `16d3818` | Retarget through 27311695 (0.18.0, pack 1.10). |
+| `chore/retarget-27311695` | Based on `16d3818` | Retarget through 27311695 (0.19.2, pack 1.12). |
 
 `main` is the release branch: `release.yml` refuses a tag whose commit is not on `main`. `ci.yml` runs on pull requests, on pushes to `main` and weekly; not on pushes to `dev`. As of 2026-11-01 `main` had **no branch protection** (the API answered "Branch not protected"), so the `ci` check reports but does not block a merge; not re-checked since.
 
@@ -84,12 +100,12 @@ Before that, Steam build **26361232**, installed 2026-11-01 about 16:55 UTC, the
 
 | Package | Version | Source |
 | --- | --- | --- |
-| `desert-tooling` (the plugin) | 0.18.0 | `crates/desert-tooling/Cargo.toml` |
-| `desert-core` | 0.15.2 | `crates/desert-core/Cargo.toml` |
-| `desert-harvest` | 0.12.0 | `crates/desert-harvest/Cargo.toml` (the merge of `desert-looter` 0.5.0 and `desert-gatherer` 0.4.0) |
+| `desert-tooling` (the plugin) | 0.19.2 | `crates/desert-tooling/Cargo.toml` |
+| `desert-core` | 0.16.2 | `crates/desert-core/Cargo.toml` |
+| `desert-harvest` | 0.12.2 | `crates/desert-harvest/Cargo.toml` (the merge of `desert-looter` 0.5.0 and `desert-gatherer` 0.4.0) |
 | `desert-overlay` | 0.3.0 | `crates/desert-overlay/Cargo.toml` |
-| `desert-dispatch` | 0.6.0 | `crates/desert-dispatch/Cargo.toml` |
-| DMM pack | 1.10 (27311695, untagged, new offsets, mount pending) | `desert-gatherer-dmm/dmm_pack.json` |
+| `desert-dispatch` | 0.7.0 | `crates/desert-dispatch/Cargo.toml` |
+| DMM pack | 1.12 (27311695, untagged, Tumbleweed, mount pending) | `desert-gatherer-dmm/dmm_pack.json` |
 
 `just check-versions` prints the same list from the sources and is the answer to trust over this table.
 

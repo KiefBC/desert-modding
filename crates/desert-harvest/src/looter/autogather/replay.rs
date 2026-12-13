@@ -263,6 +263,29 @@ fn item_notifications(f: &mut SceneFixture) {
     eprintln!("Item notification source, timestamp, output key, grant quantity and yield cache passed");
 }
 
+// Freshwater Clam _03 was surveyed at 2.1 m without a prompt or loose item.
+// Simulate that shape for both families of variants. Tumbleweed has no live
+// capture yet. The expected payload follows the standard gather protocol.
+fn foraging_pickups_without_a_prompt(f: &mut SceneFixture) {
+    for name in [
+        "Item_Rare_Collect_RazorClam_02",
+        "Item_Rare_Collect_RazorClam_03",
+        "Item_Rare_Collect_RazorClam_04",
+        "gimmick_tumbleweed_0001",
+        "gimmick_tumbleweed_0002",
+        "gimmick_tumbleweed_0003",
+    ] {
+        f.target(name, 0xB0100310, 2.1);
+        let mut g = Gatherer::new(&settings("GatherForaging=0\nGatherItems=1"));
+        g.tick(&f.module, &f.world);
+        assert!(!events::has_pending(), "{name} must respect Foraging");
+        g.apply(&settings("GatherForaging=1\nGatherItems=0\nGatherFish=0"));
+        g.last_send = None; // A scan with no eligible target also consumes the interval.
+        g.tick(&f.module, &f.world);
+        assert_eq!(simulated::sweep(false).as_deref(), Some("0E 08 FF 05 10 03 10 B0 00 00 01 FF 00"), "{name}");
+    }
+}
+
 fn bag_and_ownership(f: &mut SceneFixture) {
     let mut g = Gatherer::new(&settings("GatherForaging=0"));
     f.target("marigold_01", 0xB010017A, 1.0);
@@ -488,6 +511,7 @@ fn gameplay() {
     captured_pickups(&mut fixture, false);
     captured_pickups(&mut fixture, true);
     item_notifications(&mut fixture);
+    foraging_pickups_without_a_prompt(&mut fixture);
     bag_and_ownership(&mut fixture);
     corpse_pickups(&mut fixture);
     hedgehog(&mut fixture);

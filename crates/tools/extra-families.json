@@ -1,6 +1,6 @@
 {
   "Foraging": {
-    "note": "Also the water drawn from a WATER WELL: `gimmick_well_0001_parts01` (key 1001081, item 22008, a fixed 5..5), whose interaction is `Gimmick_Fetch_Water` and so no rule picks it; it is an override in crates/tools/extra-families.json, which the gen-collect-names tool checks against the game's own gimmickinfo table on every run. Water from a well is gathered out of the world like everything else here, so it lives here rather than in a family of its own. The seven Wild Rock Honey records (`seockcheong_01`..`07`) are overrides too: no interaction override and no knowledge, so no field marks them. The other water source, the breakable pot `Background_Breakable_66`, and the market-stall goods hand the player a pre-built item instance and never read their record, so a table edit cannot reach them; they are listed as `records_not_enabled` in the same file and the `foraging_records_not_enabled_stay_out` test below keeps them out. See docs/findings/2026-09-12-water-wells.md section 11.",
+    "note": "Also the water drawn from a WATER WELL: `gimmick_well_0001_parts01` (key 1001081, item 22008, a fixed 5..5), whose interaction is `Gimmick_Fetch_Water` and so no rule picks it; it is an override in crates/tools/extra-families.json, which the gen-collect-names tool checks against the game's own gimmickinfo table on every run. Water from a well is gathered out of the world like everything else here, so it lives here rather than in a family of its own. The seven Wild Rock Honey records (`seockcheong_01`..`07`) are overrides too: no interaction override and no knowledge, so no field marks them. Three Freshwater Clam and three Tumbleweed pickups are overrides because they use Gimmick_PickUp without knowledgeInfo. The other water source, the breakable pot `Background_Breakable_66`, and the market-stall goods hand the player a pre-built item instance and never read their record, so a table edit cannot reach them; they are listed as `records_not_enabled` in the same file and the `foraging_records_not_enabled_stay_out` test below keeps them out. See docs/findings/2026-09-12-water-wells.md section 11.",
     "records": {
       "1001081": {
         "name": "gimmick_well_0001_parts01",
@@ -8,6 +8,36 @@
           22008
         ],
         "why": "The water well's payout part (the crank is parts02). Holds no item instance, so the game rolls its output block and a table edit reaches the player. The block is 5..5, so there is no roll and the multiple is exact arithmetic. CONFIRMED IN GAME 2026-09-13, build 25246367, under Foraging: vanilla x5 logged as a [recv] line (DesertTooling-2026-09-13-well-coin-bugs.log t=197), and x3 -> 15 logged as the bag delta between two F11 surveys, Water x33 -> x48 (DesertTooling-2026-09-13-well-x15-x30.log t=272/t=319). A x6 -> 30 taken after the bucket was already full was seen on screen only. The 2026-09-12 x15 on the Ingredients slider was the same number, unlogged."
+      },
+      "1006477": {
+        "name": "Item_Rare_Collect_RazorClam_02",
+        "items": [1000431],
+        "why": "Freshwater Clam. Same single fixed output and interaction as 1006478."
+      },
+      "1006478": {
+        "name": "Item_Rare_Collect_RazorClam_03",
+        "items": [1000431],
+        "why": "Freshwater Clam. On build 27311695 the 2026-12-13 survey showed no interaction object or item instance. Manual gathering paid 1000431 x1 via source 0x1C and the bag rose from one to two. The separate Razor Clam record 1000856 already uses Foraging."
+      },
+      "1006510": {
+        "name": "Item_Rare_Collect_RazorClam_04",
+        "items": [1000431],
+        "why": "Freshwater Clam. Same single fixed output and interaction as 1006478."
+      },
+      "1010579": {
+        "name": "gimmick_tumbleweed_0001",
+        "items": [1004112],
+        "why": "Tumbleweed. BackGround_Tumbleweed groups three variants with a fixed output of one. The inventory group is Provision, outside GroundItems. The archive confirms the output, but the in-game grant path is unverified."
+      },
+      "1010580": {
+        "name": "gimmick_tumbleweed_0002",
+        "items": [1004112],
+        "why": "Tumbleweed. Same interaction and single output as 1010579."
+      },
+      "1010581": {
+        "name": "gimmick_tumbleweed_0003",
+        "items": [1004112],
+        "why": "Tumbleweed. Same interaction and single output as 1010579."
       },
       "17060001": {
         "name": "seockcheong_01",

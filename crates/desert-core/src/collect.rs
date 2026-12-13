@@ -27,12 +27,14 @@ pub enum Family {
     /// everything else here, so it lives here rather than in a family of its
     /// own. The seven Wild Rock Honey records (`seockcheong_01`..`07`) are
     /// overrides too: no interaction override and no knowledge, so no field
-    /// marks them. The other water source, the breakable pot
-    /// `Background_Breakable_66`, and the market-stall goods hand the player a
-    /// pre-built item instance and never read their record, so a table edit
-    /// cannot reach them; they are listed as `records_not_enabled` in the same
-    /// file and the `foraging_records_not_enabled_stay_out` test below keeps
-    /// them out. See docs/findings/2026-09-12-water-wells.md section 11.
+    /// marks them. Three Freshwater Clam and three Tumbleweed pickups are
+    /// overrides because they use Gimmick_PickUp without knowledgeInfo. The
+    /// other water source, the breakable pot `Background_Breakable_66`, and the
+    /// market-stall goods hand the player a pre-built item instance and never
+    /// read their record, so a table edit cannot reach them; they are listed as
+    /// `records_not_enabled` in the same file and the
+    /// `foraging_records_not_enabled_stay_out` test below keeps them out. See
+    /// docs/findings/2026-09-12-water-wells.md section 11.
     Foraging,
 
     /// Rule: `Gimmick_PickUp`, no `knowledgeInfo`, and every item the record
@@ -261,11 +263,17 @@ pub const COLLECT_RECORDS: &[(u32, &str, Family, &str)] = &[
     (1001261, "gimmick_kudzu_vine_0001", Family::Foraging, "Skyroot Vine"),
     (1004924, "gimmick_stalactite_0003", Family::Mining, "Stalactite"),
     (1004925, "gimmick_stalactite_0004", Family::Mining, "Stalactite"),
+    (1010579, "gimmick_tumbleweed_0001", Family::Foraging, "Tumbleweed"),
+    (1010580, "gimmick_tumbleweed_0002", Family::Foraging, "Tumbleweed"),
+    (1010581, "gimmick_tumbleweed_0003", Family::Foraging, "Tumbleweed"),
     (1001081, "gimmick_well_0001_parts01", Family::Foraging, "Bucket"),
     (1010558, "gimmick_wood_firewood_0001", Family::Logging, "Firewood"),
     (17010010, "ginseng_01", Family::Foraging, "Wild Ginseng"),
     (1001538, "ginseng_02", Family::Foraging, "Ginseng"),
     (17020035, "grape_01", Family::Foraging, "Grape"),
+    (1006477, "Item_Rare_Collect_RazorClam_02", Family::Foraging, "Freshwater Clam"),
+    (1006478, "Item_Rare_Collect_RazorClam_03", Family::Foraging, "Freshwater Clam"),
+    (1006510, "Item_Rare_Collect_RazorClam_04", Family::Foraging, "Freshwater Clam"),
     (17020011, "lavender_01", Family::Foraging, "Lavender"),
     (17020012, "lavender_01_blue", Family::Foraging, "Blue Lavender"),
     (17020013, "lavender_01_white", Family::Foraging, "White Lavender"),
@@ -403,16 +411,22 @@ mod tests {
         assert_eq!(family_by_key(17020006), Some(Family::Foraging));
         assert_eq!(family_by_name("ore_copper_01"), Some(Family::Ore));
         assert_eq!(family_by_name("gimmick_gate_metal_lattice_01_dungeon"), None);
-        assert_eq!(COLLECT_RECORDS.len(), 294);
+        assert_eq!(COLLECT_RECORDS.len(), 300);
     }
 
     /// Override rows from crates/tools/extra-families.json: records the rule in
     /// gen-collect-names/classify.rs does not pick.
-    /// Items paid: 22008, 750041.
+    /// Items paid: 22008, 750041, 1000431, 1004112.
     #[test]
     fn foraging_extra_records_are_present() {
         let extra: &[(u32, &str)] = &[
+            (1010579, "gimmick_tumbleweed_0001"),
+            (1010580, "gimmick_tumbleweed_0002"),
+            (1010581, "gimmick_tumbleweed_0003"),
             (1001081, "gimmick_well_0001_parts01"),
+            (1006477, "Item_Rare_Collect_RazorClam_02"),
+            (1006478, "Item_Rare_Collect_RazorClam_03"),
+            (1006510, "Item_Rare_Collect_RazorClam_04"),
             (17060001, "seockcheong_01"),
             (17060002, "seockcheong_02"),
             (17060003, "seockcheong_03"),
@@ -427,7 +441,7 @@ mod tests {
         }
         assert_eq!(
             COLLECT_RECORDS.iter().filter(|(_, _, f, _)| *f == Family::Foraging).count(),
-            97
+            103
         );
     }
 

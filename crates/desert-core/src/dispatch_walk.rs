@@ -126,6 +126,39 @@ pub const DURATION_STEP: usize = 1;
 /// in [`Mission::leaves_total`].
 pub const MISSION_LEAVES: usize = 16;
 
+/// Each mission on build 27311695 has at most five distinct camp resources.
+pub const MAX_COSTS: usize = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cost {
+    pub item: u32,
+    pub count: At<i64>,
+}
+
+/// Keep only ordinary item requirements. An unsupported list still occupies
+/// its full space in the stream and never disables the other mission levers.
+fn resources(r: &mut Cursor) -> Walked<Vec<Cost>> {
+    let n = r.n()?;
+    if n > MAX_COSTS {
+        r.skip(n.checked_mul(FIXED_MATERIAL).ok_or(Stop { what: "material list too long", at: r.at() })?)?;
+        return Ok(Vec::new());
+    }
+    let mut costs = Vec::with_capacity(n);
+    let mut plain = true;
+    for _ in 0..n {
+        let item = r.u32()?;
+        let gimmick = r.u32()?;
+        let character = r.u32()?;
+        let count = At { at: r.at(), value: r.i64()? };
+        let coupon = r.i64()?;
+        let enchant = r.u16()?;
+        plain &= (gimmick, character, coupon, enchant) == (0, 0, 0, 0);
+        costs.push(Cost { item, count });
+    }
+    if !plain { costs.clear(); }
+    Ok(costs)
+}
+
 /// One dispatch mission (`FactionScheduleInfo`) as walked off the disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mission {
@@ -133,6 +166,8 @@ pub struct Mission {
     pub index: usize,
     pub key: u32,
     pub group: u16,
+    /// Plain resourceDataList rows in stream order. Empty for unsupported shapes.
+    pub costs: Vec<Cost>,
     /// `schedulePlayList`'s length: three on every vanilla mission.
     pub steps: usize,
     /// The middle step's `operationProgress`: the duration in tenths of an
@@ -209,7 +244,7 @@ fn mission(r: &mut Cursor, index: usize) -> Walked<Mission> {
     let key = r.u32()?;
     r.ls()?; // operationName
     let group = r.u16()?;
-    r.skip_list(FIXED_MATERIAL)?; // resourceDataList
+    let costs = resources(r)?; // resourceDataList
     let reward = r.u32()?;
     let reward_money = r.u32()?;
     r.skip(4 + 4)?; // equipItemInfo, targetLevelInfo
@@ -242,6 +277,7 @@ fn mission(r: &mut Cursor, index: usize) -> Walked<Mission> {
         index,
         key,
         group,
+        costs,
         steps,
         duration,
         other_steps,
@@ -443,8 +479,12 @@ pub mod fixture {
         u32s(out, &[m.key]);
         ls(out, (u64::from(m.key) << 32) | 1, b"name");
         out.extend_from_slice(&3u16.to_le_bytes()); // group
-        u32s(out, &[1]);
-        out.extend_from_slice(&[0u8; super::FIXED_MATERIAL]);
+        u32s(out, &[3]);
+        for (item, count) in [(11, 4_000i64), (12, 225), (14, 120)] {
+            u32s(out, &[item, 0, 0]);
+            out.extend_from_slice(&count.to_le_bytes());
+            out.extend_from_slice(&[0; 10]);
+        }
         u32s(out, &[m.reward, 0, 0, 0, 1, m.min_operators, 4, 10000]);
         s(out, b"type");
         u32s(out, &[0, m.skill_req]);

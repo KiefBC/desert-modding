@@ -15,19 +15,10 @@ Things that look stale and are stale on purpose, or are known and left alone. Fi
 
 ## Current game compatibility
 
-**Steam build 27311695, verified to the menu on 2026-12-11.** Desert Tooling 0.17.2
-loaded, the overlay initialized, and the plugin read all 14,222 gathering table
-records. It recognized 294 gather records and patched 197 with Foraging at 1×
-and the other three categories at 10×. Dispatch walked all 1,120 faction nodes
-and 324 targeted drop rows. The existing settings requested no dispatch edits.
-
-**Auto-loot, auto-gather and player coordinates pass offline checks.** The
-updated plugin identifies the client through the logout and player routines,
-checks component access against the gimmick table and reads event IDs from
-the native builders. A subsequent loaded save confirmed automatic catches
-and flower pickups. The coordinate display still needs a live check.
-The item notification reader and yield learning pass offline checks. A live quantity comparison remains open.
-See [Current state](current-state.md#game-build) for the in-game results.
+**Steam build 27311695, confirmed in game on 2026-12-13.** The player
+confirmed the plugin in a loaded save. The local log shows automatic
+pickups, item receipts and live Dispatch edits. See [Current state](current-state.md#game-build)
+for the session details and the scope of the offline tests.
 
 ## Measured on an older build
 

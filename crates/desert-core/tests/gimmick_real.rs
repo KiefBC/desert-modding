@@ -333,6 +333,18 @@ fn multiply_doubles_every_collect_record_from_the_archive_table() {
         assert_eq!((h.key, span.name.as_str()), (key, name), "the row names the record at its key");
         assert!(!display.is_empty(), "{name}: no display name");
 
+        let expected_item = match key {
+            1006477 | 1006478 | 1006510 => Some(1000431), // Freshwater Clam
+            1010579..=1010581 => Some(1004112), // Tumbleweed
+            _ => None,
+        };
+        if let Some(item) = expected_item {
+            assert_eq!(family, desert_core::collect::Family::Foraging, "{name}");
+            let outputs = gimmick::output_blocks(rec);
+            assert_eq!(outputs.len(), 1, "{name}");
+            let b = &outputs[0];
+            assert_eq!((b.item, b.min, b.max), (item, 1, 1), "{name}");
+        }
         let edits = gimmick::multiply(rec, 2);
         assert!(!edits.is_empty(), "{name} ({family:?}): multiply finds nothing to edit");
         let fields = block_scalar_offsets(rec);
@@ -349,9 +361,8 @@ fn multiply_doubles_every_collect_record_from_the_archive_table() {
         most = most.max(edits.len() / 2);
     }
     println!("{records} records, {blocks} blocks, {scalars} scalars doubled; at most {most} blocks in one record");
-    // Build 26361232, measured 2026-11-02 against the archive's table; the same
-    // on 26423880, 26480954 and (with the 69-byte block) 26636972.
-    assert_eq!((records, blocks, scalars), (294, 606, 1212));
+    // Build 27311695, including three Freshwater Clam and three Tumbleweed variants.
+    assert_eq!((records, blocks, scalars), (300, 612, 1224));
     // `desert_harvest::gatherer::remember` keeps at most 8 blocks a record.
     assert!(most <= 8, "a row has {most} blocks");
 }
@@ -500,11 +511,8 @@ fn multiply_reproduces_the_dmm_pack_edits() {
         blocks += offsets / 2;
     }
     println!("total: {records} records, {blocks} blocks, {scalars} u64 offsets");
-    // Pack 1.4 on build 26361232, measured 2026-11-02, and pack 1.5 on 26423880
-    // and 26480954 with the same offsets and values: every non-Money row of
-    // collect.rs (the three Money rows and their three blocks are the plugin's
-    // alone).
-    assert_eq!((records, blocks, scalars), (291, 603, 1206));
+    // Pack 1.12 covers every row except the plugin's three Money records.
+    assert_eq!((records, blocks, scalars), (297, 609, 1218));
 }
 
 /// Where the item id is, against the table itself.
@@ -1112,6 +1120,6 @@ fn full_bag_limits_match_every_gather_output() {
             seen.insert(b.item);
         }
     }
-    assert_eq!(seen.len(), 107);
+    assert_eq!(seen.len(), 109);
     assert_eq!(desert_core::inventory::stack_ceiling(0), None);
 }

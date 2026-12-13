@@ -6,9 +6,9 @@ Automated package verification
   "module_count": 12,
   "categories": {
     "Foraging": {
-      "records": 97,
-      "resource_outputs": 337,
-      "scalar_patches": 674
+      "records": 103,
+      "resource_outputs": 343,
+      "scalar_patches": 686
     },
     "Logging": {
       "records": 142,
@@ -29,26 +29,26 @@ Automated package verification
   "options": [
     {
       "option": "Foraging - 10X",
-      "records": 97,
-      "resource_outputs": 337,
-      "scalar_patches": 674,
-      "simulated_patched_sha256": "cf4aaa6fc3dbbf2c4e6dca5091a40813bf6fee632eac56643b2b35402e777c22",
+      "records": 103,
+      "resource_outputs": 343,
+      "scalar_patches": 686,
+      "simulated_patched_sha256": "c7b1ca290de143f9ea22b862fd6e0f555244a2b194cdfaeb9d0602fb81775969",
       "result": "PASS"
     },
     {
       "option": "Foraging - 2X",
-      "records": 97,
-      "resource_outputs": 337,
-      "scalar_patches": 674,
-      "simulated_patched_sha256": "5e9c1cc1c194c19a4d835f9a483eec0cac3d0f60335e96306e2f171ff29039e3",
+      "records": 103,
+      "resource_outputs": 343,
+      "scalar_patches": 686,
+      "simulated_patched_sha256": "a732c3251a05e5d1d6f89ee56319d2b242d3cd4df4dde798a2c021fcc0c0a01b",
       "result": "PASS"
     },
     {
       "option": "Foraging - 5X",
-      "records": 97,
-      "resource_outputs": 337,
-      "scalar_patches": 674,
-      "simulated_patched_sha256": "5dd37d9d58d3c9218491fbf4998a315aa1cf0ef471de4b2387eff0db0e7e0865",
+      "records": 103,
+      "resource_outputs": 343,
+      "scalar_patches": 686,
+      "simulated_patched_sha256": "b191b44959313f10c4b3b7ed14801ef584fce95c4caa65d6e87623469267aee3",
       "result": "PASS"
     },
     {

@@ -3,11 +3,8 @@
 # Crimson Desert mods
 
 Cargo workspace for my [Crimson Desert
-Enhanced](https://store.steampowered.com/) mods (Steam build 27311695,
-test build dated 2026-12-13). In a loaded save, we verified gathering yields,
-Dispatch, skinning, automatic catches and flower pickups. The new ground
-item multiplier, 30-second retry pause and coordinate display still need
-an in-game check. The mods
+Enhanced](https://store.steampowered.com/) mods. The player confirmed the
+plugin works in game on Steam build **27311695** on 2026-12-13. The mods
 load as one `.asi` plugin through [Ultimate ASI
 Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) (`winmm.dll` in the
 game's `bin64`).
@@ -30,7 +27,7 @@ game's `bin64`).
 
 | Mod | Version | What it does |
 | --- | --- | --- |
-| [desert-tooling](crates/desert-tooling) | 0.18.0 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
+| [desert-tooling](crates/desert-tooling) | 0.19.2 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
 
 One `DesertTooling.asi`, one `DesertTooling.ini`, one `DesertTooling.log`. It
 carries three subsystems, each with its own section in that ini and its own tag
@@ -39,8 +36,8 @@ on every log line:
 - **Harvest** (`[Harvest]`, `[harvest]`): auto-loot for gathering nodes and the
   gathering yield multipliers.
 - **Overlay** (`[Overlay]`, `[overlay]`): the in-game settings menu, `Insert`.
-- **Dispatch** (`[Dispatch]`, `[dispatch]`): faster dispatch missions, bigger
-  mission rewards, a dump of both into the log, and a read-only buff/stat
+- **Dispatch** (`[Dispatch]`, `[dispatch]`): lower material costs, faster missions,
+  bigger rewards, a dump of both into the log, and a read-only buff/stat
   census (`[buffs]`).
 
 They live in [`crates/desert-harvest/`](crates/desert-harvest),
@@ -57,8 +54,8 @@ Manager without an ASI loader. Never mount it alongside the plugin.
 Grab the zip from the latest release, or build it yourself, then copy
 `DesertTooling.asi` and `DesertTooling.ini` into the game's `bin64`.
 
-- **Desert Tooling**: [desert-tooling-v0.18.0](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.18.0)
-- **Desert Gatherer (DMM pack)**: [desert-gatherer-dmm-v1.10](https://github.com/KiefBC/desert-modding/releases/tag/desert-gatherer-dmm-v1.10)
+- **Desert Tooling**: [desert-tooling-v0.19.2](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.19.2)
+- **Desert Gatherer (DMM pack)**: [desert-gatherer-dmm-v1.12](https://github.com/KiefBC/desert-modding/releases/tag/desert-gatherer-dmm-v1.12)
 
 Older versions are on the [releases page](https://github.com/KiefBC/desert-modding/releases).
 

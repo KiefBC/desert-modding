@@ -79,7 +79,7 @@ fn only_the_edits_moved(a: &[u8], b: &[u8], edits: &[Edit], what: &str) {
 #[ignore]
 fn every_mission_patches_to_exactly_the_wanted_values() {
     let Some(recs) = records("factionnode") else { return skipped("every_mission_patches_to_exactly_the_wanted_values") };
-    let lev = Levers { speed: 2, rewards: 1, clear_skill: true, any_operators: true };
+    let lev = Levers { speed: 2, clear_skill: true, any_operators: true, ..Levers::VANILLA };
     let (mut missions, mut edits, mut out_of_band) = (0usize, 0usize, 0usize);
     for (index, key, bytes) in &recs {
         let node = dispatch_walk::faction_node(bytes, *key, *index).expect("walks (dispatch_walk_real pins this)");
@@ -160,4 +160,68 @@ fn every_dropset_row_patches_to_exactly_the_wanted_values() {
     println!("dropsetinfo: {lever} lever rows and {reward} reward rows patched at x2; all 15421 at x3");
     assert_eq!((lever, reward), (103, 221));
     assert_eq!(pouch_entries, 557, "the pouch rows' kind-0 entries, as gen-dropsets reports");
+}
+
+/// The offline proof for the materials slider. Check every byte of each node
+/// against an independently computed, rounded-up percentage, including all
+/// funds-only operations and the other levers' fields.
+#[test]
+#[ignore]
+fn dispatch_materials_preserve_all_funds_and_unrelated_fields() {
+    let Some(records) = records("factionnode") else { return skipped("dispatch materials") };
+    assert_eq!(records.len(), 1120);
+    let (mut missions, mut discounted, mut funds, mut materials) = (0, 0, 0, 0);
+    for (index, key, bytes) in records {
+        let node = dispatch_walk::faction_node(&bytes, key, index).unwrap();
+        missions += node.missions.len();
+        for m in &node.missions {
+            assert!((1..=5).contains(&m.costs.len()));
+            discounted += usize::from(m.costs.iter().any(|c| c.item != 11));
+            for c in &m.costs {
+                assert!(c.count.value > 0);
+                match c.item {
+                    11 => funds += 1,
+                    12..=15 => materials += 1,
+                    _ => panic!("unexpected resource {}", c.item),
+                }
+            }
+        }
+        for pct in [0, 1, 25, 50, 75, 90, 99] {
+            let lev = Levers { material_reduction: pct, ..Levers::VANILLA };
+            let plan = patch::plan_node(&node, &lev);
+            assert!(plan.edits.is_empty());
+            assert_eq!(plan.out_of_band, 0);
+            let mut expected = node.clone();
+            let mut n = 0;
+            for m in &mut expected.missions {
+                let mut changed = false;
+                for c in &mut m.costs {
+                    if c.item != 11 {
+                        let want = (c.count.value * i64::from(100 - pct) + 99) / 100;
+                        changed |= c.count.value != want;
+                        c.count.value = want;
+                    }
+                }
+                n += usize::from(changed);
+            }
+            assert_eq!(plan.touched, n);
+            let mut copy = bytes.clone();
+            for c in &plan.materials {
+                assert!((12..=15).contains(&c.item));
+                assert_eq!(u32_at(&copy, c.at - 12), Some(c.item));
+                assert_eq!(copy[c.at..c.at + 8], c.old.to_le_bytes());
+                copy[c.at..c.at + 8].copy_from_slice(&c.new.to_le_bytes());
+            }
+            assert_eq!(dispatch_walk::faction_node(&copy, key, index).unwrap(), expected);
+            for m in &node.missions {
+                for c in &m.costs {
+                    if c.item == 11 { continue; }
+                    let at = c.count.at;
+                    copy[at..at + 8].copy_from_slice(&c.count.value.to_le_bytes());
+                }
+            }
+            assert_eq!(copy, bytes);
+        }
+    }
+    assert_eq!((missions, discounted, funds, materials), (939, 858, 904, 1744));
 }

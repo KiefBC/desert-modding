@@ -9,6 +9,36 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
+## [0.19.2] - 2026-12-13
+
+Steam build **27311695**, desert-core 0.16.2 and desert-harvest 0.12.2.
+
+- Added all three Tumbleweed variants to Foraging. Enable **Auto gather**
+  and **Foraging** for automatic pickup. The Foraging multiplier controls
+  the yield. Full-bag checks respect the 50-item stack limit.
+- The player confirmed the plugin works in game on Steam build **27311695**.
+  The automated checks cover all 300 gathering records, including the six
+  Freshwater Clam and Tumbleweed variants.
+
+## [0.19.1] - 2026-12-13
+
+Steam build **27311695**, desert-core 0.16.1 and desert-harvest 0.12.1.
+
+- Added all three Freshwater Clam variants to Foraging. The Foraging rate
+  scales the quantity. Enable Auto gather and Foraging to collect them.
+  Full-bag checks respect the 100-item stack limit.
+
+## [0.19.0] - 2026-12-13
+
+Steam build **27311695**, desert-core 0.16.0 and desert-dispatch 0.7.0.
+
+- Added Dispatch `MaterialReduction` (0–99%, default 0%). Lowers required
+  camp food, timber, stone and weapons, rounding up to whole units. Camp
+  Funds stay unchanged. Works independently of speed, workers, skills and
+  rewards. Costs recalculate from the original amounts on each change.
+- Tested offline against all 939 missions. The player confirmed the material
+  slider in game at 47% on build 27311695.
+
 ## [0.18.0] - 2026-12-13
 
 Steam build **27311695**, desert-harvest 0.12.0.
@@ -16,7 +46,7 @@ Steam build **27311695**, desert-harvest 0.12.0.
 - Added the independent Harvest `GroundItems` slider (1–100×, default 1×).
   Eligible loose food and materials scale on pickup, up to one normal stack.
   Items carrying an inventory ID, gear, currency and quest items stay unchanged.
-  Verified offline. The new multiplier still needs an in-game receipt.
+  Confirmed in game at 10× on build 27311695.
 
 ## [0.17.2] - 2026-12-11
 

@@ -68,6 +68,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::config::Levers;
+use crate::materials::{self, Change};
 use crate::node::{self, parsed, parsed::dropset, RewardPlan, VanillaEntry};
 use crate::patch::Kinds;
 use crate::remember::{self, RememberedMission, RememberedRow, RowKind, UNKNOWN};
@@ -100,13 +101,15 @@ impl MissionPath<'_> {
 /// Pinned record and counters for the live pass.
 struct Ctx {
     pin: Option<(usize, usize, usize, u32)>,
+    /// Item manager slot and requested percentage, only on material edits.
+    costs: Option<(usize, u32)>,
     written: usize,
     failed: usize,
 }
 
 impl Ctx {
     fn new() -> Self {
-        Ctx { pin: None, written: 0, failed: 0 }
+        Ctx { pin: None, costs: None, written: 0, failed: 0 }
     }
 
     fn put<T: safe::Scalar + PartialEq>(&mut self, path: &MissionPath<'_>, at: usize, expected: T, v: T) -> bool {
@@ -248,13 +251,14 @@ fn candidates(entries: usize, count: usize, recs: &[(usize, u32)], out: &mut Out
 /// Re-apply `lev` to every remembered mission whose `factionnode` record is
 /// loaded right now. `slot` is the `FactionNode` manager slot, `skill_slot`
 /// the `Skill` one.
-pub fn missions(slot: usize, skill_slot: Option<usize>, lev: &Levers) -> Outcome {
+pub fn missions(slot: usize, skill_slot: Option<usize>, lev: Option<&Levers>, costs: Option<(usize, u32)>) -> Outcome {
     let mut out = Outcome::default();
     let Some((count, entries)) = manager_at(slot) else { return out };
     out.manager = true;
     let snap = remember::missions().snapshot();
     let mut by_node: BTreeMap<u32, Vec<&RememberedMission>> = BTreeMap::new();
     for m in &snap {
+        if lev.is_none() && !m.costs.iter().any(|&(key, _)| key != materials::FUNDS) { continue; }
         by_node.entry(m.node_idx).or_default().push(m);
     }
     out.records = by_node.len();
@@ -267,6 +271,7 @@ pub fn missions(slot: usize, skill_slot: Option<usize>, lev: &Levers) -> Outcome
     out.pinned = pinned.len();
     let mut skills: Option<HashMap<u32, u16>> = None;
     let mut ctx = Ctx::new();
+    ctx.costs = costs;
     for (idx, obj) in pinned {
         let Some(ms) = by_node.get(&(idx as u32)) else { continue };
         let Some(first) = ms.first() else { continue };
@@ -302,7 +307,7 @@ fn mission(
     skill_slot: Option<usize>,
     ops: usize,
     m: &RememberedMission,
-    lev: &Levers,
+    lev: Option<&Levers>,
 ) {
     if m.index >= m.node_missions || m.steps as usize <= parsed::DURATION_STEP {
         out.shape += 1;
@@ -331,6 +336,11 @@ fn mission(
         return;
     }
     let path = MissionPath { mission: m, ops, op, steps };
+    let changed = ctx.costs.is_some_and(|(slot, pct)| apply_costs(ctx, out, &path, slot, pct));
+    let Some(lev) = lev else {
+        if changed { out.rewritten += 1; } else { out.unchanged += 1; }
+        return;
+    };
     let dur_at = steps + parsed::DURATION_STEP * parsed::STEP_STRIDE + parsed::STEP_DURATION;
     let Some(cur_dur) = safe::read::<u32>(dur_at) else {
         out.read += 1;
@@ -375,7 +385,7 @@ fn mission(
         out.refused += 1;
     }
     if plan.writes() == 0 {
-        out.unchanged += 1;
+        if changed { out.rewritten += 1; } else { out.unchanged += 1; }
         return;
     }
     if let Some(v) = plan.duration {
@@ -388,6 +398,77 @@ fn mission(
         if !ctx.put(&path, op + parsed::OP_MIN_OPERATORS, f.min_operators, v) { return; }
     }
     out.rewritten += 1;
+}
+
+/// Resolve parsed item indices through the game's item table. Comparing the
+/// index directly to a disk key could turn a funds row into a discount.
+fn cost_key(slot: usize, row: usize) -> Option<u32> {
+    let idx = safe::read::<u16>(row)?;
+    let (count, entries) = manager::view(slot)?;
+    if idx == u16::MAX || u32::from(idx) >= count { return None; }
+    manager::key(entries, usize::from(idx))
+}
+
+fn apply_costs(ctx: &mut Ctx, out: &mut Outcome, path: &MissionPath<'_>, slot: usize, pct: u32) -> bool {
+    use desert_core::range::Outcome as Batch;
+    let costs = &path.mission.costs;
+    if costs.is_empty() || costs.iter().all(|&(key, _)| key == materials::FUNDS) { return false; }
+    let Some(base) = safe::read_ptr(path.op + parsed::OP_COSTS) else {
+        out.read += 1;
+        return false;
+    };
+    let count = costs.len();
+    if count > desert_core::dispatch_walk::MAX_COSTS
+        || safe::read::<u32>(path.op + parsed::OP_COST_COUNT) != Some(count as u32)
+    {
+        out.shape += 1;
+        return false;
+    }
+    // A complete list must agree with one previous slider value. Reject
+    // mixed, partially edited or unidentified lists before changing anything.
+    let mut current = Vec::with_capacity(count);
+    let mut changes = Vec::with_capacity(count);
+    for (i, &(item, original)) in costs.iter().enumerate() {
+        // At most five rows, with a plausible base and 32-byte stride.
+        let row = base + i * parsed::COST_STRIDE;
+        if cost_key(slot, row) != Some(item) {
+            out.key += 1;
+            return false;
+        }
+        let Some(old) = safe::read::<i64>(row + parsed::COST_AMOUNT) else {
+            out.read += 1;
+            return false;
+        };
+        current.push(old);
+        let new = materials::amount(item, original, pct);
+        if old != new {
+            if item == materials::FUNDS { out.refused += 1; return false; }
+            changes.push(Change { item, at: i * parsed::COST_STRIDE + parsed::COST_AMOUNT, old, new });
+        }
+    }
+    if changes.is_empty() { return false; }
+    if !(0..=crate::config::MATERIAL_MAX).any(|prior| {
+        costs.iter().zip(&current).all(|(&(k, n), &v)| materials::amount(k, n, prior) == v)
+    }) {
+        out.refused += 1;
+        return false;
+    }
+    let owned = |c: &Change| {
+        ctx.pin.is_some_and(|(entries, idx, obj, key)| path.current(entries, idx, obj, key))
+            && safe::read_ptr(path.op + parsed::OP_COSTS) == Some(base)
+            && safe::read::<u32>(path.op + parsed::OP_COST_COUNT) == Some(count as u32)
+            && c.at.checked_sub(parsed::COST_AMOUNT).and_then(|off| base.checked_add(off))
+                .and_then(|row| cost_key(slot, row)) == Some(c.item)
+    };
+    // SAFETY: offsets are count fields in the pinned mission's verified
+    // resource list. The callback checks the full path and item before each store.
+    match unsafe { materials::write_costs(base, &changes, owned) } {
+        Batch::Complete => { ctx.written += changes.len(); return true; }
+        Batch::Refused => out.refused += 1,
+        Batch::Restored => out.restored += 1,
+        Batch::Partial => out.partial += 1,
+    }
+    false
 }
 
 /// Only selected row groups may be pinned or rewritten in this pass.
@@ -552,12 +633,63 @@ mod tests {
         let lev = Levers { speed: 2, clear_skill: true, any_operators: true, ..Levers::VANILLA };
         let mut out = Outcome::default();
         for (levers, dur, skill, min) in [(lev, 80, parsed::SKILL_NONE, 1), (Levers::VANILLA, 160, 123, 3)] {
-            mission(&mut ctx, &mut out, &mut None, None, ops, &m, &levers);
+            mission(&mut ctx, &mut out, &mut None, None, ops, &m, Some(&levers));
             assert_eq!(safe::read::<u32>(at), Some(dur));
             assert_eq!(safe::read::<u16>(ops + parsed::OP_SKILL_REQ), Some(skill));
             assert_eq!(safe::read::<u32>(ops + parsed::OP_MIN_OPERATORS), Some(min));
         }
         assert_eq!((out.rewritten, ctx.written, ctx.failed), (2, 6, 0));
+
+        // Material-only reloads use item keys, even with reordered indices.
+        // A funds row and unrelated operation fields remain byte-identical.
+        let mut items = [0u8; manager::ENTRY_STRIDE * 4];
+        let mut mgr = [0u8; manager::MGR_COUNT + 4];
+        field(&mut mgr, manager::MGR_COUNT, 4u32);
+        field(&mut mgr, manager::MGR_ENTRIES, items.as_ptr() as usize);
+        let slot = mgr.as_ptr() as usize;
+        let item_slot = (&raw const slot) as usize;
+        let mut costs = [0u8; 3 * parsed::COST_STRIDE];
+        let base = costs.as_mut_ptr() as usize;
+        field(&mut op, parsed::OP_COSTS, base);
+        field(&mut op, parsed::OP_COST_COUNT, 3u32);
+        for (i, (idx, item, count)) in [(3u16, 11u32, 4000i64), (1, 12, 225), (2, 14, 120)].into_iter().enumerate() {
+            field(&mut items, usize::from(idx) * manager::ENTRY_STRIDE, item);
+            field(&mut costs, i * parsed::COST_STRIDE, idx);
+            field(&mut costs, i * parsed::COST_STRIDE + 8, count);
+        }
+        let original = costs;
+        let original_op = op;
+        let mut cost_ctx = Ctx::new();
+        cost_ctx.pin = ctx.pin;
+        let mut run = |percent| {
+            cost_ctx.costs = Some((item_slot, percent));
+            let mut result = Outcome::default();
+            mission(&mut cost_ctx, &mut result, &mut None, None, ops, &m, None);
+            result
+        };
+        for (pct, food, stone, changed) in [(50, 113i64, 60i64, 1), (50, 113, 60, 0), (75, 57, 30, 1), (0, 225, 120, 1)] {
+            assert_eq!(run(pct).rewritten, changed);
+            let mut expected = original;
+            field(&mut expected, parsed::COST_STRIDE + 8, food);
+            field(&mut expected, 2 * parsed::COST_STRIDE + 8, stone);
+            assert_eq!(costs, expected);
+            assert_eq!(op, original_op);
+        }
+        field(&mut items, 2 * manager::ENTRY_STRIDE, 11u32);
+        assert_eq!(run(50).key, 1);
+        assert_eq!(costs, original);
+        field(&mut items, 2 * manager::ENTRY_STRIDE, 14u32);
+        field(&mut costs, parsed::COST_STRIDE + 8, 113i64);
+        assert_eq!(run(25).refused, 1, "mixed percentages");
+        assert_eq!(safe::read::<i64>(base + 2 * parsed::COST_STRIDE + 8), Some(120));
+        field(&mut costs, parsed::COST_STRIDE + 8, 225i64);
+        field(&mut op, parsed::OP_COST_COUNT, 4u32);
+        assert_eq!(run(50).shape, 1);
+        field(&mut op, parsed::OP_COST_COUNT, 3u32);
+        field(&mut entry, manager::ENTRY_EXPIRY, 0u64);
+        assert_eq!(run(50).refused, 1);
+        field(&mut entry, manager::ENTRY_EXPIRY, manager::PINNED);
+        assert_eq!(costs, original);
 
         // Simulate replacement after planning, including identical copies
         // where checking just the keys, counts and field values would pass.

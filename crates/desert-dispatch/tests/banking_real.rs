@@ -80,6 +80,19 @@ fn the_dispatch_loaders_resolve_with_the_prologue_the_hooks_check() {
     let img = pe::file_to_image(&file).expect("image layout");
     let base = h.image_base as usize;
     let sites = AccessorSites::scan(&img, Some(base)).expect("accessor scan");
+    // The material reader stores the item index at +0 and reads an i64
+    // into +8. Its caller appends one 32-byte row to the mission's vector.
+    use desert_dispatch::node::parsed;
+    assert!(sites.manager_slot(&img, gimmick::ITEM_TABLE).is_ok());
+    assert_eq!((parsed::OP_COSTS, parsed::OP_COST_COUNT, parsed::COST_STRIDE, parsed::COST_AMOUNT),
+               (0x98, 0xa0, 32, 8));
+    assert!(img[0x180b8f2..].starts_with(&[0x48, 0x8d, 0x95, 0x98, 0, 0, 0, 0x48, 0x8b, 0xce, 0xe8]));
+    assert_eq!(desert_core::pattern::resolve_rip(&img, 0x180b8fc, 1, 5), Some(0x1837560));
+    assert!(img[0x183762a..].starts_with(&[0x8b, 0x4b, 8]));
+    assert!(img[0x1837638..].starts_with(&[0x48, 0xc1, 0xe1, 5, 0xc5, 0xfc, 0x11, 4, 1]));
+    assert_eq!(desert_core::pattern::resolve_rip(&img, 0x18375f8, 1, 5), Some(0x1821630));
+    assert!(img[0x18216a4..].starts_with(&[0x66, 0x89, 7]));
+    assert!(img[0x18216dc..].starts_with(&[0x48, 0x8d, 0x57, 8, 0x48, 0x8b, 3, 0x41, 0xb8, 8, 0, 0, 0]));
     for (table, rva) in [(gimmick::FACTION_NODE_TABLE, 0x545f90usize), (gimmick::DROPSET_TABLE, 0x5C5410)] {
         let name = String::from_utf8_lossy(table);
         let at = sites.record_loader(&img, base, table).expect("loader resolves") - base;

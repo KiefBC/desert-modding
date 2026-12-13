@@ -108,7 +108,7 @@ fn ini_summary(cfg: &Config) -> String {
     format!(
         "Enabled={} LogRecords={} MaxLines={} Debug={} DumpRaw={} DumpRewards={} \
          DumpBuffs={} Speed={} Rewards={} NoSkillRequirement={} \
-         AnyOperatorCount={} DryRun={}",
+         AnyOperatorCount={} MaterialReduction={} DryRun={}",
         cfg.enabled as u8,
         cfg.log_records as u8,
         cfg.max_lines,
@@ -120,6 +120,7 @@ fn ini_summary(cfg: &Config) -> String {
         cfg.rewards,
         cfg.no_skill_requirement as u8,
         cfg.any_operator_count as u8,
+        cfg.material_reduction,
         cfg.dry_run as u8
     )
 }
@@ -196,6 +197,7 @@ pub fn start(module: crate::module::ScanImage) {
 
     let fn_slot = slot_of(&module, sites, gimmick::FACTION_NODE_TABLE, "loaded missions are not re-applied live");
     let ds_slot = slot_of(&module, sites, gimmick::DROPSET_TABLE, "loaded dropset rows are not re-applied live");
+    let item_slot = slot_of(&module, sites, gimmick::ITEM_TABLE, "material costs can only change on load");
     let skill_slot = slot_of(
         &module,
         sites,
@@ -230,7 +232,7 @@ pub fn start(module: crate::module::ScanImage) {
         );
     }
     let module = module.into_module();
-    watch(cfg, &ini_path, &module, Slots { fn_slot, ds_slot, skill_slot }, buff_slot, status_slot);
+    watch(cfg, &ini_path, &module, Slots { fn_slot, ds_slot, skill_slot, item_slot }, buff_slot, status_slot);
 }
 
 /// The slots the live passes read.
@@ -239,12 +241,14 @@ struct Slots {
     fn_slot: Option<usize>,
     ds_slot: Option<usize>,
     skill_slot: Option<usize>,
+    item_slot: Option<usize>,
 }
 
 /// None leaves the record and its expiry untouched, including during preview.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct LiveKey {
     missions: Option<Levers>,
+    materials: Option<u32>,
     rows: apply::RowFactors,
 }
 
@@ -253,6 +257,7 @@ fn live_key(cfg: &Config) -> LiveKey {
     let missions = (!cfg.dry_run).then(|| cfg.levers());
     LiveKey {
         missions,
+        materials: missions.map(|m| m.material_reduction),
         rows: apply::RowFactors {
             rewards: missions.map(|m| m.rewards),
             pouches: (!dry).then_some(drops.pouches),
@@ -264,8 +269,9 @@ fn live_key(cfg: &Config) -> LiveKey {
 impl LiveKey {
     /// Select only changed groups. Rewards belong exclusively to dropset rows.
     fn changes(self, old: Self) -> Self {
-        let mission_fields = |m: Levers| Levers { rewards: 1, ..m };
+        let mission_fields = |m: Levers| Levers { rewards: 1, material_reduction: 0, ..m };
         Self {
+            materials: self.materials.filter(|_| self.materials != old.materials),
             missions: self.missions.filter(|_| self.missions.map(mission_fields) != old.missions.map(mission_fields)),
             rows: apply::RowFactors {
                 rewards: self.rows.rewards.filter(|_| self.rows.rewards != old.rows.rewards),
@@ -279,6 +285,7 @@ impl LiveKey {
     /// latest values. Switching to preview cancels pending work for that group.
     fn pending(self, changed: Self, previous: Self) -> Self {
         Self {
+            materials: changed.materials.or(previous.materials.and(self.materials)),
             missions: changed.missions.or(previous.missions.and(self.missions)),
             rows: apply::RowFactors {
                 rewards: changed.rows.rewards.or(previous.rows.rewards.and(self.rows.rewards)),
@@ -290,10 +297,13 @@ impl LiveKey {
 }
 
 fn live_pass(slots: Slots, key: &LiveKey, why: &str) {
-    if let (Some(slot), Some(lev)) = (slots.fn_slot, key.missions) {
-        let o = apply::missions(slot, slots.skill_slot, &lev);
+    let costs = slots.item_slot.zip(key.materials);
+    if let Some(slot) = slots.fn_slot.filter(|_| key.missions.is_some() || costs.is_some()) {
+        let o = apply::missions(slot, slots.skill_slot, key.missions.as_ref(), costs);
         if o.records > 0 {
-            crate::log!("[live] missions ({why}; {}): {}", lev.summary(), o.summary());
+            let settings = key.missions.map(|lev| lev.summary())
+                .unwrap_or_else(|| format!("MaterialReduction={}", key.materials.unwrap_or_default()));
+            crate::log!("[live] missions ({why}; {settings}): {}", o.summary());
             if let Some(w) = o.warning() {
                 crate::log!("[live] WARN missions {w}");
             }
@@ -674,6 +684,7 @@ mod tests {
     fn slider_changes_select_only_affected_records_and_keep_pending_retries() {
         let base = LiveKey {
             missions: Some(Levers::VANILLA),
+            materials: Some(0),
             rows: apply::RowFactors { rewards: Some(1), pouches: Some(1), breakables: Some(1) },
         };
         let mut speed = base;
@@ -701,6 +712,24 @@ mod tests {
         assert_eq!(preview.pending(preview.changes(pouch), pouch.pending(third, pending)), third);
         assert_eq!(reward.changes(pouch).rows.pouches, Some(1));
         assert_eq!(pouch.changes(pouch), LiveKey::default());
+    }
+
+    #[test]
+    fn materials_only_schedule_costs_and_preview_cancels_both_passes() {
+        let mut cfg = Config::default();
+        let base = live_key(&cfg);
+        cfg.material_reduction = 50;
+        let half = live_key(&cfg);
+        let delta = half.changes(base);
+        assert_eq!(delta, LiveKey { materials: Some(50), ..LiveKey::default() });
+        cfg.dry_run = true;
+        let dry = live_key(&cfg);
+        assert_eq!(dry.pending(dry.changes(half), delta).materials, None);
+        cfg.dry_run = false;
+        cfg.enabled = false;
+        let off = live_key(&cfg);
+        assert_eq!(off.changes(half).materials, Some(0));
+        assert_eq!(off.pending(off.changes(half), delta).materials, Some(0));
     }
 
     #[test]
