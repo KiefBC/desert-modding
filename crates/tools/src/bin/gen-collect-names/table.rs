@@ -3,7 +3,7 @@
 //!
 //! **Per record** (`record_pays`): `desert_tools::outputs`, the tools' one port
 //! of `desert_core::gimmick::output_lists` and `block_ok` (both equality
-//! clauses included, and the walk `dmm-pack` writes the pack from), run over
+//! clauses included), run over
 //! one record's bytes as the archive header splits them. That is exactly what the plugin's
 //! record-loader hook sees and multiplies, so a record this walk finds nothing
 //! in is a record no multiplier reaches, and it is never a row. The loose

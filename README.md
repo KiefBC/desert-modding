@@ -45,9 +45,7 @@ They live in [`crates/desert-harvest/`](crates/desert-harvest),
 [`crates/desert-dispatch/`](crates/desert-dispatch), which are internal libraries now: they build no `.asi`, are never tagged and
 are never released on their own. Also here: [`crates/desert-core/`](crates/desert-core), the
 shared plumbing they all link (logging, safe memory reads, hooks, PE/pattern
-scanning), and [`desert-gatherer-dmm/`](desert-gatherer-dmm), the older
-offset-patch version of the gathering multiplier for people on Definitive Mod
-Manager without an ASI loader. Never mount it alongside the plugin.
+scanning).
 
 ## Install
 
@@ -55,9 +53,13 @@ Grab the zip from the latest release, or build it yourself, then copy
 `DesertTooling.asi` and `DesertTooling.ini` into the game's `bin64`.
 
 - **Desert Tooling**: [desert-tooling-v0.19.2](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.19.2)
-- **Desert Gatherer (DMM pack)**: [desert-gatherer-dmm-v1.12](https://github.com/KiefBC/desert-modding/releases/tag/desert-gatherer-dmm-v1.12)
 
 Older versions are on the [releases page](https://github.com/KiefBC/desert-modding/releases).
+
+**Moving from the retired Desert Gatherer pack?** Unmount the pack and
+disable Definitive Mod Manager's built-in gathering multiplier before using
+Desert Tooling. You can still install the plugin through DMM's ASI tab.
+Set your gathering rates in the plugin's Harvest menu.
 
 **Upgrading from 0.9 or earlier:** nothing to do. `[Looter]` and `[Gatherer]`
 became one `[Harvest]` section in 0.10.0, and your `DesertTooling.ini` is

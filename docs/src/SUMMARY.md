@@ -11,7 +11,6 @@
 - [After a game update](using/game-update.md)
 - [Player manual, full text](repo/desert-tooling/README.md)
 - [Changelog](repo/desert-tooling/CHANGELOG.md)
-- [The DMM pack](repo/desert-gatherer-dmm/README.md)
 
 # Developing
 

@@ -55,7 +55,7 @@ fixtures cannot reproduce. Capture several such checks in one session.
 | --- | --- | --- |
 | Build | `build [crate]` | Release build of the plugin, or one crate |
 | | `tools` | Build the host tools in `crates/tools/` (own workspace) |
-| | `dist [packages]` | Release zips and `SHA256SUMS` into `dist/` |
+| | `dist` | ASI release zip and `SHA256SUMS` into `dist/` |
 | | `install` | Copy `desert_tooling.dll` into `bin64` as `DesertTooling.asi`; refuses while the game runs, warns about pre-merge `.asi` files; `CD_BIN64` overrides the path |
 | | `clean` | Remove build output and `dist/` |
 | Test | `replay` | Isolated Windows pickup scenarios using the checked-in fixture |
@@ -77,7 +77,6 @@ fixtures cannot reproduce. Capture several such checks in one session.
 | | `log` | Follow `DesertTooling.log` |
 | | `yields` | Show the looter's learned yields cache |
 | | `extract-tables [--out DIR]` | Every static-info table out of the game's archives into `analysis/tables/` |
-| | `dmm-pack [--dry-run]` | Generate the DMM pack's 12 modules and `VERIFICATION.txt` from the archive table and `collect.rs` |
 | Misc | `logo` | Rasterise `assets/logo.svg` into the overlay's logo blob |
 | | `docs` | Build this book into `target/book` |
 | | `docs-serve` | Serve it on `127.0.0.1:3000` with live reload |
@@ -95,7 +94,7 @@ nix develop --command cargo test --target x86_64-unknown-linux-gnu -p desert-cor
 - **Shipped-ini tests**, `crates/desert-tooling/src/lib.rs`: every subsystem parses `DesertTooling.ini` back to its own defaults with no warning, every key of every section is present, and the sections are in menu order. They compare keys and defaults only, not comment or help text.
 - **Game tests**, `#[ignore]`d:
   - `crates/desert-harvest/tests/game_exe.rs` checks signature uniqueness, the actor manager, native event builders and agreement between the two scan methods.
-  - `crates/desert-core/tests/gimmick_real.rs` checks the full-bag stack ceilings, record loader, manager slots, catch site (and the actor register read off it), the shared accessor scan, `gimmick::multiply` doubling every `collect.rs` row against the archive table, the DMM pack oracle (every `*2X.json` edit equals what `gimmick::multiply` writes), output-block item ids, the `KeyOnly` record prefix (`the_table_body_is_key_only_with_one_header_per_record`), indirect-template tables, the accessor census with its slot vote, every named table's slot and loader.
+  - `crates/desert-core/tests/gimmick_real.rs` checks the full-bag stack ceilings, record loader, manager slots, catch site (and the actor register read off it), the shared accessor scan, `gimmick::multiply` doubling both quantities in every output block of each `collect.rs` record against the archive table, output-block item ids, the `KeyOnly` record prefix (`the_table_body_is_key_only_with_one_header_per_record`), indirect-template tables, the accessor census with its slot vote, every named table's slot and loader.
   - `crates/desert-core/tests/dispatch_walk_real.rs` (4): every `factionnode` and every `dropsetinfo` record of the extracted tables walks to exactly its last byte through `desert_core::dispatch_walk` (939 missions; 149 skill requirements over 13 keys; 693 with a minimum of one; 221 reward rows), the generated `dropset_table` matches the walks, and the raw "no skill" value is no `Skill` key. It is the oracle that keeps `desert_core::walk` in step with its offline twin, `crates/tools/src/gimmick_walk.rs`.
   - `crates/desert-dispatch/tests/banking_real.rs` (2): both `[banking]` gate signatures resolve exactly once to zero-initialised data, and both dispatch record loaders resolve with the 16-byte prologue the hooks check.
   - `crates/desert-dispatch/tests/patch_real.rs` (2): the load-time patch over every mission and every lever row of the archive tables changes exactly the bytes it says, to exactly the wanted values (939 + 149 + 246 mission edits; 103 lever rows and 221 reward rows).
@@ -109,7 +108,7 @@ nix develop --command cargo test --target x86_64-unknown-linux-gnu -p desert-cor
 
 `ci.yml` runs on pull requests, pushes to `main` and Mondays at 06:00 UTC. A Windows job runs the isolated pickup replay. The Linux job checks the tools, versions, Clippy, native tests, Windows compilation and DLL imports. Dependency auditing runs separately. The installed game and extracted tables are only needed locally.
 
-`release.yml` runs on a `desert-tooling-v*` or `desert-gatherer-dmm-v*` tag. It checks that the tagged commit is on `main` and the tag matches the source version, reruns `check-versions`, `clippy` and `test-native`, builds only the tagged package, verifies `SHA256SUMS`, publishes the GitHub release, then a second job uploads the same zip to Nexus Mods per `crates/tools/nexus-targets.json`. Launching the game with the build is a manual step before the tag; see [Versioning and releases](../repo/VERSIONING.md).
+`release.yml` runs on a `desert-tooling-v*` tag. It checks that the tagged commit is on `main` and the tag matches the source version, reruns `check-versions`, `clippy` and `test-native`, builds the ASI zip, verifies `SHA256SUMS`, publishes the GitHub release, then a second job uploads the same zip to Nexus Mods per `crates/tools/nexus-targets.json`. Launching the game with the build is a manual step before the tag; see [Versioning and releases](../repo/VERSIONING.md).
 
 ## After a game update
 
@@ -119,7 +118,7 @@ The full procedure, with what each tool prints, is [Re-targeting and analysis to
 2. For what moved: `just retarget triage` (what is left of each dead signature), then `calls`, `callers` and `prologue` on it, and `census` for the accessor template. Accept a new signature only at an exe-wide count of 1, and a stolen count only from `prologue --stolen K`.
 3. `just test-game` and `just tools-check-game`. A failure on a pinned address means re-pinning the test, not a broken plugin, when the plugin resolves at runtime.
 4. Launch once with normal settings and read the first log lines: from `[harvest]`, in this order, `[gimmick] record loader at`, `[gimmick] stream layout: ...`, `[hook] record loader ... -> stub`, `[catch] hook at`, `[sig] N found, 0 missing`, the four looter hook lines (`area_sweep`, `enqueue`, `[hunting] loot_grant`, `[itemlog] handler`); from `[dispatch]`, the two `[hook] <table> record loader ... -> stub` lines, the slot lines and `[banking]`, then `[hook] stat` and the census verdicts as records load. Any `idx N: stream cursor ...` line means that loader's records are being left vanilla. The full list is in [Re-targeting and analysis tools](retarget.md).
-5. Re-pin the walk calibration from the extracted table (`just extract-tables`; `crates/tools/src/bin/gen-collect-names/table.rs` `CALIBRATION`, `crates/tools/src/bin/items/checks.rs` `EXPECT_*`, `crates/tools/src/paths.rs` `CALIBRATED_BUILD`). Never override it. Then run `gen-collect-names` and diff `collect.rs`, then `just dmm-pack` and diff `desert-gatherer-dmm/`.
+5. Re-pin the walk calibration from the extracted table (`just extract-tables`; `crates/tools/src/bin/gen-collect-names/table.rs` `CALIBRATION`, `crates/tools/src/bin/items/checks.rs` `EXPECT_*`, `crates/tools/src/paths.rs` `CALIBRATED_BUILD`). Never override it. Then run `gen-collect-names` and diff `collect.rs`.
 6. Write `docs/findings/<date>-build-<id>-retarget.md` and the ledger rows.
 
 The worked examples are `docs/findings/2026-11-01-build-26345091-retarget.md` (the first with `retarget`, and a same-day hotfix that cost one report), `docs/findings/2026-11-29-build-26949954-retarget.md` (the largest change so far: lazy loading, new hooks) and `docs/findings/2026-09-24-build-25477059-retarget.md`.

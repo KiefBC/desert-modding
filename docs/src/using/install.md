@@ -45,6 +45,8 @@ Desert Looter, Desert Gatherer and Desert Overlay are this plugin.
 [tooling] REFUSING TO START: DesertLooter.asi still loaded in this process alongside DesertTooling.asi
 ```
 
-## Never mount the DMM pack alongside the plugin
+## Moving from the retired Desert Gatherer pack
 
-DMM's "The Desert Gatherer" module pack (the `desert-gatherer-dmm/` directory in this repository) and DMM's built-in gathering multiplier preset change the same minimum and maximum quantities on disk that the plugin multiplies. Mounted together they stack: a DMM 5X plus `Mining=2` gives 10x. Unmount both in DMM before using the plugin. The pack is the plugin's predecessor, not its companion.
+Unmount **The Desert Gatherer** in DMM and turn off DMM's built-in gathering multiplier. Either one can multiply yields twice. For example, a 5x rate on disk and `Mining=2` in the ASI give 10x.
+
+Install the ASI as described above and set your rates in the **Harvest** tab.

@@ -12,11 +12,11 @@ The plugin is one `DesertTooling.asi`, one `DesertTooling.ini` and one `DesertTo
 | Overlay | the in-game settings menu, `Insert` | `[Overlay]` | `[overlay]` |
 | Dispatch | faster dispatch missions, bigger mission rewards, a dump of both into the log, and a read-only buff/stat census (`[buffs]`) | `[Dispatch]` | `[dispatch]` |
 
-The workspace also holds `desert-core`, the shared plumbing every subsystem links (logging, safe memory reads, hooks, PE and pattern scanning), and `desert-gatherer-dmm/`, the older offset-patch version of the gathering multiplier for Definitive Mod Manager users without an ASI loader. Never mount that pack alongside the plugin.
+Every subsystem uses `desert-core` for logging, safe memory reads, hooks and pattern scanning.
 
 ## How this book is organised
 
-- **Using the mod**: short pages for players (install, menu and keys, settings, the log, game updates), then the full player manual, the changelog and the DMM pack's README, included verbatim from the repository.
+- **Using the mod** covers installation, the menu, keys, settings, logs and game updates. It includes the full player manual and changelog.
 - **Developing**: how the workspace is built, tested and laid out, and how each subsystem works, plus the tracked developer documents (tools, versioning, design notes, the hudhook fork) included verbatim.
 - **Reverse-engineering record (local only)**: the private RE record in `docs/`, mounted as it is. Those files are gitignored and exist only in the maintainer's checkout. On a fresh clone the book still builds, and those pages show an unresolved include instead of content.
 
@@ -24,4 +24,4 @@ Pages marked "Included verbatim" are the repository files themselves; edit the o
 
 ## Where versions live
 
-This book's own pages name no version numbers. The current versions of every crate and of the DMM pack are in the table at the top of [Versioning and releases](repo/VERSIONING.md), and the first line the plugin writes to `DesertTooling.log` names the plugin's version and each subsystem's.
+See [Versioning and releases](repo/VERSIONING.md) for the crate versions. The first line of `DesertTooling.log` identifies the installed plugin and subsystem versions.

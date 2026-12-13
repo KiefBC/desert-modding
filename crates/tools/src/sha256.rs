@@ -1,21 +1,8 @@
-//! SHA-256, for the three tools that publish a digest: `dist` (the release
-//! checksums), `retarget` (the exe a report was made from) and `dmm-pack` (the
-//! table a pack was built from, and the simulated result of every module, in
-//! `VERIFICATION.txt`).
+//! SHA-256 for release archive checksums and the executable in retarget reports.
 //!
-//! It lived in `src/bin/dist/` while `dist` was its only user; the second
-//! user is what moved it into the library, as `lib.rs` says it should.
-//!
-//! The shell version of `dist` piped the zips through `sha256sum`, which is
-//! one more thing that has to be on PATH for a release to build, and the
-//! Python `rebase.py` used `hashlib`. There is no hash crate
-//! in `crates/tools/Cargo.toml` and this is why: FIPS 180-4 is sixty lines, it never
-//! changes, and the alternative is a dependency (plus its transitive tree) in
-//! the supply chain of the artefacts people download. The tests below check it
-//! against the published FIPS vectors, and `tests/dist.rs` checks a real zip's
-//! digest against coreutils' `sha256sum`, so "I wrote my own crypto" here means
-//! "I wrote the one function every implementation agrees byte for byte on, and
-//! proved it agrees".
+//! Implementing FIPS 180-4 here keeps an extra dependency and its transitive
+//! dependencies out of the release tools. The unit tests check published
+//! FIPS vectors. `tests/dist.rs` checks a release zip against `sha256sum`.
 
 /// The 64 round constants: the fractional parts of the cube roots of the first
 /// 64 primes (FIPS 180-4 section 4.2.2).
@@ -178,9 +165,7 @@ pub fn hex(digest: &[u8; 32]) -> String {
     s
 }
 
-/// One-shot lowercase hex digest of a buffer already in memory, which is what
-/// `retarget` has (the whole exe, read once) and what `dmm-pack` has (the
-/// whole table body, and each simulated patch of it).
+/// Lowercase hex digest of an archive or executable already in memory.
 pub fn hex_digest(data: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(data);

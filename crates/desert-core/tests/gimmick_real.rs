@@ -1,9 +1,9 @@
 //! Runs only on request:
 //! `cargo test --release --target x86_64-unknown-linux-gnu -p desert-core -- --ignored --nocapture`
 //!
-//! Needs the Steam install at the path below, and for the four table tests
+//! Needs the Steam install at the path below, and for the table tests
 //! the game's own `gimmickinfo` table as `just extract-tables` writes it into
-//! `analysis/tables/` (or `CD_TABLES`). When the table is absent those four
+//! `analysis/tables/` (or `CD_TABLES`). When the table is absent those tests
 //! print a skip notice and pass without proving anything, rather than failing
 //! for a file nobody deleted. Every other test here needs only the exe.
 //! Same shape as `crates/desert-harvest/tests/game_exe.rs`: these are the tests to run
@@ -219,13 +219,6 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02X} ")).collect::<String>().trim_end().to_string()
 }
 
-// ---------------------------------------------------------------------------
-// The archive table: records, output blocks and `multiply`
-// ---------------------------------------------------------------------------
-
-/// A record is identified by its key and its name.
-type Record = (u32, String);
-
 /// One shared scan answers exactly what a scan per call answers, on the real
 /// exe.
 ///
@@ -347,172 +340,31 @@ fn multiply_doubles_every_collect_record_from_the_archive_table() {
         }
         let edits = gimmick::multiply(rec, 2);
         assert!(!edits.is_empty(), "{name} ({family:?}): multiply finds nothing to edit");
-        let fields = block_scalar_offsets(rec);
+        let mut fields = block_scalar_offsets(rec);
         for e in &edits {
-            assert!(fields.contains(&e.offset), "{name}: edit at +{} is not a block's min or max", e.offset);
+            assert!(fields.remove(&e.offset), "{name}: invalid or duplicate scalar at +{}", e.offset);
             let vanilla = u64::from_le_bytes(rec[e.offset..e.offset + 8].try_into().unwrap());
             assert_eq!(e.old, vanilla, "{name}: +{} old", e.offset);
             assert_eq!(e.new, 2 * e.old, "{name}: +{} new", e.offset);
         }
-        assert_eq!(edits.len() % 2, 0, "{name}: min and max in pairs");
+        // Every scalar belongs to exactly one min/max pair. Check the pair
+        // against the archive's enchant-level marker independently of the parser.
+        let (pairs, remainder) = edits.as_chunks::<2>();
+        assert!(remainder.is_empty(), "{name}: incomplete pair");
+        for [min, max] in pairs {
+            assert_eq!(max.offset, min.offset + 8, "{name}: max must follow min");
+            assert_eq!(rec.get(max.offset + 8..max.offset + 10), Some(&[0xff, 0xff][..]), "{name}");
+        }
         records += 1;
-        blocks += edits.len() / 2;
+        blocks += pairs.len();
         scalars += edits.len();
-        most = most.max(edits.len() / 2);
+        most = most.max(pairs.len());
     }
     println!("{records} records, {blocks} blocks, {scalars} scalars doubled; at most {most} blocks in one record");
     // Build 27311695, including three Freshwater Clam and three Tumbleweed variants.
     assert_eq!((records, blocks, scalars), (300, 612, 1224));
     // `desert_harvest::gatherer::remember` keeps at most 8 blocks a record.
     assert!(most <= 8, "a row has {most} blocks");
-}
-
-// ---------------------------------------------------------------------------
-// The DMM pack against `multiply`
-// ---------------------------------------------------------------------------
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../desert-gatherer-dmm");
-
-/// Minimal JSON field reader: no serde, no new dependencies. The pack files are
-/// machine-written by `dmm-pack` (`crates/tools/src/bin/dmm-pack.rs`), so every
-/// change object has its fields in the same order (`offset`, `record_key`,
-/// `record_rel_offset`, `record_name`, `label`, `original`, `patched`)
-/// and plain string searching is enough.
-fn number_after(text: &str, key: &str, from: usize) -> Option<(u64, usize)> {
-    let at = text.get(from..)?.find(key)? + from + key.len();
-    let rest = text.get(at..)?;
-    let digits: String = rest.trim_start().chars().take_while(char::is_ascii_digit).collect();
-    if digits.is_empty() {
-        return None;
-    }
-    Some((digits.parse().ok()?, at))
-}
-
-fn string_after(text: &str, key: &str, from: usize) -> Option<(String, usize)> {
-    let at = text.get(from..)?.find(key)? + from + key.len();
-    let rest = text.get(at..)?;
-    let open = rest.find('"')? + 1;
-    let close = rest.get(open..)?.find('"')? + open;
-    Some((rest.get(open..close)?.to_string(), at + close))
-}
-
-/// A `u64` written as 16 little-endian hex digits, the pack's `original` and
-/// `patched`.
-fn le_hex(s: &str) -> Option<u64> {
-    if s.len() != 16 {
-        return None;
-    }
-    let mut b = [0u8; 8];
-    for (i, byte) in b.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
-    }
-    Some(u64::from_le_bytes(b))
-}
-
-/// One pack family: `(key, name) -> record-relative offset -> (old, new)`.
-type PackFamily = BTreeMap<Record, BTreeMap<usize, (u64, u64)>>;
-
-/// Every change of one module, by record. `None` if a change object does not
-/// have its fields in the documented order, or a value does not parse.
-///
-/// `record_rel_offset`, not `offset`: it counts from the record's `u32` key,
-/// which `multiply`'s own `Edit::offset` reaches by adding the key's position in
-/// the record, so the two sets compare without trusting any absolute address.
-fn read_pack_family(text: &str) -> Option<PackFamily> {
-    let mut out: PackFamily = BTreeMap::new();
-    let mut cur = 0usize;
-    while let Some((_, at)) = number_after(text, "\"offset\":", cur) {
-        let (key, at) = number_after(text, "\"record_key\":", at)?;
-        let (rel, at) = number_after(text, "\"record_rel_offset\":", at)?;
-        let (entry, at) = string_after(text, "\"record_name\":", at)?;
-        let (old, at) = string_after(text, "\"original\":", at)?;
-        let (new, at) = string_after(text, "\"patched\":", at)?;
-        let prev = out.entry((u32::try_from(key).ok()?, entry)).or_default().insert(rel as usize, (le_hex(&old)?, le_hex(&new)?));
-        if prev.is_some() {
-            return None;
-        }
-        cur = at;
-    }
-    Some(out)
-}
-
-/// The DMM pack is exactly what `gimmick::multiply` does, record by record, on
-/// the game's own table.
-///
-/// For every change in `desert-gatherer-dmm/* - 2X.json`, the record named by
-/// `record_key` and `record_name` is cut out of the body by the archive's offsets
-/// table, `multiply(rec, 2)` is run over it, and the two must agree exactly:
-/// the same record-relative offsets (no edit missing, none extra) with the same
-/// old and new values. That is the property the pack exists to have - a DMM user
-/// and a plugin user get the same nodes, the same blocks and the same numbers -
-/// and the check `dmm-pack` cannot make about itself, because it walks the
-/// blocks with the tools' port of the detector and this runs the plugin's.
-///
-/// Before regenerating after a game update this says whether the block format
-/// still holds on the new build; after it, that the regenerated pack and the
-/// plugin agree. Same fixture and skip contract as the multiply check above.
-#[test]
-#[ignore]
-fn multiply_reproduces_the_dmm_pack_edits() {
-    let (Ok(table), Ok(header)) = (std::fs::read(table_path()), std::fs::read(header_path())) else {
-        skipped("THE DMM PACK ORACLE");
-        return;
-    };
-    println!("table: {} ({} bytes)", table_path().display(), table.len());
-    let ranges = record_ranges(&header, table.len()).expect("the header splits the body");
-    let shape = gimmick::detect_header_shape(&table).expect("the first record has one header shape");
-
-    // A repo file, generated by `dmm-pack`. If it cannot be read or does not
-    // parse, the pack is broken: a real failure, not a missing-fixture skip.
-    let mut names: Vec<String> = std::fs::read_dir(PACK)
-        .expect("desert-gatherer-dmm present")
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(" - 2X.json"))
-        .collect();
-    names.sort();
-    assert_eq!(names.len(), 4, "expected four 2X modules, got {names:?}");
-
-    let (mut records, mut blocks, mut scalars) = (0usize, 0usize, 0usize);
-    let mut seen: BTreeSet<u32> = BTreeSet::new();
-    for n in &names {
-        let text = std::fs::read_to_string(format!("{PACK}/{n}")).expect("pack json readable");
-        let family = read_pack_family(&text).unwrap_or_else(|| panic!("{n}: change fields not in the documented order"));
-        let mut offsets = 0usize;
-        for ((key, name), pack) in &family {
-            assert!(seen.insert(*key), "{n}: record {key} is in two modules");
-            let span = ranges.get(key).unwrap_or_else(|| panic!("{n}: {name} ({key}) is not in the table"));
-            let rec = &table[span.start..span.end];
-            let h = gimmick::parse_header_as(rec, shape).unwrap_or_else(|| panic!("{n}: {name}: no header"));
-            assert_eq!((h.key, span.name.as_str()), (*key, name.as_str()), "{n}: the pack names the record at its key");
-            // Where the `u32` key sits in the record: first on `KeyFirst` and
-            // `KeyOnly`, after the length-prefixed name on `NameFirst`.
-            let key_off = match shape {
-                gimmick::HeaderShape::KeyFirst | gimmick::HeaderShape::KeyOnly => 0,
-                gimmick::HeaderShape::NameFirst => 4 + h.name.len(),
-            };
-            let got: BTreeMap<usize, (u64, u64)> = gimmick::multiply(rec, 2)
-                .iter()
-                .map(|e| (e.offset - key_off, (e.old, e.new)))
-                .collect();
-            if got != *pack {
-                let (g, p): (BTreeSet<_>, BTreeSet<_>) = (got.iter().collect(), pack.iter().collect());
-                panic!(
-                    "{n}: record {key} {name:?}: the pack has {:?} that multiply does not, multiply has {:?} that the pack does not",
-                    p.difference(&g).collect::<Vec<_>>(),
-                    g.difference(&p).collect::<Vec<_>>()
-                );
-            }
-            offsets += pack.len();
-        }
-        println!("{n:<22} {:>3} records, {:>4} blocks, {:>4} u64 offsets: exact match", family.len(), offsets / 2, offsets);
-        records += family.len();
-        scalars += offsets;
-        blocks += offsets / 2;
-    }
-    println!("total: {records} records, {blocks} blocks, {scalars} u64 offsets");
-    // Pack 1.12 covers every row except the plugin's three Money records.
-    assert_eq!((records, blocks, scalars), (297, 609, 1218));
 }
 
 /// Where the item id is, against the table itself.

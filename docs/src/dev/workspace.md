@@ -10,14 +10,13 @@ desert-mods/
   crates/
     desert-core  desert-harvest  desert-dispatch  desert-overlay  desert-tooling
     tools               its own cargo workspace, excluded from the root one
-  desert-gatherer-dmm/  the DMM pack (data, not a crate)
   docs/                 the mdBook (tracked) and the RE record (gitignored)
   vendor/hudhook/       the patched hudhook fork
   assets/  .github/
   analysis/  evidence/  dist/  target/    gitignored
 ```
 
-Every Cargo crate lives under `crates/`, the usual Rust layout, so the root holds only what spans the workspace: the manifest, the `justfile`, `docs/`, the DMM pack and `vendor/`. Crate names in `-p` flags and release tags such as `desert-tooling-v0.10.0` are not paths and did not change when the crates moved on 2026-11-01.
+Every Cargo crate lives under `crates/`, the usual Rust layout, so the root holds only what spans the workspace: the manifest, the `justfile`, `docs/` and `vendor/`. Crate names in `-p` flags and release tags such as `desert-tooling-v0.10.0` are not paths and did not change when the crates moved on 2026-11-01.
 
 ## Crates
 
@@ -28,7 +27,6 @@ Every Cargo crate lives under `crates/`, the usual Rust layout, so the root hold
 | `desert-harvest` | rlib | nothing, linked in | `start()`, never returns. Two halves as modules, `looter` (auto-loot) and `gatherer` (yield multipliers) |
 | `desert-overlay` | rlib | nothing, linked in | `start(hmodule, sections)`, returns once its hooks are applied |
 | `desert-dispatch` | rlib | nothing, linked in | `start()` |
-| `desert-gatherer-dmm/` | data, not a crate | the DMM offset-patch pack | none |
 
 `crates/tools/` is a separate cargo workspace of host binaries, excluded from this one (`exclude = ["crates/tools"]`), because everything here cross-compiles to Windows and the tools do not.
 

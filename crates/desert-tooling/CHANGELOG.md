@@ -13,6 +13,9 @@ still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
 Steam build **27311695**, desert-core 0.16.2 and desert-harvest 0.12.2.
 
+- Retired the standalone Desert Gatherer pack. Unmount it and disable
+  DMM's built-in gathering multiplier before using Desert Tooling. DMM's
+  ASI tab still works for installing the plugin.
 - Added all three Tumbleweed variants to Foraging. Enable **Auto gather**
   and **Foraging** for automatic pickup. The Foraging multiplier controls
   the yield. Full-bag checks respect the 50-item stack limit.

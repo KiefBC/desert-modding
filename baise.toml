@@ -27,5 +27,4 @@ note = "Confirmed in game on Steam build 27311695."   # optional one-liner next 
 # GitHub release whose tag starts with `tag`, so tagging a release updates the card on its own.
 releases = [
   { name = "Desert Tooling",  tag = "desert-tooling-v" },
-  { name = "Desert Gatherer", tag = "desert-gatherer-dmm-v" },
 ]

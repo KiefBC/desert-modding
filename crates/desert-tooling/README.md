@@ -107,10 +107,8 @@ directory, so drop the release zip onto DMM's window, or extract it and put the
 folder under `<DMM>\mods\_asi\`. DMM copies `DesertTooling.asi` and the `.ini`
 beside it into the game's `bin64` itself, and it installs Ultimate ASI Loader as
 `winmm.dll` for you, so there is nothing to set up beforehand. Enable the mod in
-DMM's ASI tab; the same tab turns it off again. Read
-[Conflicts with DMM](#conflicts-with-dmm-important) first: DMM's own gathering
-multiplier and the "The Desert Gatherer" module pack change the same numbers,
-and must stay unmounted.
+DMM's ASI tab. Before enabling it, check for
+[conflicting gathering multipliers](#conflicts-with-dmm-important).
 
 ### About DMM's security scan
 
@@ -386,15 +384,13 @@ animation. The total across them is the multiplied amount.
 
 ## Conflicts with DMM (important)
 
-DMM's **"The Desert Gatherer" module pack** and DMM's **built-in gathering
-multiplier preset** change the same minimum/maximum quantities, on disk.
+The standalone **The Desert Gatherer** module pack is retired. Unmount it
+and turn off DMM's **built-in gathering multiplier** before using the ASI.
+Both change gathering quantities on disk. The plugin multiplies those
+quantities again, so a DMM rate of 5x combined with `Mining=2` gives 10x.
 
-If either is mounted while this `.asi` is installed, the two stack: a mounted
-DMM 5X plus `Mining=2` here gives 10x. **Unmount both in DMM before using this
-plugin.** The `desert-gatherer-dmm/` directory in this repository is that pack,
-for players who use DMM without an ASI loader; it is generated from the same
-records this plugin multiplies (all but the three Money records), so every one
-of them stacks.
+You can keep using DMM's ASI tab. Set the rates you want in the plugin's
+Harvest menu or the `[Harvest]` section of `DesertTooling.ini`.
 
 ## Settings (`DesertTooling.ini`)
 

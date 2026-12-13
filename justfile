@@ -177,16 +177,10 @@ extract-tables *args: tools
 evidence *flags: tools
     {{tools_bin}}/evidence {{flags}}
 
-# Build the release zip into dist/ (the plugin and SHA256SUMS).
-#
-# The {{nix}} prefix is still needed here, unlike the other tool recipes: `dist`
-# itself spawns `cargo build --release` for the Windows target, which needs the
-# mingw linker from the dev shell. The tool no longer shells out to zip, unzip
-# or sha256sum - cargo is the only external program it runs.
-
-# `just dist desert-tooling` builds only that package, as a release tag does.
-dist *packages: tools
-    {{nix}} {{tools_bin}}/dist {{packages}}
+# dist runs Cargo for Windows, so it still needs the dev shell's mingw linker.
+# Build the ASI release zip and SHA256SUMS. The plugin name is optional.
+dist package="desert-tooling": tools
+    {{nix}} {{tools_bin}}/dist {{quote(package)}}
 
 # Copy the built plugin into the game's bin64 as DesertTooling.asi. Refuses while the game runs.
 install: build
@@ -221,16 +215,6 @@ clean:
     {{nix}} cargo clean --manifest-path crates/tools/Cargo.toml
     rm -rf dist
 
-# --- DMM pack (desert-gatherer-dmm/) --------------------------------------
-# Not part of build/test/ci: it regenerates the pack's twelve modules and
-# VERIFICATION.txt, which only needs doing after a game update or a change to
-# collect.rs. Run `just test-game` first: its pack oracle,
-# `multiply_reproduces_the_dmm_pack_edits`, confirms the output-block walk
-# still matches this build. The table comes out of the game's archives
-# (`--tables DIR` reads extracted copies instead), the build id from the Steam
-# appmanifest (CD_APPMANIFEST, or `--build ID`). Flags pass through, and
-# `[positional-arguments]` keeps a path with spaces in it one argument.
-
 # Regenerate crates/desert-core/src/species_table.rs (every creature species by
 # how it is caught) from the game's characterinfo, interactioninfo and tribeinfo.
 # `--tables DIR` reads extracted copies instead of the archives.
@@ -263,8 +247,3 @@ gen-dropsets *args: tools
 [positional-arguments]
 gen-quest-items *args: tools
     {{tools_bin}}/gen-quest-items "$@"
-
-# Regenerate desert-gatherer-dmm/ from the game's gimmickinfo and collect.rs. `--dry-run` writes nothing.
-[positional-arguments]
-dmm-pack *args: tools
-    {{tools_bin}}/dmm-pack "$@"

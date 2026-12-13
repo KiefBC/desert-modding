@@ -11,13 +11,8 @@ Two kinds of thing live here, and the difference matters:
   out how the game behaves. Nothing calls them, and nothing will tell you if
   they rot.
 
-These were thirteen Python and bash scripts until the port. They are thirteen
-Rust binaries now, in one package (`desert-tools`), and the `.py`/`.sh`
-originals are gone. A fourteenth, `dmm-rebase`, replaced the last Python in
-the repo, the DMM pack's own `rebase.py`; `dmm-pack` (2026-11-02) replaced it
-in turn, generating the pack from the game's own table instead of rebasing the
-published one. `retarget` (2026-11-01) replaced Ghidra in the re-target
-procedure. What that bought, in the order it matters:
+The Rust binaries live in one package (`desert-tools`). Moving the original
+Python and shell scripts into this package had several benefits.
 
 * **The dev shell is needed for far less.** No tool shells out to `objdump`,
   `zip`, `unzip`, `sha256sum` or `python3` any more. The only external program
@@ -80,9 +75,9 @@ read the game's data archives and split a static-info table into records; see
 `staticinfo::Table::rows` is how the generators get records with their names.
 `outputs` (2026-11-02) is the tools' one port of the plugin's
 output-block walk (`desert_core::gimmick::{block_ok, output_lists}`, plus the
-loose detector), shared by `gen-collect-names`, `items` and `dmm-pack`, and
-`collect_rows` the one reader of `collect.rs`'s `COLLECT_RECORDS` rows, shared
-by the same three. Anything only one binary needs stays in that binary.
+loose detector). `gen-collect-names` and `items` share this code and
+`collect_rows`, which reads `collect.rs`'s `COLLECT_RECORDS` rows.
+Anything only one binary needs stays in that binary.
 
 ## Its own cargo workspace, and the config trap
 
@@ -90,7 +85,7 @@ by the same three. Anything only one binary needs stays in that binary.
 `exclude = ["tools"]` in the root `Cargo.toml`. The root pins
 `build.target = x86_64-pc-windows-gnu` because everything it builds is a
 Windows plugin. Nothing here is: these are host binaries that read the game
-exe, rewrite docs and build the release zips.
+exe, rewrite docs and build the release zip.
 
 **Cargo discovers `.cargo/config.toml` by walking up from the current
 directory, not from `--manifest-path`.** That is the trap, and it has two
@@ -131,11 +126,10 @@ the shell version was deleted: identical, 10 entries.
 ### `dist` (`just dist`, and the release workflow)
 Builds the release zip into `dist/`, plus `SHA256SUMS`. There is one package:
 `DesertTooling-{version}.zip` (the one `.asi`, its `.ini`, README, CHANGELOG
-and LICENSE). The DMM pack that used to be a second package was retired on
-2026-11-02.
+and LICENSE).
 
-**It starts by deleting `dist/`.** Do not run it expecting the previous build
-to survive.
+`dist` validates the package name and builds the plugin before clearing
+`dist/`. Copy any previous build you want to keep elsewhere first.
 
 Archives are reproducible: fixed entry order, a fixed mode, no per-file extra
 fields, and a fixed stamp from `DIST_EPOCH` rather than `SOURCE_DATE_EPOCH`
@@ -183,48 +177,6 @@ It also **checks** one thing it cannot write: that each shipping crate's
 exit 0 on a bump whose entry nobody has written yet. Without it, a missing entry
 goes unnoticed until the release workflow builds the notes - which is after the
 tag has been pushed, and a tag is the release.
-
-### `dmm-pack` (`just dmm-pack`)
-Generates the DMM pack's twelve module files and
-`desert-gatherer-dmm/VERIFICATION.txt` from two inputs: the game's own
-`gimmickinfo` table, out of its archives (`--tables DIR` reads extracted copies
-instead), and the `Foraging`, `Logging`, `Mining` and `Ore` rows of
-`crates/desert-core/src/collect.rs` (`--collect FILE`). Run it after a game
-update or a change to `collect.rs`, once `just test-game`'s pack oracle
-(`multiply_reproduces_the_dmm_pack_edits`) has passed;
-`desert-gatherer-dmm/README.md` has the whole procedure. Not part of `just ci`:
-it only has work to do when the game or the rows change.
-
-```
-just dmm-pack                          archive table, appmanifest build, the real pack
-just dmm-pack --tables analysis/tables extracted copies instead of the archives
-just dmm-pack --build ID --version X.Y override the build id and the stamped version
-just dmm-pack --pack-dir DIR           write somewhere else (the tests do)
-just dmm-pack --dry-run                build, verify and print the report, write nothing
-```
-
-The build id comes from the Steam appmanifest (`CD_APPMANIFEST`); with neither
-a `--build` nor a manifest it refuses rather than stamp the pack with a guess.
-The version defaults to the one in `dmm_pack.json`, which it only reads. The
-first line it prints is the table's size, SHA-256 and the build, then one line
-per category with its coverage against the published pack's.
-
-Each row's record is found by key in the table's own header, its name (the
-header file's on 26949954, the record's own before) must be the row's, and its
-blocks are exactly what `desert_tools::outputs` finds with the shipped
-detector, the plugin's walk. A row with no block is an error. Each block gives
-a minimum and a maximum change past the block's inline conditions (`+33` and
-`+41` on a block with none; `+42`/`+50` through 26636972) at `original *
-rate`, rates 2, 5 and 10; changes are in offset
-order, the label's `output G.B` is list `G` of the record and block `B` of the
-list, and the files are written in the pack's exact shape and CRLF, so a
-regeneration that changed nothing diffs as nothing (the `#[ignore]`d
-`regenerating_reproduces_the_committed_pack_byte_for_byte` holds it to that).
-
-**All or nothing.** Every module is built, and the whole report, before
-anything is written; then every file goes to a temporary sibling and is renamed
-into place. An overlap between two categories' offsets is a failure, since
-mixing one rate per category is only safe while they are disjoint.
 
 ### `nexus-target` + `nexus-targets.json` (release workflow only)
 Maps a tag to the Nexus Mods file it updates, and emits `key=value` lines for

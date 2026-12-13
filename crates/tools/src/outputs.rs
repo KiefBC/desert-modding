@@ -4,12 +4,9 @@
 //! A port of `desert_core::gimmick::{block_ok, output_lists}`, both equality
 //! clauses included, plus the loose variant (the pad clause dropped) that
 //! `items --loose` and `gen-collect-names` use to say what the plugin cannot
-//! see. `crates/tools/` does not depend on `desert-core`, deliberately, so this
-//! is the one copy the tools share: `gen-collect-names` decides which records
-//! are rows with it, `items` walks the whole body with it, and `dmm-pack`
-//! writes the pack's edits from it. Keep it in step with
-//! `crates/desert-core/src/gimmick.rs`; `just test-game`'s pack oracle
-//! (`multiply_reproduces_the_dmm_pack_edits`) is what fails when the two part.
+//! see. The tools share this implementation independently of `desert-core`.
+//! Keep it in step with `crates/desert-core/src/gimmick.rs`. The archive
+//! tests check the plugin's edits against the game's original quantities.
 //!
 //! ```text
 //! list    u32 count (1..=64), then count x block

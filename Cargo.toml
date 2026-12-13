@@ -19,8 +19,6 @@
 #                   the host exe, opens the one DesertTooling.log, seeds the one
 #                   DesertTooling.ini from all three schemas, and starts one
 #                   thread per subsystem.
-#
-# desert-gatherer-dmm/ is the DMM data mod (JSON offset patches), not a crate.
 
 [workspace]
 resolver = "2"

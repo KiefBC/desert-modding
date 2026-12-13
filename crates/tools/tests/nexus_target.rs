@@ -22,11 +22,11 @@ const TARGETS: &str = r#"{
       "update_mod_version": true,
       "changelog": true
     },
-    "desert-gatherer-dmm": {
+    "example-addon": {
       "game_scoped_id": "3369",
       "file_id": "7924209",
-      "zip": "DesertGatherer-DMM-{version}.zip",
-      "display_name": "Desert Gatherer (DMM)",
+      "zip": "ExampleAddon-{version}.zip",
+      "display_name": "Example Addon",
       "category": "main",
       "update_mod_version": false,
       "changelog": true
@@ -80,26 +80,23 @@ fn every_key_the_workflow_reads_is_emitted_in_order() {
 }
 
 #[test]
-fn the_pack_gets_its_own_file_and_does_not_own_the_pages_version() {
+fn repository_only_publishes_the_asi() {
+    let config = include_str!("../nexus-targets.json");
     let dir = tempfile::tempdir().unwrap();
-    fixture(dir.path(), TARGETS);
-    let out = run(dir.path(), "desert-gatherer-dmm-v1.1");
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    // Longest prefix wins, or this would be the gatherer's tag with a version
-    // of "dmm-v1.1". And the pack's x.y number must not drag the page's
-    // version backwards, so update_mod_version is false while changelog - which
-    // is additive and keyed by version string - stays true.
-    assert!(stdout(&out).contains("zip=DesertGatherer-DMM-1.1.zip\n"));
-    assert!(stdout(&out).contains("update_mod_version=false\n"));
-    assert!(stdout(&out).contains("changelog=true\n"));
-    assert!(stdout(&out).contains("file_id=7924209\n"));
+    fixture(dir.path(), config);
+    let plugin = run(dir.path(), "desert-tooling-v0.19.2");
+    assert!(plugin.status.success(), "{}", stderr(&plugin));
+    assert!(stdout(&plugin).contains("zip=DesertTooling-0.19.2.zip\n"));
+    let retired = run(dir.path(), "desert-gatherer-dmm-v1.8");
+    assert!(!retired.status.success());
+    assert!(stdout(&retired).is_empty());
 }
 
 #[test]
 fn an_empty_file_id_is_the_documented_opt_out_and_not_a_failure() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path(), &TARGETS.replace("\"7924209\"", "\"\""));
-    let out = run(dir.path(), "desert-gatherer-dmm-v1.1");
+    let out = run(dir.path(), "example-addon-v1.1");
     // The tag still cut a GitHub release; this is how a package opts out of
     // Nexus entirely, so it exits 0 and the upload steps skip.
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -108,7 +105,7 @@ fn an_empty_file_id_is_the_documented_opt_out_and_not_a_failure() {
     // workflow command has to reach the log to be seen.
     assert_eq!(
         stderr(&out),
-        "::notice::desert-gatherer-dmm has no Nexus target in nexus-targets.json, \
+        "::notice::example-addon has no Nexus target in nexus-targets.json, \
          so nothing was published to Nexus.\n"
     );
 }
@@ -123,7 +120,7 @@ fn two_claimants_for_the_pages_version_field_are_refused() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         stderr(&out),
-        "nexus-target: 2 targets set update_mod_version (desert-tooling, desert-gatherer-dmm); \
+        "nexus-target: 2 targets set update_mod_version (desert-tooling, example-addon); \
          at most one may.\n"
     );
 }
