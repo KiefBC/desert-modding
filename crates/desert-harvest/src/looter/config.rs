@@ -30,6 +30,7 @@ pub const SURVEY_LINES_RANGE: (u32, u32) = (16, 2_000);
 /// floor is 1 rather than 0 for the same reason it is there - a 0 would zero
 /// out a carcass rather than leave it alone.
 pub const HUNTING_RANGE: (u32, u32) = (1, 100);
+pub const GROUND_RANGE: (u32, u32) = (1, 100);
 /// `LootLogMinTier`'s range: `0` is the vanilla item log, `1..=5` a minimum
 /// `ItemInfo` tier, `6` above every tier (no line but money and quest items,
 /// if those are on).
@@ -137,10 +138,7 @@ pub struct Config {
     pub gather_friendly_bodies: bool,
     /// Yield multiplier for looted carcasses, `1..=100`, `1` = vanilla.
     ///
-    /// The one lever in this section that changes an *amount* rather than what
-    /// the looter aims at, and it lives in this half rather than the yield
-    /// half because what it multiplies is a corpse being looted, not a node
-    /// being gathered. It is also not a gather family and could not be one: carcass
+    /// This changes the amount at grant time. Carcass
     /// loot is not in `gimmickinfo`, so there is no record for the gatherer's
     /// table edit to reach (`docs/findings/2026-09-15-hunting-multiplier.md`).
     ///
@@ -155,6 +153,8 @@ pub struct Config {
     /// Default 1 for the `GatherMoney` reason: this changes how much the player
     /// gets rather than saving them trips, which is theirs to decide.
     pub hunting: u32,
+    /// Fresh loose consumables and materials, independent of auto-loot.
+    pub ground_items: u32,
     /// The HUD side item log's minimum item tier, `0..=6`; `0` = every line
     /// (vanilla), `6` = none. `crate::looter::itemlog` hooks the handler that
     /// builds each "Item xN" line and drops the ones below this; see
@@ -208,6 +208,7 @@ impl Default for Config {
             gather_bodies: false,
             gather_friendly_bodies: false,
             hunting: 1,
+            ground_items: 1,
             loot_log_min_tier: 0,
             loot_log_money: true,
             loot_log_quest: true,
@@ -415,6 +416,20 @@ pub(crate) fn fields() -> Vec<Field> {
             Kind::Bool { default: d.gather_gear },
             "1 = dropped weapons and armour (item_basic_equip_*) are picked up too. Each one costs a bag slot.",
         )),
+        f(
+            "GroundItems",
+            "Ground item yield",
+            Kind::Int {
+                default: i64::from(d.ground_items),
+                min: i64::from(GROUND_RANGE.0),
+                max: i64::from(GROUND_RANGE.1),
+                step: 1,
+                slider: true,
+                format: Some("%dx".to_string()),
+            },
+            "Loose food, herbs and materials picked up by hand or automatically. Capped at one \
+             normal stack. Skips gear, money, quest items and items with an inventory ID.",
+        ),
         under(
             "Creatures:",
             f(
@@ -684,6 +699,13 @@ impl Config {
             "gathercarcass" => self.gather_carcass = ini::parse_bool(v),
             "gatherbodies" => self.gather_bodies = ini::parse_bool(v),
             "gatherfriendlybodies" => self.gather_friendly_bodies = ini::parse_bool(v),
+            "grounditems" => match v.parse::<u32>() {
+                Ok(n) if (GROUND_RANGE.0..=GROUND_RANGE.1).contains(&n) => self.ground_items = n,
+                _ => warnings.push(format!(
+                    "GroundItems: bad value {v:?} ({}..{}), keeping {}",
+                    GROUND_RANGE.0, GROUND_RANGE.1, self.ground_items
+                )),
+            },
             "hunting" => match v.parse::<u32>() {
                 Ok(n) if (HUNTING_RANGE.0..=HUNTING_RANGE.1).contains(&n) => self.hunting = n,
                 _ => warnings.push(format!(
@@ -749,10 +771,10 @@ impl Config {
     pub fn summary(&self) -> String {
         let cfg = self;
         format!(
-            "Enabled={} Debug={} LogReceived={} ScanRange={} SurveyLines={} GatherRange={} AutoGather={} GatherItems={} GatherGear={} GatherForaging={} GatherLogging={} GatherMining={} GatherOre={} GatherMoney={} GatherBugs={} GatherFish={} GatherCritters={} GatherCarcass={} GatherBodies={} GatherFriendlyBodies={} Hunting={} LootLogMinTier={} LootLogMoney={} LootLogQuest={} BagTab={} StackLimit={} GatherInterval={} NodeCooldown={} KeyToggle=0x{:02X} KeyScan=0x{:02X} KeyGather=0x{:02X} KeyRecord=0x{:02X}",
+            "Enabled={} Debug={} LogReceived={} ScanRange={} SurveyLines={} GatherRange={} AutoGather={} GatherItems={} GatherGear={} GatherForaging={} GatherLogging={} GatherMining={} GatherOre={} GatherMoney={} GatherBugs={} GatherFish={} GatherCritters={} GatherCarcass={} GatherBodies={} GatherFriendlyBodies={} Hunting={} GroundItems={} LootLogMinTier={} LootLogMoney={} LootLogQuest={} BagTab={} StackLimit={} GatherInterval={} NodeCooldown={} KeyToggle=0x{:02X} KeyScan=0x{:02X} KeyGather=0x{:02X} KeyRecord=0x{:02X}",
             cfg.enabled as u8, cfg.debug as u8, cfg.log_received as u8, cfg.scan_range, cfg.survey_lines, cfg.gather_range, cfg.auto_gather as u8,
             cfg.gather_items as u8, cfg.gather_gear as u8,
-            cfg.gather_foraging as u8, cfg.gather_logging as u8, cfg.gather_mining as u8, cfg.gather_ore as u8, cfg.gather_money as u8, cfg.gather_bugs as u8, cfg.gather_fish as u8, cfg.gather_critters as u8, cfg.gather_carcass as u8, cfg.gather_bodies as u8, cfg.gather_friendly_bodies as u8, cfg.hunting, cfg.loot_log_min_tier, cfg.loot_log_money as u8, cfg.loot_log_quest as u8,
+            cfg.gather_foraging as u8, cfg.gather_logging as u8, cfg.gather_mining as u8, cfg.gather_ore as u8, cfg.gather_money as u8, cfg.gather_bugs as u8, cfg.gather_fish as u8, cfg.gather_critters as u8, cfg.gather_carcass as u8, cfg.gather_bodies as u8, cfg.gather_friendly_bodies as u8, cfg.hunting, cfg.ground_items, cfg.loot_log_min_tier, cfg.loot_log_money as u8, cfg.loot_log_quest as u8,
             cfg.bag_tab.map(|t| t.to_string()).unwrap_or_else(|| "auto".into()), cfg.stack_limit, cfg.gather_interval_ms, cfg.node_cooldown_ms,
             cfg.key_toggle, cfg.key_scan, cfg.key_gather, cfg.key_record
         )

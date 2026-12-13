@@ -179,6 +179,24 @@ fn actor_manager_and_native_builders_are_unique() {
         hits.insert(*name, *rva);
     }
     let hit = |name: &str| hits.get(name).copied();
+    let site = native::ground_site(&img, hit).unwrap();
+    assert_eq!(site, 0x2f03f70);
+    // The copy helper is in an execute-only section absent from the runtime
+    // scan. Follow its thunk on disk and verify the row, allocation, copy
+    // constructor and unconditional UID reset against the installed game.
+    let thunk = rel32_target(&img, hits["ground_copy"] + 0x1d).unwrap();
+    assert_eq!(img[thunk], 0xe9);
+    let helper = pattern::resolve_rip(&img, thunk, 1, 5).unwrap();
+    assert!(img[helper + 0x12..].starts_with(&[0xc6, 1, 0, 0x48, 0x8d, 0x79, 0x30]));
+    assert!(img[helper + 0x38..].starts_with(&[0xb9, 0xc8, 0, 0, 0]));
+    let ctor = rel32_target(&img, helper + 0x7e).unwrap();
+    assert_eq!(ctor + 0x1f, hits["instance_fields"]);
+    assert!(img[helper + 0x96..].starts_with(&[0x48, 0x89, 0x1f, 0x48, 0xc7, 3, 0xff, 0xff, 0xff, 0xff]));
+    for at in [site, site - 0x100, site + 0x29, site + 0x79] {
+        img[at] ^= 1;
+        assert_eq!(native::ground_site(&img, hit), None);
+        img[at] ^= 1;
+    }
     let slot = native::client_slot(&img, hit).unwrap();
     assert_eq!(slot, 0x70a64f0);
     assert!(h.sections.iter().any(|s| s.is_data()

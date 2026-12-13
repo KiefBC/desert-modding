@@ -111,6 +111,7 @@ test-win: replay
 # Require the calibrated executable and the complete, matching table extraction.
 verify-fixtures:
     {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin verify-fixtures
+    {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-quest-items -- --check --tables "${CD_TABLES:-analysis/tables}"
 
 # The #[ignore]d tests against the real CrimsonDesert.exe: signatures, vtable, record loader. Run after a game update.
 test-game: verify-fixtures

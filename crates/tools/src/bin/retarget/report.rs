@@ -199,6 +199,12 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
             }
         }
         let hit = |name: &str| hits.get(name).copied();
+        let ground = native::ground_site(&exe.image, hit);
+        writeln!(out, "| Ground item grant | `looter/native.rs` | {} |",
+            ground.map_or_else(|| "unresolved".to_owned(), |rva| format!("+{rva:#x}")))?;
+        if ground.is_none() {
+            why.push("unverified ground item grant".to_owned());
+        }
         let client = native::client_slot(&exe.image, hit);
         let components = c.site_named("gimmickinfo").and_then(|g| g.slot())
             .is_some_and(|slot| native::components(&exe.image, hit, slot as usize));

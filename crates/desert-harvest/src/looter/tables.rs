@@ -81,6 +81,12 @@ pub fn item_slot_addr() -> Option<usize> {
     ITEM_SLOT_ADDR.get().copied()
 }
 
+/// Resolve an instance index even when the parsed record has been evicted.
+pub(super) fn item_key(idx: u16) -> Option<u32> {
+    let (count, entries) = desert_core::manager::view(item_slot_addr()?)?;
+    (u32::from(idx) < count).then(|| desert_core::manager::key(entries, usize::from(idx))).flatten()
+}
+
 /// The item record's key through the latched [`ItemLayout`], or `None` while
 /// no layout has latched. Unlike [`item_record_key`] it never starts a probe,
 /// which walks the whole table: this is for callers on a game thread that

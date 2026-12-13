@@ -31,8 +31,8 @@ See [Build and test](build-and-test.md) for the limits of each check.
 The looter is one half of `desert-harvest`. `desert_harvest::start()` runs on the `desert-harvest` thread and never returns; the looter's steps come after the gatherer's two hooks.
 
 1. Read `[Harvest]` from `DesertTooling.ini` through `ini::lines_in_section`, once for both halves; a missing file or key means the default.
-2. `MainModule::locate()` maps the running image; `game::resolve()` finds the **ten** byte signatures in `game::SIGNATURES` (`loot_grant` is the ninth, `item_log` the tenth) and the `ClientActorManager` RTTI vtable. The signatures are one walk of the image (`pattern::find_unique_multi`), not one each. The log line is `[sig] N found, N missing, N actor-manager vtable(s)`.
-3. Four inline trampoline hooks go in **immediately**, whatever `Enabled` says, while the game is still loading: `area_sweep` (the game-thread callback), `enqueue` (the F7 event recorder), `loot_grant` (the `Hunting` multiplier, `hunting.rs`) and `item_log` (the item-log filter, `itemlog.rs`). Each checks the expected prologue bytes first and refuses to patch on a mismatch: a refusal degrades the plugin, a wrong patch crashes the game.
+2. `game::resolve()` scans the startup image for the signatures in `game::SIGNATURES` and `native::SIGNATURES`. The current build uses a validated client slot to locate the actor manager.
+3. Five hooks install during startup. They handle the game-thread sweep, event recording, Hunting, ground item yield and the HUD item log. A failed signature or layout check leaves the corresponding feature unavailable.
 4. The event API (`prepare`, `desc_by_id`, `alloc_event`, `enqueue`, the steal check) is resolved from the signature hits.
 5. The main loop polls hotkeys every 30 ms, stats the ini once a second, waits a 20-second boot grace before the first heap walk, retries finding the world every 3 s, and resolves the `TrocTrProcessPickUpItemOnceTimer` descriptor once the world exists.
 
@@ -69,6 +69,30 @@ These 71 records carry a take interaction in the archive, but in game they are b
 ## Table reads since 26949954
 
 A static-info record can be loaded on demand and evicted 30 s after its last access (the game also parses whole tables at boot), so the looter's table reads (`tables.rs`, `species.rs`) take a record's key and name off its manager entry (48 bytes: key `+0`, name object `+8`), which is there whether or not the record is loaded, and need the parsed object only for field reads (a node's output list, an item's tab), which decline while it is not loaded. `species.rs` names every `characterinfo` row this way in one walk; through 26636972 it probed the name inside parsed records and named only loaded rows. Only managers the startup scan saw with 48-byte entries are read (`AIEventTableInfo`'s 56-byte entries are refused). The slots come from the same accessor scan, now one walk for the getter and caller patterns with each slot settled by vote. On the first 26949954 launch (2026-11-29) the three slots resolved (`[slot] 133 of 134 settled slots index 48-byte entries`) and `[species] table: ... (7315 of 7315 characterinfo names read off the manager entries)` printed; the field reads off parsed objects were not exercised (auto-gather logged nothing on that launch, cause not established; it now logs `[gather] auto: no scene: <reason>`, at most every 30 s, and under `Debug=1` `[gather] auto: nothing eligible in N m (N on cooldown): <why>; N actors in the scene`). On the second launch that day auto-gather worked on creatures: `[gather] auto: no scene: eid map rejected` once at 20.8 s, while the world was still loading, then ten critters and three fish sent as forged `PushCharacterToInventory (Catch)` events, each `gone after 0.1 s` (the fish 1.2 s), `gathered 13 of 13 sent`, until `bag full (145/145 in tab 1)` stopped it. No gather node (plant, ore, log) was auto-gathered that session (`no armed Gather node within 6.0 m`), so the forged `PickUpItem` on a node, the steal check and a node's output-list read are not seen on 26949954. `[recv]` parsed nothing either: every handle event was rejected by tag (`handle events seen 2224 ..., parsed 0, rejected ... tag 2202 / kind 22`), as before this build, so `LogReceived` and yield learning print nothing.
+
+## Ground item yield
+
+On build 27311695 the loose-item handler copies the original into a grant
+row at +0x2F03D27. At +0x2F03D2F it checks the **original** UID. All ones
+selects source 0x20, matching the recorded dried fish, carrots, rosemary,
+lavender and timber. An assigned ID selects source 9. The copy itself always
+has an all-ones UID, so testing only the copy would allow re-pickups through.
+
+At +0x2F03F70 the game has built the row and has yet to add it to inventory.
+The callback uses the frame only during that call. It checks the inline
+vector, original UID and matching copy index and quantity. It scales only
+the separate copy's 64-bit count at +0x10. A failed pickup leaves the world
+instance intact. Each attempt starts from the original amount. The callback
+ignores the non-grant branch, assigned IDs, mismatched copies and unknown keys.
+
+`just gen-quest-items` generates the list from the inventory groups for food,
+ingredients, herbs and materials with stack limits of 50 or 100. `just verify`
+checks it against the extracted tables and follows the copy helper and
+constructor in the executable. The Windows tests simulate a failed grant,
+a retry and a re-pickup. For live verification compare a `[ground]` line
+with the corresponding `[recv]` quantity and bag change. Also check a
+discarded item stays unchanged. The UID split is verified in code, but a
+controlled discard has yet to establish which route each item takes.
 
 ## The `Hunting` hook
 

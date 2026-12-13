@@ -6,8 +6,8 @@ for the workspace's benefit and are never tagged or released.
 
 | Crate | Version | Ships | Tagged |
 | --- | --- | --- | --- |
-| `desert-tooling` | 0.17.2 | `DesertTooling.asi` | `desert-tooling-v0.17.2` |
-| `desert-harvest` | 0.11.1 | nothing, linked in | never |
+| `desert-tooling` | 0.18.0 | `DesertTooling.asi` | `desert-tooling-v0.18.0` |
+| `desert-harvest` | 0.12.0 | nothing, linked in | never |
 | `desert-overlay` | 0.3.0 | nothing, linked in | never |
 | `desert-dispatch` | 0.6.0 | nothing, linked in | never |
 | `desert-core` | 0.15.2 | nothing, linked in | never |
@@ -243,8 +243,8 @@ and a MINOR if the new build needs something new from them: a key, a setting, a 
 6. Commit, get it onto `main` (the release branch) through the `dev` -> `main` pull request, then
    tag the merge commit on `main` as `<package>-v<version>` and push the tag:
    ```bash
-   git tag desert-tooling-v0.17.2
-   git push origin desert-tooling-v0.17.2
+   git tag desert-tooling-v0.18.0
+   git push origin desert-tooling-v0.18.0
    ```
    The DMM pack is tagged `desert-gatherer-dmm-v<version>` with the version from `dmm_pack.json`.
    When the pack's version moved since its last tag (1.8 in source, 1.7 the last one tagged), it

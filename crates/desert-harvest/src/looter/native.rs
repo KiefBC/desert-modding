@@ -3,6 +3,10 @@
 //! IDs are operands of the game's own builders and can change between builds.
 
 pub const SIGNATURES: &[(&str, &str)] = &[
+    // The loose-item handler appends a 0x38-byte grant row and calls
+    // the deep copy helper before testing the ORIGINAL instance UID.
+    ("ground_copy", "8B 8D 38 01 00 00 FF C9 48 6B C9 38 48 03 8D 30 01 00 00 48 8B BD C8 03 00 00 48 8B 17 E8 ?? ?? ?? ?? 48 8B 07 48 83 38 FF 0F 84 37 01 00 00"),
+    ("instance_fields", "48 8B 02 48 89 01 0F B7 42 08 66 89 41 08 0F B7 42 0A 66 89 41 0A 48 8B 42 10 48 89 41 10"),
     // The logout diagnostic and the player getter must use the same client.
     ("client_logout", "48 8D 15 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 90 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 4C 24 50 E8 ?? ?? ?? ?? 90 8B 05 ?? ?? ?? ?? 89 44 24 6C 48 8B 05 ?? ?? ?? ?? 48 8B 48 30 48 8B 81 F0 00 00 00"),
     ("client_player", "48 8B 0D ?? ?? ?? ?? 48 8B 49 30 E8 ?? ?? ?? ?? 90 40 38 74 24 38 74 20 48 8B 43 08 8B 48 60 89 4C 24 60"),
@@ -130,4 +134,32 @@ pub fn item_notice_layout(img: &[u8], handler: usize) -> bool {
         && has(body, 0x642, &[0x49, 0x8b, 0xd5, 0x48, 0x8b, 0xce, 0xe8])
         && has(ctor, 0x22, &[0x48, 0x8b, 0xf2, 0x4c, 0x8b, 0xf1]) // rsi = grant
         && has(ctor, 0x6f, &[0x48, 0x8b, 0x46, 0x10, 0x49, 0x89, 0x86, 0xe0, 0, 0, 0])
+}
+
+/// Four whole instructions after the last initialisation call. The replay
+/// zeros edx, clears a local, then sets cl from bl before the next compare.
+pub const GROUND_REPLAY: [u8; 12] = [
+    0x33, 0xd2, 0x48, 0x89, 0x55, 0xd0, 0x80, 0xfb, 0x17, 0x0f, 0x95, 0xc1,
+];
+
+/// Resolve only within the verified fresh-item branch. Check the local
+/// vector initialiser, UID split, grant arguments and replay boundary as
+/// one layout. The offline EXE test also follows the out-of-line copy call.
+pub fn ground_site(img: &[u8], hit: impl Fn(&str) -> Option<usize>) -> Option<usize> {
+    let copy = hit("ground_copy")?;
+    hit("instance_fields")?;
+    let body = img.get(copy.checked_sub(0xde)?..)?; // lea rax,[rbp+140]
+    let has = |at, bytes: &[u8]| body.get(at..).is_some_and(|b: &[u8]| b.starts_with(bytes));
+    let site = 0x344;
+    (has(0, &[0x48, 0x8d, 0x85, 0x40, 1, 0, 0, 0x48, 0x89, 0x85, 0x30, 1, 0, 0,
+              0x33, 0xff, 0x89, 0xbd, 0x38, 1, 0, 0, 0xc7, 0x85, 0x3c, 1, 0, 0, 2, 0, 0, 0])
+        && has(0x228, &[0xbf, 9, 0, 0, 0]) // assigned UID -> source 9
+        && has(0x242, &[0xeb, 9, 0xbf, 0x20, 0, 0, 0, 0x0f, 0xb6, 0x5d, 0x80])
+        && has(site - 8, &[0x48, 0x8d, 0x45, 0xd8, 0x48, 0x89, 0x45, 0xc8])
+        && has(site, &GROUND_REPLAY)
+        && has(site + GROUND_REPLAY.len(), &[0x38, 0x55, 0x40, 0x0f, 0x84])
+        && has(site + 0x29, &[0x48, 0x8b, 0x85, 0x30, 1, 0, 0, 0x48, 0x89, 0x45, 0xd8,
+                              0x8b, 0x85, 0x38, 1, 0, 0, 0x89, 0x45, 0xe0])
+        && has(site + 0x79, &[0x66, 0x89, 0x7c, 0x24, 0x58])) // source = di
+        .then_some(copy.checked_add(site - 0xde)?)
 }

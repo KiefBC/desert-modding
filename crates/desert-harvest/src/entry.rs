@@ -7,7 +7,7 @@
 //! with nothing waiting in front of them, because the game reads the
 //! gimmickinfo table while it is still loading and the record loader's
 //! prologue can only be patched before any thread runs it. Auto-loot's
-//! signature scan and its four hooks come next, and its 20-second boot grace
+//! signature scan and its five hooks come next, and its 20-second boot grace
 //! is a deadline inside the loop, not a wait in front of anything.
 
 use crate::config::{self, Config};
@@ -19,7 +19,7 @@ use crate::looter::entry::{
     beep, install_enqueue_hook, install_sweep_hook, load_yields, publish_position, resolve_descriptor,
     resolve_event_api, save_yields, tid_now,
 };
-use crate::looter::{events, game, hunting, itemlog, logfilter, native, notices};
+use crate::looter::{events, game, ground, hunting, itemlog, logfilter, native, notices};
 
 /// How often this thread stats `DesertTooling.ini` for a modified time
 /// change. The overlay's edit is expected to be picked up within about a
@@ -101,6 +101,12 @@ fn publish_drop_levers(cfg: &gatherer::config::Config) {
     );
 }
 
+fn publish_pickup_yields(cfg: &Config) {
+    let live = cfg.enabled() && !cfg.gatherer.dry_run;
+    hunting::set_multiplier(if live { cfg.looter.hunting } else { 1 });
+    ground::publish(cfg);
+}
+
 /// Run Desert Harvest for the life of the process. `desert-tooling` calls this
 /// on a thread of its own, straight after `log::init`, the ini seeding and the
 /// migration, and it never returns except when the main module cannot be
@@ -139,7 +145,7 @@ pub fn start(module: crate::module::ScanImage) {
     publish_drop_levers(&cfg.gatherer);
     notices::enable(cfg.enabled());
     events::set_log_received(cfg.enabled() && cfg.looter.log_received);
-    hunting::set_multiplier(if cfg.enabled() && !cfg.gatherer.dry_run { cfg.looter.hunting } else { 1 });
+    publish_pickup_yields(&cfg);
     logfilter::LIVE.publish(&cfg.looter);
 
 
@@ -161,7 +167,7 @@ pub fn start(module: crate::module::ScanImage) {
         crate::log!("[hook] no yield hook installed; the multipliers are off and the game's yields are untouched");
     }
 
-    // Auto-loot: the signature walk, then its four hooks, installed right
+    // Auto-loot: the signature walk, then its five hooks, installed right
     // away for the same reason as the two above.
     let t0 = std::time::Instant::now();
     let anchors = game::resolve(&module);
@@ -185,6 +191,7 @@ pub fn start(module: crate::module::ScanImage) {
     // The Hunting multiplier's hook, installed regardless of what the key is
     // set to: the callback reads the live value on every grant.
     hunting::install(&module, &anchors);
+    ground::install(&module, &anchors);
     // The item-log filter's gate, the same way: in regardless of
     // `LootLogMinTier`, which the callback reads live; 0 is the vanilla log.
     // Its quest map is built later, by `itemlog::tick` in the loop below.
@@ -261,7 +268,7 @@ pub fn start(module: crate::module::ScanImage) {
                             crate::log!("[ini] {w}");
                         }
                         crate::log!("[ini] reloaded: {}", config::ini_summary(&cfg));
-                        hunting::set_multiplier(if cfg.enabled() && !cfg.gatherer.dry_run { cfg.looter.hunting } else { 1 });
+                        publish_pickup_yields(&cfg);
                         if old.looter != cfg.looter {
                             let (o, n) = (&old.looter, &cfg.looter);
                             notices::enable(n.enabled);

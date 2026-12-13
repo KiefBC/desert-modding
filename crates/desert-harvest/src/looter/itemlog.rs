@@ -137,12 +137,6 @@ fn facts(rec: usize) -> Option<ItemFacts> {
     })
 }
 
-/// The item's key off its manager entry (loaded or not), for the debug line.
-pub(super) fn entry_key(idx: u16) -> Option<u32> {
-    let (count, entries) = desert_core::manager::view(tables::item_slot_addr()?)?;
-    (u32::from(idx) < count).then(|| desert_core::manager::key(entries, usize::from(idx))).flatten()
-}
-
 /// `0x116A5B0(this, grant, source, r9, ...)` - one side item-log line about
 /// to be built. Returns `0` to skip the handler (the line is not shown),
 /// anything else to run it.
@@ -183,7 +177,7 @@ pub unsafe extern "system" fn on_item_log(_this: usize, grant: usize, source: us
             opt(item.map(|f| f.item_type.to_string())),
             opt(item.map(|f| f.tier.to_string())),
             opt(quest.map(|q| u8::from(q).to_string())),
-            opt(idx.and_then(entry_key).map(|k| k.to_string())),
+            opt(idx.and_then(tables::item_key).map(|k| k.to_string())),
             d.word()
         );
     }

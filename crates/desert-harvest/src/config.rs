@@ -417,6 +417,7 @@ Scale=1.5
                 "|GatherMoney",
                 "GatherItems",
                 "|GatherGear",
+                "GroundItems",
                 "GatherBugs",
                 "|GatherFish",
                 "|GatherCritters",
@@ -820,7 +821,7 @@ GatherBodies=off
             assert!(help.contains("Needs GatherBodies=1"), "{help}");
         }
 
-        /// `Hunting` is the one key in this section that is an amount rather than
+        /// `Hunting` is an amount rather than
         /// a switch, so it is held to the multiplier rules the yield
         /// multiplier sliders are: the same `1..=100`, a default of 1, and a bad value that
         /// warns and keeps the default rather than replacing it.

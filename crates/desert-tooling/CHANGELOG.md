@@ -9,6 +9,15 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
+## [0.18.0] - 2026-12-13
+
+Steam build **27311695**, desert-harvest 0.12.0.
+
+- Added the independent Harvest `GroundItems` slider (1–100×, default 1×).
+  Eligible loose food and materials scale on pickup, up to one normal stack.
+  Items carrying an inventory ID, gear, currency and quest items stay unchanged.
+  Verified offline. The new multiplier still needs an in-game receipt.
+
 ## [0.17.2] - 2026-12-11
 
 Steam build **27311695**. Test build with desert-core 0.15.2 and desert-harvest 0.11.1.

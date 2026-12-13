@@ -17,6 +17,7 @@ Auto-loot and the yield multipliers in one section. It used to be two, `[Looter]
 | `GatherMining` | 1 | 0/1 | Harvest | the `collect_mine` family: rocks, veins, stalactites |
 | `GatherOre` | 1 | 0/1 | Harvest | the `collect_ore` family: ore deposits and sulfur stone |
 | `GatherMoney` | 0 | 0/1 | Harvest | also pick up coin props lying in the world (untested in game); the amount is the `Money` multiplier below |
+| `GroundItems` | 1 | 1..100 | Harvest | scale fresh loose food, herbs and materials on manual or automatic pickup, up to one normal stack. Skips gear, money, quest items and items carrying an inventory ID. |
 | `GatherItems` | 1 | 0/1 | Harvest | also pick up basic items on the ground (`item_basic_*`) |
 | `GatherGear` | 0 | 0/1 | Harvest | also pick up dropped weapons and armour |
 | `GatherBugs` | 1 | 0/1 | Harvest | catch insects within `GatherRange` |
@@ -92,4 +93,4 @@ The menu notes on this section: `Theme` changes live; everything else here is re
 
 ## Multipliers at 1 are vanilla
 
-Every multiplier ships at 1, which is vanilla: the yield multipliers, `Pouches`, `Breakables` and `Hunting` under `[Harvest]`, and `Speed` and `Rewards` under `[Dispatch]`. Deleting `DesertTooling.ini` makes the plugin write a fresh one at every default on the next launch, which turns all of them off.
+Every multiplier ships at 1, which is vanilla: the yield multipliers, `Pouches`, `Breakables`, `GroundItems` and `Hunting` under `[Harvest]`, and `Speed` and `Rewards` under `[Dispatch]`. Deleting `DesertTooling.ini` makes the plugin write a fresh one at every default on the next launch, which turns all of them off.

@@ -1,12 +1,12 @@
 # Desert Tooling
 
-**Version 0.17.2**, for Crimson Desert Enhanced, Steam build **27311695**.
+**Version 0.18.0**, for Crimson Desert Enhanced, Steam build **27311695**.
 [Changelog](CHANGELOG.md) · [versioning](../VERSIONING.md).
 
-> **Build 27311695 is a test build.** In-game tests confirmed gathering
-> yields, Dispatch, automatic catches and flower pickups. The 30-second
-> retry pause, coordinate display and item notification counts have offline coverage.
-> Their live checks remain open.
+> **Build 27311695 is a test build.** In-game tests confirmed Dispatch,
+> gathering, skinning, catches, automatic pickups and item notification counts
+> on 0.17.2. The 0.18.0 ground item multiplier has offline coverage only.
+> The retry pause and coordinate display also need live checks.
 >
 > **0.17.0 was seen working in game on 2026-11-29, in part.** It was
 > re-targeted to build 26949954 offline, against the new exe and the new
@@ -156,7 +156,7 @@ subsystem re-reads its own section of it once a second, so:
 Presets sit at the top of the Harvest tab: `Everything`, `Plants only`, `Wood only`,
 `Rock and ore only`. One click sets the four gather families and ground items
 and leaves everything else alone. Below them come `Enabled` and `AutoGather`,
-what auto-loot takes, `Hunting`, the item-log filter, the ranges and pacing, the yield
+what auto-loot takes, `GroundItems`, `Hunting`, the item-log filter, the ranges and pacing, the yield
 multipliers `Foraging` to `Critters`, and last `Pouches` and `Breakables`.
 
 The sliders and number fields stop at the ranges the parsers accept, so the menu
@@ -194,6 +194,10 @@ from the menu: Insert is `KeyMenu` under `[Overlay]`, the other four are
   outright, without a swing.
 - **Picks up plain ground items** such as ore chunks. Merchant goods, quest
   items and props are never touched.
+- **Ground item yield** controls the amount separately from automatic pickup.
+  At 10×, one loose carrot gives ten. Three dried fish at 20× give fifty,
+  the normal stack limit. The game still checks bag space. The slider leaves
+  existing inventory stacks and creature catches alone.
 - **Skins animal carcasses** within the same range when `GatherCarcass=1`, off
   by default. The game's own "search the carcass" event is queued directly, so
   the loot arrives without the skinning animation. A carcass you have already
@@ -418,6 +422,7 @@ can keep `GatherUnarmed`. The plugin ignores it.
 | `GatherInterval` | 500 | milliseconds between automatic pickups |
 | `NodeCooldown` | 8000 | milliseconds before a node is tried again |
 | `GatherItems` | 1 | pick up plain ground items such as ore chunks |
+| `GroundItems` | 1 | 1..100× for fresh loose food, herbs, ingredients and materials, by hand or automatically. Capped at one normal stack. Gear, currency, quest items and items with an inventory ID keep their original amounts. |
 | `GatherGear` | 0 | also pick up dropped weapons and armour |
 | `GatherForaging` | 1 | 0 = pass over plants, fruit, berries, mushrooms, crops |
 | `GatherLogging` | 1 | 0 = pass over firewood cut from felled trees |
@@ -440,7 +445,7 @@ can keep `GatherUnarmed`. The plugin ignores it.
 | `SurveyLines` | 200 | how many actor lines one F11 prints; gather nodes and items come first, and the survey says how many it cut |
 | `LogReceived` | 0 | 1 = log up to 500 observed item grants per session as `[recv] item <key> x<count>`, including manual pickups and items hidden by the HUD filter |
 | `KeyToggle`, `KeyScan`, `KeyGather`, `KeyRecord` | F10, F11, F9, F7 | see the key names below |
-| `DryRun` | 0 | 1 previews yields, catches, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent. |
+| `DryRun` | 0 | 1 previews yields, catches, GroundItems, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent. |
 | `DumpTable` | 0 | Not tried on build 26949954. With `DryRun=1` it writes the game's vanilla gimmickinfo table body to `DesertTooling.gimmickinfo.bin` beside the log (about 17 MB on this build), once per session, when the game reads the table at launch; without `DryRun=1` it is ignored. On 26949954 the game was seen to still read the whole table at launch (2026-11-29), which is what the copy needs, so it should work as before; the startup line says `[ini] DumpTable=1 with DryRun=1: the table body is copied when the game loads it at boot (not tried on this build; ...)`. If the first load the plugin sees holds a single record instead, it writes nothing and says so in one `[dump] table NOT dumped: ...` line. A diagnostic; `just extract-tables` reads the same bytes out of the game's archives |
 | `Foraging` | 1 | multiplier for plants and crops, and for the water drawn from a water well, 1..100 |
 | `Logging` | 1 | multiplier for firewood, 1..100 |
@@ -467,7 +472,7 @@ it yourself - lower, crank, take - and the multiplier still applies to what
 you take. When the nearest thing is a well the F9 line says it was refused
 rather than pretending nothing was there.
 
-On the menu, `Enabled`, `AutoGather`, what auto-loot takes, `Hunting`, the item-log filter (under
+On the menu, `Enabled`, `AutoGather`, what auto-loot takes, `GroundItems`, `Hunting`, the item-log filter (under
 "Item log:", `LootLogMinTier`, then "Always show money" and "Always show quest items" on a row
 each), the ranges and pacing and every multiplier are on the Harvest tab; the four keys are on
 Settings; `Debug`, `LogReceived`, `SurveyLines`, `BagTab`, `DryRun` and
@@ -879,10 +884,7 @@ reads the gather table and must not queue behind the auto-loot's signature scan
 or its 20-second boot grace.
 
 `desert-harvest` has two halves. The looter resolves byte signatures,
-hooks four functions with inline trampolines (a per-frame job, for a callback on
-a game thread; the event queue's push, for observation; the loot grant, for
-`Hunting`; and the side item log's line builder, which the item-log filter can
-skip for a line it hides), finds the actor
+hooks five sites during startup and finds the actor
 manager through its RTTI vtable or the validated client slot, and builds pickups exactly as the game's own
 event builder builds them, queued from inside the hook.
 

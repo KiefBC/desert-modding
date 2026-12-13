@@ -274,7 +274,7 @@ pub(crate) fn fields() -> Vec<Field> {
                 "DryRun",
                 "Dry run",
                 Kind::Bool { default: d.dry_run },
-                "Yield multipliers only. Preview gathering, catches, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent.",
+                "Yield multipliers only. Preview gathering, catches, Ground Items, Hunting, Pouches and Breakables. Loaded values stay in place. Auto-loot is independent.",
             ),
         ),
         Field {

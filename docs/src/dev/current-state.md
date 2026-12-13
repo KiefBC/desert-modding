@@ -4,7 +4,13 @@ Sources: `git tag`, `git ls-remote --tags origin`, `gh release list`, `git log` 
 
 ## Game build
 
-**Steam build 27311695, tested in a loaded save on 2026-12-12.** The player
+**Steam build 27311695, tested in a loaded save on 2026-12-13.** The player
+confirmed logging, skinning, automatic logging and skinning, mining, ore,
+insects, critters, fishing and Dispatch on 0.17.2. Loose dried fish,
+carrots, herbs and timber arrived at 1×. The new 0.18.0 ground item
+multiplier has passed offline checks only.
+
+**2026-12-12.** The player
 confirmed manual foraging, logging, mining, ore, bug and fish yields. The log
 shows the live Foraging change to 31× rewrote 97 records, one bug catch at 36×
 and three fish catches at 10×.
@@ -27,7 +33,7 @@ and six False Hellebore pickups. Two loose Pink Rosemary drops also worked.
 One other ground item (`B010040D`) stayed in place for three attempts and
 triggered the old global shutoff at 253.144 s. The revised build pauses only
 that target for 30 seconds. It still needs a live retry test.
-Coordinate display and yield learning remain separate checks.
+Coordinate display remains a separate check.
 
 **Inventory and catch checks on 2026-12-12.** The bag already read 146/145 at
 two earlier Marigold sends. The log does not establish what caused the extra
@@ -49,7 +55,7 @@ offline coverage.
 
 **Offline follow-up.** The new item notification reader passed the layout
 check against the installed executable and the Marigold replay with synthetic
-counts. Its first live quantity comparison remains open. A fresh extraction
+counts. On December 13 a False Hellebore receipt of 86 matched the bag change from zero to 86. A fresh extraction
 of all 272 static-info files matched the local fixtures byte for byte.
 
 Desert Tooling 0.17.1 targeted Steam build **27031466** (exe dated 2026-11-30). **Launched once, 2026-11-30, to the main menu only** (findings note §8.1): every hook, signature and slot resolved, the boot pass patched 197 gather records (`Foraging=1`) with `stream unread 0`, and dispatch walked 1120/1120 and 324/324 with both verdicts `LOOKS RIGHT`; nothing that needs the world (looting, gathering, catches, `Hunting`, the item-log filter) has run, so `baise.toml` stays `wip`. It is a re-pin of 26949954, recorded in `docs/findings/2026-11-30-build-27031466-retarget.md`: every signature pattern still hits once (twelve of the thirteen 0xF0 to 0x110 lower, `item_log` unmoved), the accessor census is identical in every count, every manager slot is 0x80 lower with every loader unmoved (the gimmickinfo loader still `+0x3E7730`), the `[banking]` gates are `0x738A208` / `0x7361548`, and the exception directory is all of `.data`. Only `characterinfo`, `gimmickgroupinfo`, `iteminfo` and `stringinfo` changed in the archive; `gimmickinfo`, `factionnode` and `dropsetinfo` are byte-identical, no generated table moved a row, and pack 1.9 patches 1.8's offsets. `just retarget report` `Verdict: clean`, `just test-game` green (2/2, 11/11, 4/4, 2/2, 2/2), `just ci` green. Nothing in shipped code changed; 0.17.0 would run on it as it is.
@@ -70,7 +76,7 @@ Before that, Steam build **26361232**, installed 2026-11-01 about 16:55 UTC, the
 | --- | --- | --- |
 | `main` | `a166149`, 2026-11-16 | PR #15 (the DMM pack's v3 schema, pack 1.7). Same as `origin/main`. The re-target branches since 26423880 (PRs #13, #14, #15) were cut from and merged into `main`. |
 | `dev` | `baef642`, 2026-11-02 | Same as `origin/dev`; an ancestor of `main`, 38 commits behind it. |
-| `chore/retarget-27311695` | Based on `16d3818` | Retarget through 27311695 (0.17.2, pack 1.10). |
+| `chore/retarget-27311695` | Based on `16d3818` | Retarget through 27311695 (0.18.0, pack 1.10). |
 
 `main` is the release branch: `release.yml` refuses a tag whose commit is not on `main`. `ci.yml` runs on pull requests, on pushes to `main` and weekly; not on pushes to `dev`. As of 2026-11-01 `main` had **no branch protection** (the API answered "Branch not protected"), so the `ci` check reports but does not block a merge; not re-checked since.
 
@@ -78,9 +84,9 @@ Before that, Steam build **26361232**, installed 2026-11-01 about 16:55 UTC, the
 
 | Package | Version | Source |
 | --- | --- | --- |
-| `desert-tooling` (the plugin) | 0.17.2 | `crates/desert-tooling/Cargo.toml` |
+| `desert-tooling` (the plugin) | 0.18.0 | `crates/desert-tooling/Cargo.toml` |
 | `desert-core` | 0.15.2 | `crates/desert-core/Cargo.toml` |
-| `desert-harvest` | 0.11.1 | `crates/desert-harvest/Cargo.toml` (the merge of `desert-looter` 0.5.0 and `desert-gatherer` 0.4.0) |
+| `desert-harvest` | 0.12.0 | `crates/desert-harvest/Cargo.toml` (the merge of `desert-looter` 0.5.0 and `desert-gatherer` 0.4.0) |
 | `desert-overlay` | 0.3.0 | `crates/desert-overlay/Cargo.toml` |
 | `desert-dispatch` | 0.6.0 | `crates/desert-dispatch/Cargo.toml` |
 | DMM pack | 1.10 (27311695, untagged, new offsets, mount pending) | `desert-gatherer-dmm/dmm_pack.json` |

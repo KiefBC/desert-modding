@@ -4,9 +4,10 @@
 
 Cargo workspace for my [Crimson Desert
 Enhanced](https://store.steampowered.com/) mods (Steam build 27311695,
-test build dated 2026-12-11). In a loaded save, we verified gathering yields,
-Dispatch, automatic catches and flower pickups. The 30-second retry pause
-and the coordinate display still need an in-game check. The mods
+test build dated 2026-12-13). In a loaded save, we verified gathering yields,
+Dispatch, skinning, automatic catches and flower pickups. The new ground
+item multiplier, 30-second retry pause and coordinate display still need
+an in-game check. The mods
 load as one `.asi` plugin through [Ultimate ASI
 Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) (`winmm.dll` in the
 game's `bin64`).
@@ -29,7 +30,7 @@ game's `bin64`).
 
 | Mod | Version | What it does |
 | --- | --- | --- |
-| [desert-tooling](crates/desert-tooling) | 0.17.2 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
+| [desert-tooling](crates/desert-tooling) | 0.18.0 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
 
 One `DesertTooling.asi`, one `DesertTooling.ini`, one `DesertTooling.log`. It
 carries three subsystems, each with its own section in that ini and its own tag
@@ -56,7 +57,7 @@ Manager without an ASI loader. Never mount it alongside the plugin.
 Grab the zip from the latest release, or build it yourself, then copy
 `DesertTooling.asi` and `DesertTooling.ini` into the game's `bin64`.
 
-- **Desert Tooling**: [desert-tooling-v0.17.2](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.17.2)
+- **Desert Tooling**: [desert-tooling-v0.18.0](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.18.0)
 - **Desert Gatherer (DMM pack)**: [desert-gatherer-dmm-v1.10](https://github.com/KiefBC/desert-modding/releases/tag/desert-gatherer-dmm-v1.10)
 
 Older versions are on the [releases page](https://github.com/KiefBC/desert-modding/releases).

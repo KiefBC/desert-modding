@@ -52,7 +52,7 @@ impl Inbox {
     pub(crate) fn drain(&self) {
         for n in self.0.try_iter().take(CAPACITY) {
             if !ENABLED.load(Ordering::Acquire) { continue; }
-            let Some(key) = itemlog::entry_key(n.index).filter(|k| *k != 0) else { continue };
+            let Some(key) = super::tables::item_key(n.index).filter(|k| *k != 0) else { continue };
             // 0x1C is the gather source in the recorded Marigold, Hellebore
             // and firewood notifications. Catches and loose items differ.
             events::received(key, n.count, n.at, n.source == 0x1c);

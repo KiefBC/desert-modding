@@ -610,6 +610,7 @@ mod tests {
         // after 0.9.0 were never in that file, and the migration does not
         // invent them: they read as their defaults, which `cfg` above proves.
         const ADDED_SINCE_0_9_0: &[&str] = &[
+            "GroundItems",
             "GatherCritters",
             "Critters",
             "GatherBodies",

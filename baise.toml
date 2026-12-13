@@ -19,10 +19,10 @@ title_prefix = "LIVE STATUS"
 key = "desert-tooling"
 label = "Desert Tooling"
 build = "27311695"          # the Steam build you verified the mod on
-date = "2026-12-12"         # when (YYYY-MM-DD)
+date = "2026-12-13"         # when (YYYY-MM-DD)
 status = "wip"                 # working | broken | wip    - shown while the game is still on `build`
 on_update = "untested"      # untested | broken         - shown once Steam's build moves past it
-note = "Dispatch, yields and flower pickups tested in game."   # optional one-liner next to the status
+note = "Dispatch and gathering tested. Ground yield pending."   # optional one-liner next to the status
 # Up to 3 lines on the card as "<name>: <version>". Each version is read from the newest
 # GitHub release whose tag starts with `tag`, so tagging a release updates the card on its own.
 releases = [
