@@ -73,9 +73,9 @@
 //! | Lever | Raw field (load) | Parsed field (live) | Note |
 //! | --- | --- | --- | --- |
 //! | `Speed` | middle step `operationProgress`, `u32` tenths of an hour | `steps[1]+0x08` | floored at one tenth |
-//! | `MaterialReduction` | fixed material quantity, i64 at row +12 | vector +0x98, quantity at row +8 | camp materials only, never funds |
-//! | `NoSkillRequirement` | `needSkillInfo`, `u32` `Skill` key, write `0` | `OP_SKILL_REQ` `+0xCA`, `u16` index, write `0xFFFF` | a parsed `0` makes a mission unstartable |
-//! | `AnyOperatorCount` | `needOperatorMinCount`, `u32`, write `1` | `OP_MIN_OPERATORS` `+0xB8` | `0` is stricter, not laxer; the one field a save could keep if the banking gates were on |
+//! | `MaterialReduction` | fixed material quantity, i64 at row +12 | vector +0x70, quantity at row +8 | camp materials only, never funds |
+//! | `NoSkillRequirement` | `needSkillInfo`, `u32` `Skill` key, write `0` | `OP_SKILL_REQ` `+0xA2`, `u16` index, write `0xFFFF` | a parsed `0` makes a mission unstartable |
+//! | `AnyOperatorCount` | `needOperatorMinCount`, `u32`, write `1` | `OP_MIN_OPERATORS` `+0x90` | `0` is stricter, not laxer; the one field a save could keep if the banking gates were on |
 //! | `Rewards` | entry min/max `i64` pair, every kind but 13 | `+0x38`/`+0x40` | both halves, or entries invert |
 //! | `Pouches` / `Breakables` (`[Harvest]`) | the same pair, kind 0 only | the same | harvest publishes them, this crate writes them |
 //!

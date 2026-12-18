@@ -21,8 +21,9 @@
 //! | Field | Type | Lever |
 //! | --- | --- | --- |
 //! | middle step `+0x08` (`STEP_DURATION`) | `u32` | `Speed` |
-//! | operation `+0xCA` (`OP_SKILL_REQ`) | `u16` | `NoSkillRequirement`: the parsed `0xFFFF`, **never** `0` |
-//! | operation `+0xB8` (`OP_MIN_OPERATORS`) | `u32` | `AnyOperatorCount`: `1`, **never** `0` |
+//! | material vector `+0x70`, row `+8` | `i64` | `MaterialReduction` for camp materials |
+//! | operation `+0xA2` (`OP_SKILL_REQ`) | `u16` | `NoSkillRequirement`: the parsed `0xFFFF`, **never** `0` |
+//! | operation `+0x90` (`OP_MIN_OPERATORS`) | `u32` | `AnyOperatorCount`: `1`, **never** `0` |
 //! | dropset entry `+0x38` / `+0x40` (`ENTRY_AMOUNT_MIN` / `_MAX`) | `i64` each | `Rewards`, `Pouches`, `Breakables`: verified together by `desert_core::range` |
 //!
 //! Besides those, the pass stamps the expiry of each candidate entry through
@@ -599,10 +600,10 @@ mod tests {
         let spec = fixture::MissionSpec {
             key: 51, duration: 160, min_operators: 3, skill_req: 66036, reward: 1015055, condition: true,
         };
-        let record = fixture::faction_node(77, 0, &[spec]);
+        let record = fixture::faction_node(77, 0, &[fixture::MissionSpec { key: 50, ..spec }, spec]);
         let node = dispatch_walk::faction_node(&record, 77, 0).unwrap();
         let missions = remember::Missions::<8>::new();
-        assert!(missions.remember(77, 0, 1, &node.missions[0]));
+        assert!(missions.remember(77, 0, 2, &node.missions[1]));
         let mut m = missions.snapshot().pop().unwrap();
         m.parsed_skill = 123;
 
@@ -610,15 +611,20 @@ mod tests {
         let mut steps = vec![0u8; parsed::STEP_STRIDE * m.steps as usize];
         let duration = parsed::DURATION_STEP * parsed::STEP_STRIDE + parsed::STEP_DURATION;
         field(&mut steps, duration, 160u32);
-        let mut op = [0u8; parsed::OP_STRIDE];
-        field(&mut op, parsed::OP_KEY, m.key);
-        field(&mut op, parsed::OP_STEPS, steps.as_mut_ptr() as usize);
-        field(&mut op, parsed::OP_STEP_COUNT, m.steps);
-        field(&mut op, parsed::OP_SKILL_REQ, 123u16);
-        field(&mut op, parsed::OP_MIN_OPERATORS, 3u32);
+        // Place the target second so an incorrect stride cannot pass at index zero.
+        // Keep the fixture independent of the offsets used by the live writer.
+        let mut rows = [[0x55u8; 0x100], [0u8; 0x100]];
+        let ops = rows.as_mut_ptr() as usize;
+        let [first, op] = &mut rows;
+        field(op, 0x68, m.key);
+        field(op, 0x08, steps.as_mut_ptr() as usize);
+        field(op, 0x10, m.steps);
+        field(op, 0xA0, 63u16); // bonus stat must survive skill changes
+        field(op, 0xA2, 123u16);
+        field(op, 0x90, 3u32);
         let mut rec = [0u8; parsed::REC_OP_COUNT + 4];
         field(&mut rec, parsed::REC_KEY, m.node_key);
-        field(&mut rec, parsed::REC_OPS, op.as_mut_ptr() as usize);
+        field(&mut rec, parsed::REC_OPS, ops);
         field(&mut rec, parsed::REC_OP_COUNT, m.node_missions);
         let mut entry = [0u8; manager::ENTRY_STRIDE];
         let obj = rec.as_mut_ptr() as usize;
@@ -627,16 +633,17 @@ mod tests {
         field(&mut entry, manager::ENTRY_EXPIRY, manager::PINNED);
         let mut ctx = Ctx::new();
         ctx.pin = Some((entry.as_mut_ptr() as usize, 0, obj, m.node_key));
-        let ops = op.as_mut_ptr() as usize;
-        let path = MissionPath { mission: &m, ops, op: ops, steps: steps.as_mut_ptr() as usize };
+        let target = op.as_mut_ptr() as usize;
+        let path = MissionPath { mission: &m, ops, op: target, steps: steps.as_mut_ptr() as usize };
         let at = path.steps + duration;
         let lev = Levers { speed: 2, clear_skill: true, any_operators: true, ..Levers::VANILLA };
         let mut out = Outcome::default();
         for (levers, dur, skill, min) in [(lev, 80, parsed::SKILL_NONE, 1), (Levers::VANILLA, 160, 123, 3)] {
             mission(&mut ctx, &mut out, &mut None, None, ops, &m, Some(&levers));
             assert_eq!(safe::read::<u32>(at), Some(dur));
-            assert_eq!(safe::read::<u16>(ops + parsed::OP_SKILL_REQ), Some(skill));
-            assert_eq!(safe::read::<u32>(ops + parsed::OP_MIN_OPERATORS), Some(min));
+            assert_eq!(safe::read::<u16>(target + 0xA0), Some(63));
+            assert_eq!(safe::read::<u16>(target + 0xA2), Some(skill));
+            assert_eq!(safe::read::<u32>(target + 0x90), Some(min));
         }
         assert_eq!((out.rewritten, ctx.written, ctx.failed), (2, 6, 0));
 
@@ -650,15 +657,15 @@ mod tests {
         let item_slot = (&raw const slot) as usize;
         let mut costs = [0u8; 3 * parsed::COST_STRIDE];
         let base = costs.as_mut_ptr() as usize;
-        field(&mut op, parsed::OP_COSTS, base);
-        field(&mut op, parsed::OP_COST_COUNT, 3u32);
+        field(op, 0x70, base);
+        field(op, 0x78, 3u32);
         for (i, (idx, item, count)) in [(3u16, 11u32, 4000i64), (1, 12, 225), (2, 14, 120)].into_iter().enumerate() {
             field(&mut items, usize::from(idx) * manager::ENTRY_STRIDE, item);
             field(&mut costs, i * parsed::COST_STRIDE, idx);
             field(&mut costs, i * parsed::COST_STRIDE + 8, count);
         }
         let original = costs;
-        let original_op = op;
+        let original_op = *op;
         let mut cost_ctx = Ctx::new();
         cost_ctx.pin = ctx.pin;
         let mut run = |percent| {
@@ -673,7 +680,8 @@ mod tests {
             field(&mut expected, parsed::COST_STRIDE + 8, food);
             field(&mut expected, 2 * parsed::COST_STRIDE + 8, stone);
             assert_eq!(costs, expected);
-            assert_eq!(op, original_op);
+            assert_eq!(*op, original_op);
+            assert_eq!(*first, [0x55; 0x100]);
         }
         field(&mut items, 2 * manager::ENTRY_STRIDE, 11u32);
         assert_eq!(run(50).key, 1);
@@ -683,9 +691,9 @@ mod tests {
         assert_eq!(run(25).refused, 1, "mixed percentages");
         assert_eq!(safe::read::<i64>(base + 2 * parsed::COST_STRIDE + 8), Some(120));
         field(&mut costs, parsed::COST_STRIDE + 8, 225i64);
-        field(&mut op, parsed::OP_COST_COUNT, 4u32);
+        field(op, 0x78, 4u32);
         assert_eq!(run(50).shape, 1);
-        field(&mut op, parsed::OP_COST_COUNT, 3u32);
+        field(op, 0x78, 3u32);
         field(&mut entry, manager::ENTRY_EXPIRY, 0u64);
         assert_eq!(run(50).refused, 1);
         field(&mut entry, manager::ENTRY_EXPIRY, manager::PINNED);
@@ -693,7 +701,7 @@ mod tests {
 
         // Simulate replacement after planning, including identical copies
         // where checking just the keys, counts and field values would pass.
-        let mut other_op = op;
+        let mut other_op = *op;
         let mut other_steps = steps.clone();
         let mut refused = || {
             assert!(!ctx.put(&path, at, 160u32, 80));
@@ -702,9 +710,9 @@ mod tests {
         field(&mut rec, parsed::REC_OPS, other_op.as_mut_ptr() as usize);
         refused();
         field(&mut rec, parsed::REC_OPS, ops);
-        field(&mut op, parsed::OP_STEPS, other_steps.as_mut_ptr() as usize);
+        field(op, parsed::OP_STEPS, other_steps.as_mut_ptr() as usize);
         refused();
-        field(&mut op, parsed::OP_STEPS, path.steps);
+        field(op, parsed::OP_STEPS, path.steps);
         let mut changed = |buf: &mut [u8], offset, original: u32| {
             field(buf, offset, original + 1);
             refused();
@@ -712,8 +720,8 @@ mod tests {
         };
         changed(&mut rec, parsed::REC_KEY, m.node_key);
         changed(&mut rec, parsed::REC_OP_COUNT, m.node_missions);
-        changed(&mut op, parsed::OP_KEY, m.key);
-        changed(&mut op, parsed::OP_STEP_COUNT, m.steps);
+        changed(op, parsed::OP_KEY, m.key);
+        changed(op, parsed::OP_STEP_COUNT, m.steps);
         field(&mut entry, manager::ENTRY_EXPIRY, 0u64);
         refused();
         field(&mut entry, manager::ENTRY_EXPIRY, manager::PINNED);

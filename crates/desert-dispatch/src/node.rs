@@ -8,7 +8,7 @@
 //! over values somebody else read, so it compiles and is unit tested natively
 //! on Linux.
 //!
-//! Every offset comes from `docs/findings/2026-09-10-dispatch.md`, which
+//! The original offsets come from `docs/findings/2026-09-10-dispatch.md`, which
 //! recovered them from the field-by-field record copy in `FUN_140ee53d0` and
 //! corroborated them in the validator and the UI. They are **parsed-object**
 //! offsets - the objects the game's record loader produced - not offsets into
@@ -78,6 +78,13 @@ use crate::remember::Mission;
 /// the same one `desert_harvest::gatherer::hook::reapply` walks: a `u32` record count
 /// and an array of record-object pointers, null where the game has not loaded
 /// that record yet.
+///
+/// # Build 27471360
+///
+/// The mission reader at RVA `0x180DC30` resolves a four-byte name key to a
+/// two-byte index at `+0x6C`. The group follows at `+0x6E`. From the material
+/// vector onward each field moved back by 0x28 bytes. The node still holds
+/// the vector at `+0xC8`, and the step list and operation key stayed put.
 ///
 /// # Re-derived for builds 26345091 and 26356046 (2026-11-01)
 ///
@@ -203,14 +210,9 @@ pub mod parsed {
     /// as before (the field table places the list, not its count).
     pub const REC_OP_COUNT: usize = 0xD0;
 
-    /// Bytes per operation entry: `0x120`, unchanged. CONFIRMED by code on the
-    /// new builds (`lea rcx,[rax+rax*8]; shl rcx,5` and `add r,0x120` in every
-    /// lookup).
-    ///
-    /// **26949954: `0x128`**: the list reader `+0x1815470` indexes with
-    /// `imul rcx,rax,0x128`, and the last field, `operationStringKey`, moved
-    /// from `+0x118` to `+0x120`.
-    pub const OP_STRIDE: usize = 0x128;
+    /// Build 27471360 indexes the mission list with `shl rcx,8` at
+    /// RVA `0x183A227`. The final field, operationStringKey, starts at +0xF8.
+    pub const OP_STRIDE: usize = 0x100;
     /// Pointer to the entry's step list, at `entry+0x08`. Three steps, always,
     /// one per operation state (`cpp-operation-state-goto`, `-working`,
     /// `-leave`). Unchanged on 26345091/26356046: the operation copy hands
@@ -245,76 +247,26 @@ pub mod parsed {
     ///
     /// **26949954: `entry+0x68`**, `operationKey` (`+0x60` on 26636972).
     pub const OP_KEY: usize = 0x68;
-    /// `u16` FactionOperationGroupKey, at `entry+0x88` (`0x90` through
-    /// 25477059). Two bytes, not four: reading a `u32` here picks up stale
-    /// bytes and turns the nine distinct vanilla groups into 592
-    /// (`docs/reference-internals.md` section 20.19). The decoder widens it to
-    /// `u32` for the log line.
-    ///
-    /// From the operation copy: one 8-byte field between the key's text
-    /// wrappers went away, so `+0x80` (u8) became `+0x78`, the `+0x88` text
-    /// became `+0x80`, and the `u16` that followed it moved from `+0x90` to
-    /// `+0x88` (`movzx eax,word [rdi+0x88]`). UNCONFIRMED in game: right, the
-    /// dump shows nine distinct groups `0..8` again.
-    ///
-    /// **26949954: `entry+0x90`, inferred**: `operationGroupInfo` is one of
-    /// the fields the field table does not place, and every placed field
-    /// between `operationName` (`+0x68` -> `+0x70`) and `resourceDataList`
-    /// (`+0x90` -> `+0x98`) moved by 8.
-    pub const OP_GROUP: usize = 0x90;
+    /// The group occupies the two bytes between the name index and the
+    /// material vector. The decoder widens it for logging.
+    pub const OP_GROUP: usize = 0x6E;
 
-    /// FactionScheduleInfo.resourceDataList on 27311695. The reader at
-    /// +0x1837560 indexes 32-byte FixedMaterialData rows. Item is a u16
-    /// iteminfo index at +0, quantity is i64 at +8. Coupon count is separate.
-    pub const OP_COSTS: usize = 0x98;
-    pub const OP_COST_COUNT: usize = 0xa0;
+    /// The resourceDataList reader at RVA 0x1839B80 appends 32-byte
+    /// FixedMaterialData rows. Each has a u16 item index at +0 and i64
+    /// quantity at +8. Coupon count is separate.
+    pub const OP_COSTS: usize = 0x70;
+    pub const OP_COST_COUNT: usize = 0x78;
     pub const COST_STRIDE: usize = 0x20;
     pub const COST_AMOUNT: usize = 8;
-    /// `u32` at `entry+0xC0`, meaning unknown. **Not the duration.**
-    ///
-    /// Decompilation read the completion test as `step >= [entry+0xC0]` and
-    /// concluded this was the mission length in steps ("days"). A dump of a
-    /// vanilla table reads it as exactly `1` for **every one of 936 missions**,
-    /// so whatever it is - a step count that is always one, a kind byte
-    /// widened to a word, a flag - it is not a duration and nothing should be
-    /// scaled through it. The real duration is [`STEP_DURATION`].
-    ///
-    /// It is still read on every pass, and still reported on the mission line
-    /// as `c0=`, precisely because it is constant today: a field that starts
-    /// varying after a game update is worth seeing.
-    ///
-    /// At `entry+0xAC` on 26345091/26356046 (`0xC0` through 25477059; the name
-    /// keeps the old offset because the log label `c0=` does). The operation
-    /// copy dropped the 8-byte text wrapper that sat at the old `+0xB8`, so the
-    /// run of five `u32`s that was `+0xC0..+0xD0` is now `+0xAC..+0xBC`.
-    /// UNCONFIRMED in game: right, the dump reads `1` on every mission again.
-    ///
-    /// **26949954: `entry+0xB4`**. The field table names it: `operationDay`
-    /// (`+0xAC` on 26636972), which a constant `1` fits.
-    pub const OP_UNKNOWN_C0: usize = 0xB4;
-    /// `u32` minimum operator count, at `entry+0xB0` (`0xC4` through
-    /// 25477059). The hard gate - and `0` is *stricter* than `1`, not laxer.
-    ///
-    /// CONFIRMED by code on the new builds: the reward function's
-    /// surplus-worker term, which read `[op+0xC4]` on 25116796, reads
-    /// `[op+0xB0]` in the same place, and the operation copy puts it second in
-    /// the five-`u32` run.
-    ///
-    /// **26949954: `entry+0xB8`**, `needOperatorMinCount`.
-    pub const OP_MIN_OPERATORS: usize = 0xB8;
-    /// `u32` maximum operator count, at `entry+0xB4` (`0xC8` through
-    /// 25477059). Display only. From the operation copy's order alone;
-    /// UNCONFIRMED in game: right, it is never below the minimum.
-    ///
-    /// **26949954: `entry+0xBC`**, `needOperatorMaxCount`.
-    pub const OP_MAX_OPERATORS: usize = 0xBC;
-    /// `u32` standard combat power, at `entry+0xB8` (`0xCC` through
-    /// 25477059). The success-ratio divisor. From the operation copy's order
-    /// alone; UNCONFIRMED in game: right, the dump splits it `10000`/`0` along
-    /// the missions with and without a reward-set-1 row, as before.
-    ///
-    /// **26949954: `entry+0xC0`**, `maxCombatPower`.
-    pub const OP_COMBAT_POWER: usize = 0xC0;
+    /// operationDay is 1 for all 939 missions. The identifier retains its
+    /// historical offset for the `c0=` log field. Duration lives in the step.
+    pub const OP_UNKNOWN_C0: usize = 0x8C;
+    /// needOperatorMinCount. One opens the gate. Zero is stricter.
+    pub const OP_MIN_OPERATORS: usize = 0x90;
+    /// needOperatorMaxCount, used for display.
+    pub const OP_MAX_OPERATORS: usize = 0x94;
+    /// maxCombatPower, the success-ratio divisor.
+    pub const OP_COMBAT_POWER: usize = 0x98;
 
     /// `u16` work-stat index at [`OP_SKILL_STAT`]: the *skill category* a mission
     /// pays a bonus for. [`SKILL_NONE`] means none; 231 of 936 vanilla missions
@@ -339,7 +291,7 @@ pub mod parsed {
     ///
     /// **26949954: `entry+0xC8`**, `FactionScheduleInfo_StatData.statusInfo`
     /// (its per-point value `addRewardPercentByStat` `+0xC8` -> `+0xD0`).
-    pub const OP_SKILL_STAT: usize = 0xC8;
+    pub const OP_SKILL_STAT: usize = 0xA0;
     /// `i16` required `Skill`-table index, at [`OP_SKILL_REQ`]. [`SKILL_NONE`]
     /// (`-1`) means no requirement; 147 of 936 vanilla missions set one, over
     /// 13 distinct values.
@@ -366,25 +318,14 @@ pub mod parsed {
     /// `cmp word [op+0xC2],0xFFFF` and returns true on a match.
     ///
     /// **26949954: `entry+0xCA`**, `needSkillInfo`.
-    pub const OP_SKILL_REQ: usize = 0xCA;
+    pub const OP_SKILL_REQ: usize = 0xA2;
     /// The "no skill" sentinel both fields carry: `0xFFFF`, which is the `-1`
     /// the game's own `i16` comparison tests for.
     pub const SKILL_NONE: u16 = 0xFFFF;
 
-    /// Pointer to the entry's condition list, at `entry+0xE0` (`0xF8` through
-    /// 25477059). From the operation copy: the vector it hands to the
-    /// condition-list copy is `entry+0xE0`, where `FUN_140ee53d0` handed
-    /// `+0xF8`, after the same three position floats (now `+0xD0`/`+0xD8`).
-    /// UNCONFIRMED in game: right, every mission has 1 to 5 conditions and
-    /// none has 0.
-    ///
-    /// **26949954: `entry+0xE8`**, `conditionOptionList`.
-    pub const OP_CONDS: usize = 0xE8;
-    /// Count of those conditions, at `entry+0xE8` (`0x100` through 25477059),
-    /// the vector's count at `vec+0x08`. Same evidence as [`OP_CONDS`].
-    ///
-    /// **26949954: `entry+0xF0`**.
-    pub const OP_COND_COUNT: usize = 0xF0;
+    /// conditionOptionList pointer and count.
+    pub const OP_CONDS: usize = 0xC0;
+    pub const OP_COND_COUNT: usize = 0xC8;
     /// Bytes per condition entry:
     /// `{u16 conditioninfo key, u16 showFlag, u16 failReasonStringKey, u16}`.
     /// **UNCONFIRMED on 26345091/26356046**: the condition-list copy is a
@@ -399,7 +340,7 @@ pub mod parsed {
     pub const COND_SHOW: usize = 0x02;
     pub const COND_FAIL: usize = 0x04;
 
-    /// `u16` `dropsetinfo` row index, reward set 1, at `entry+0xA8`.
+    /// `u16` `dropsetinfo` row index, reward set 1, at `entry+0x80`.
     /// [`REWARD_NONE`] means the mission pays no items from that set.
     ///
     /// The index is the **manager row directly**: the game's accessor is
@@ -417,13 +358,12 @@ pub mod parsed {
     /// **26949954: `entry+0xA8`**, `rewardDropSetInfo`. The row index is still a
     /// manager row, but the row's object may now be absent (not loaded or
     /// evicted): see `lib.rs`.
-    pub const OP_REWARD_1: usize = 0xA8;
-    /// `u16` `dropsetinfo` row index, reward set 2, at `entry+0xA2` (`0xAA`
-    /// through 25477059). Same evidence as [`OP_REWARD_1`].
+    pub const OP_REWARD_1: usize = 0x80;
+    /// `u16` `dropsetinfo` row index, reward set 2, at `entry+0x82`.
     ///
     /// **26949954: `entry+0xAA`**; the field table calls this one
     /// `rewardDropMoney`.
-    pub const OP_REWARD_2: usize = 0xAA;
+    pub const OP_REWARD_2: usize = 0x82;
     /// The "no row" sentinel both reward-set fields carry.
     pub const REWARD_NONE: u16 = 0xFFFF;
 
@@ -1039,7 +979,7 @@ pub fn plan_mission(van: Mission, cur: Mission, lev: &Levers) -> MissionPlan {
         }
     }
 
-    // 2. Required skill: entry + 0xDA, u16, 0xFFFF to clear. `entry + 0xD8`,
+    // 2. Required skill: OP_SKILL_REQ, u16, 0xFFFF to clear. `OP_SKILL_STAT`,
     //    two bytes below it, is the reward-bonus stat and is never touched.
     let want = lev.skill_req(van.skill_req);
     if want != cur.skill_req {
@@ -1050,7 +990,7 @@ pub fn plan_mission(van: Mission, cur: Mission, lev: &Levers) -> MissionPlan {
         }
     }
 
-    // 3. Minimum operators: entry + 0xC4, u32, 1 to open up.
+    // 3. Minimum operators: OP_MIN_OPERATORS, u32, 1 to open up.
     let want = lev.min_operators(van.min_operators);
     if want != cur.min_operators {
         if (want == 0 && want != van.min_operators)
@@ -1245,7 +1185,7 @@ pub struct Operation {
     pub conds: Vec<Cond>,
 }
 
-/// The scalar fields of one 0x120-byte operation entry, decoded from the
+/// The scalar fields of one parsed operation entry, decoded from the
 /// entry's own bytes rather than read one guarded field at a time.
 ///
 /// This is what makes the offsets testable natively: the live path
@@ -2413,35 +2353,29 @@ mod tests {
         b[off..off + v.len()].copy_from_slice(v);
     }
 
-    /// The bytes of one operation entry, laid out at the offsets `mod parsed`
-    /// claims, carrying one real vanilla mission: a Fishing dispatch, whose
-    /// `+0xD8`/`+0xDA` pair the live cross-check resolved to work stat 63 and
-    /// required skill 1944.
-    fn vanilla_op_bytes() -> [u8; parsed::OP_STRIDE] {
-        let mut b = [0u8; parsed::OP_STRIDE];
-        put(&mut b, parsed::OP_KEY, &1_000_902u32.to_le_bytes());
-        put(&mut b, parsed::OP_GROUP, &7u32.to_le_bytes());
-        put(&mut b, parsed::OP_REWARD_1, &6244u16.to_le_bytes());
-        put(&mut b, parsed::OP_REWARD_2, &parsed::REWARD_NONE.to_le_bytes());
-        put(&mut b, parsed::OP_UNKNOWN_C0, &1u32.to_le_bytes());
-        put(&mut b, parsed::OP_MIN_OPERATORS, &3u32.to_le_bytes());
-        put(&mut b, parsed::OP_MAX_OPERATORS, &5u32.to_le_bytes());
-        put(&mut b, parsed::OP_COMBAT_POWER, &1234u32.to_le_bytes());
-        put(&mut b, parsed::OP_SKILL_STAT, &63u16.to_le_bytes());
-        put(&mut b, parsed::OP_SKILL_REQ, &1944u16.to_le_bytes());
+    /// Use the offsets from the 27471360 reader independently of the decoder.
+    /// A nonzero name index and a nonzero vector address flank the u16 group.
+    fn vanilla_op_bytes() -> [u8; 0x100] {
+        let mut b = [0u8; 0x100];
+        put(&mut b, 0x68, &1_000_902u32.to_le_bytes());
+        put(&mut b, 0x6C, &321u16.to_le_bytes());
+        put(&mut b, 0x6E, &7u16.to_le_bytes());
+        put(&mut b, 0x70, &0x1234_5678u64.to_le_bytes());
+        put(&mut b, 0x80, &6244u16.to_le_bytes());
+        put(&mut b, 0x82, &u16::MAX.to_le_bytes());
+        put(&mut b, 0x8C, &1u32.to_le_bytes());
+        put(&mut b, 0x90, &3u32.to_le_bytes());
+        put(&mut b, 0x94, &5u32.to_le_bytes());
+        put(&mut b, 0x98, &1234u32.to_le_bytes());
+        put(&mut b, 0xA0, &63u16.to_le_bytes());
+        put(&mut b, 0xA2, &1944u16.to_le_bytes());
         b
     }
 
-    /// The offsets, tested the only way that can fail when one of them is
-    /// wrong: by decoding bytes laid out the way the game's records are.
-    ///
-    /// This replaces a test that asserted `OP_KEY == 0x60` and friends, which
-    /// could not fail - editing a constant and its assertion together left it
-    /// green. Here the field values and the offsets are stated in two different
-    /// places, so a moved constant moves one and not the other.
     #[test]
     fn an_operation_entrys_bytes_decode_to_the_fields_at_those_offsets() {
         let b = vanilla_op_bytes();
+        assert_eq!(parsed::OP_STRIDE, b.len());
         let f = decode_operation(&b).expect("a full entry decodes");
         assert_eq!(f.key, 1_000_902);
         assert_eq!(f.group, 7);
@@ -2451,8 +2385,8 @@ mod tests {
         assert_eq!((f.reward1, f.reward2), (6244, parsed::REWARD_NONE));
         // The two skill fields are two bytes apart and must not be swapped:
         // the requirement gates the mission, the stat only pays a bonus.
-        assert_eq!(f.skill_req, 1944, "+0xDA is the required Skill index");
-        assert_eq!(f.skill_stat, 63, "+0xD8 is the work-stat bonus basis");
+        assert_eq!(f.skill_req, 1944, "+0xA2 is the required Skill index");
+        assert_eq!(f.skill_stat, 63, "+0xA0 is the work-stat bonus basis");
 
         // A buffer that stops short of the last named field decodes to
         // nothing rather than to a plausible-looking half-entry.
@@ -2899,7 +2833,7 @@ mod tests {
         assert!(line.contains("missions 2"), "{line}");
         assert!(line.contains("duration 20..80 tenths of an hour (2.0h..8.0h"), "{line}");
         assert!(line.contains("median 80 = 8.0h"), "{line}");
-        assert!(line.contains("operationDay(+0xB4) 1..1"), "{line}");
+        assert!(line.contains("operationDay(+0x8C) 1..1"), "{line}");
         assert!(line.contains("min operators 1..4"), "{line}");
         assert!(line.contains("missions with no conditions 1"), "{line}");
         assert!(line.contains("distinct condition subtypes 1"), "{line}");

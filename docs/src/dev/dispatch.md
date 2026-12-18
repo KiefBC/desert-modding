@@ -8,7 +8,30 @@ The dispatch subsystem began as a read-only census of the game's dispatch missio
 
 **Why hooks.** Through 26636972 every static-info table was parsed once during loading and its objects lived for the session, and this crate edited those parsed objects from its own thread, with no hook and no code patch. Since 26949954, by the game's code, a record can be loaded on demand and its parsed object freed 30 s after its last access, then re-parsed from disk (`desert_core::manager`): a freshly re-parsed record would be vanilla until the next poll, and a dropset row is typically parsed at the moment the game rolls it, so the roll would pay vanilla. The edit had to move into the loader, where every load passes. What the two launches so far (both 2026-11-29) showed is the other path: both tables parsed whole at boot through the same loaders, and no on-demand load of either in those sessions (`records seen` stayed at 1120 and 15420). On the second, with the guard fixed, the hooks read and walked every record they own (below); every lever was at 1, so **no edit has been seen in game on this build**.
 
-A dispatch mission is not its own table: it is a sub-record of a `FactionNodeInfo` record. Parsed, it is 0x128 bytes, pointer at `record+0xC8`, count at `+0xD0` on 26949954 (`node::parsed`; 0x120 bytes at `+0xC0`/`+0xC8` on 26345091 to 26636972, `+0xA0`/`+0xA8` through 25477059). On disk it is a `FactionScheduleInfo` inside the `factionnode` record, walked by `desert_core::dispatch_walk`.
+Each dispatch mission is a `FactionScheduleInfo` inside a `FactionNodeInfo` record.
+Build 27471360 replaced the inline localized `operationName` with a four-byte key.
+Both the plugin and the dropset generator read that key before the two-byte group.
+In memory the game stores the resolved name index at `+0x6C` and the group at
+`+0x6E`. Mission entries shrank from `0x128` to `0x100` bytes. The node still
+holds the list at `+0xC8` and its count at `+0xD0`. The Windows live-edit test
+targets the second mission to catch errors in the entry size.
+
+### Checking the mission layout after an update
+
+Run the Dispatch suites with a fresh extraction while evaluating a new build.
+The full verification recipe also requires the reviewed hashes for that build.
+
+```bash
+export CD_TABLES="$(mktemp -d)"
+just extract-tables --out "$CD_TABLES"
+CD_REQUIRE_TABLES=1 nix develop --command cargo test --locked --release \
+    --target x86_64-unknown-linux-gnu -p desert-core -p desert-dispatch \
+    --test dispatch_walk_real --test banking_real --test patch_real -- --ignored --nocapture
+```
+
+On build 27471360 all 1,120 nodes must parse, including 705 nodes with 939 missions.
+The executable tests check the game's field reads, mission stride, loader prologues
+and banking gates. The table tests check edits against copies of the archived records.
 
 ## Reaching the tables
 
@@ -49,9 +72,9 @@ The loader and the live pass use different representations of the same settings.
 | Lever | Raw field (load) | Parsed field (live) |
 | --- | --- | --- |
 | `Speed` | the **middle** step's `operationProgress`, `u32` tenths of an hour, `vanilla / Speed` floored at one tenth | `steps[1]+0x08` (`STEP_DURATION`) |
-| `MaterialReduction` | `resourceDataList` quantity at row +12, 30-byte stride | list at +0x98, count at +0xA0, quantity at row +8, 32-byte stride |
-| `NoSkillRequirement` | `needSkillInfo`, a `u32` `Skill` **key**: write `0` | `OP_SKILL_REQ` `+0xCA`, a `u16` index: write `0xFFFF` |
-| `AnyOperatorCount` | `needOperatorMinCount`, `u32`: write `1` | `OP_MIN_OPERATORS` `+0xB8` |
+| `MaterialReduction` | `resourceDataList` quantity at row +12, 30-byte stride | list at +0x70, count at +0x78, quantity at row +8, 32-byte stride |
+| `NoSkillRequirement` | `needSkillInfo`, a `u32` `Skill` **key**: write `0` | `OP_SKILL_REQ` `+0xA2`, a `u16` index: write `0xFFFF` |
+| `AnyOperatorCount` | `needOperatorMinCount`, `u32`: write `1` | `OP_MIN_OPERATORS` `+0x90` |
 | `Rewards` | the `i64` min/max pair of every entry but kind 13, in `DISPATCH_REWARD_KEYS` rows (221) | entry `+0x38`/`+0x40` |
 | `Pouches` / `Breakables` (`[Harvest]`) | the same pair, kind 0 only, in `dropset_table::ROWS` (88 + 15) | the same |
 
@@ -59,7 +82,7 @@ On 26949954's tables `patch_real` pins what a full set of levers does: all 939 m
 
 ### Material cost reduction
 
-On build 27311695 the 939 operations have 2,648 cost rows. The slider covers
+On build 27471360 the 939 operations have 2,648 cost rows. The slider covers
 1,744 rows across 858 missions. Camp Funds (key 11) are never discounted.
 All 81 funds-only operations, including banking, stay unchanged.
 

@@ -311,7 +311,7 @@ pub fn factionnode(rec: &[u8], key: u32, index: usize) -> Result<FactionNode, St
         let n = r.n()?;
         r.skip(12 * n)
     })?; // wayPointDataList
-    // +0xC0 factionScheduleInfoList (FactionScheduleInfo 0x141706D00).
+    // +0xC8 factionScheduleInfoList (FactionScheduleInfo on 27471360).
     r.each(|r| {
         r.u8()?;
         r.each(|r| {
@@ -323,7 +323,7 @@ pub fn factionnode(rec: &[u8], key: u32, index: usize) -> Result<FactionNode, St
         r.each(|r| r.skip(12))?; // deliveringItemList
         r.keys()?;
         r.skip(12 + 2 + 4)?;
-        r.ls()?; // operationName
+        r.u32()?; // operationName reference (27471360)
         r.skip(2)?; // operationGroup
         r.each(|r| r.skip(FIXED_MATERIAL))?;
         out.dispatch.push(r.u32()?); // rewardDropSetInfo
@@ -339,7 +339,7 @@ pub fn factionnode(rec: &[u8], key: u32, index: usize) -> Result<FactionNode, St
         }
         Ok(())
     })?;
-    // +0xD0 researchDataList: u32 key, then 0x141707560.
+    // researchDataList: u32 key, then the research record.
     r.each(|r| {
         r.skip(4 + 4)?;
         r.ls()?;

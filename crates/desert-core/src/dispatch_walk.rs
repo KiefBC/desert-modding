@@ -29,9 +29,8 @@
 //!
 //! # A mission (`FactionScheduleInfo`), on disk
 //!
-//! Field names from `analysis/field-offsets-26949954.md` (the deserializer's
-//! own read-failure strings, in stream order); the parsed offsets beside them
-//! are `desert_dispatch::node::parsed`'s.
+//! Build 27471360 stores a four-byte name reference where older builds
+//! stored a localized string. Parsed offsets refer to `desert_dispatch::node::parsed`.
 //!
 //! ```text
 //! u8   scheduleType
@@ -46,19 +45,19 @@
 //! u32 periodTimeInSecond, u32 moveStartTimeHour, u32 moveStartTimeMinute,
 //! u8 uiSpecialIcon, u8 isRewardToLevel
 //! u32  operationKey                     (parsed +0x68)
-//! localised operationName
-//! u16  operationGroupInfo               (parsed +0x90)
-//! list resourceDataList (30 bytes each)
+//! u32  operationName                    (parsed u16 +0x6C)
+//! u16  operationGroupInfo               (parsed +0x6E)
+//! list resourceDataList (30 bytes each, parsed vector +0x70)
 //! u32  rewardDropSetInfo, u32 rewardDropMoney   dropset KEYS on disk; the
-//!                                       parsed u16 row indices +0xA8/+0xAA
+//!                                       parsed u16 row indices +0x80/+0x82
 //! u32  equipItemInfo, u32 targetLevelInfo
-//! u32  operationDay                     (parsed +0xB4, the constant-1 field)
-//! u32  needOperatorMinCount             <- AnyOperatorCount (parsed +0xB8)
+//! u32  operationDay                     (parsed +0x8C, the constant-1 field)
+//! u32  needOperatorMinCount             <- AnyOperatorCount (parsed +0x90)
 //! u32  needOperatorMaxCount, u32 maxCombatPower
 //! string operationTypeString
-//! u32  statusInfo                       a `statusinfo` KEY (parsed u16 +0xC8)
+//! u32  statusInfo                       a `statusinfo` KEY (parsed u16 +0xA0)
 //! u32  needSkillInfo                    <- NoSkillRequirement: a `Skill` KEY
-//!                                          on disk, 0 = none (parsed u16 +0xCA)
+//!                                          on disk, 0 = none (parsed u16 +0xA2)
 //! i64  addRewardPercentByStat, 12 scheduleSpawnPivot
 //! list conditionOptionList: optional condition, u8, u32, u32
 //! list operationAdditionalDataList (12 bytes each)
@@ -126,7 +125,7 @@ pub const DURATION_STEP: usize = 1;
 /// in [`Mission::leaves_total`].
 pub const MISSION_LEAVES: usize = 16;
 
-/// Each mission on build 27311695 has at most five distinct camp resources.
+/// Each mission on build 27471360 has at most five distinct camp resources.
 pub const MAX_COSTS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,7 +241,7 @@ fn mission(r: &mut Cursor, index: usize) -> Walked<Mission> {
     r.skip_keys()?; // deliveryCharacterInfoList
     r.skip(12 + 2)?;
     let key = r.u32()?;
-    r.ls()?; // operationName
+    r.u32()?; // operationName reference (27471360)
     let group = r.u16()?;
     let costs = resources(r)?; // resourceDataList
     let reward = r.u32()?;
@@ -428,13 +427,6 @@ pub fn dropset(rec: &[u8], key: u32, index: usize) -> Walked<DropRow> {
 /// Public, so the other crates' tests build the same bytes, and harmless in
 /// the plugin (nothing calls it there).
 pub mod fixture {
-    /// A localised string: `u8` kind, `u64` key, string.
-    fn ls(out: &mut Vec<u8>, key: u64, text: &[u8]) {
-        out.push(0);
-        out.extend_from_slice(&key.to_le_bytes());
-        s(out, text);
-    }
-
     fn s(out: &mut Vec<u8>, text: &[u8]) {
         out.extend_from_slice(&(text.len() as u32).to_le_bytes());
         out.extend_from_slice(text);
@@ -477,7 +469,7 @@ pub mod fixture {
         u32s(out, &[1, 9]); // deliveryCharacterInfoList
         out.extend_from_slice(&[0u8; 14]);
         u32s(out, &[m.key]);
-        ls(out, (u64::from(m.key) << 32) | 1, b"name");
+        u32s(out, &[0xE93A_51F8]); // operationName reference
         out.extend_from_slice(&3u16.to_le_bytes()); // group
         u32s(out, &[3]);
         for (item, count) in [(11, 4_000i64), (12, 225), (14, 120)] {
