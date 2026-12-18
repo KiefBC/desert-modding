@@ -556,9 +556,10 @@ unsafe fn release_swap_chain_references(operation: &str) {
     let present = PRESENT_TID.load(Ordering::Relaxed);
     let current = GetCurrentThreadId();
     if present != 0 && present != current {
-        error!(
-            "{operation} is on thread {current} but Present is on thread {present}; skipping the \
-             DX12 pipeline reset to avoid racing it"
+        // DXGI can still succeed. The caller logs any failure after the call.
+        debug!(
+            "Skipping DX12 pipeline reset before {operation} on thread {current} \
+             because Present runs on thread {present}"
         );
         return;
     }
@@ -721,6 +722,7 @@ unsafe fn handle_swap_chain_created(
     result: HRESULT,
 ) {
     if result.is_err() {
+        error!("DXGI swap-chain creation failed with {result:?} for {hwnd:?}");
         return;
     }
 
@@ -985,6 +987,10 @@ unsafe extern "system" fn dxgi_swap_chain_resize_buffers_impl(
     let result =
         dxgi_swap_chain_resize_buffers(p_this, buffer_count, width, height, new_format, flags);
     if result.is_err() {
+        error!(
+            "ResizeBuffers failed with {result:?} (size={width}x{height}, buffers={buffer_count}, \
+             format={new_format:?}, flags={flags:#x})"
+        );
         return result;
     }
 
@@ -1012,6 +1018,7 @@ unsafe extern "system" fn dxgi_swap_chain_set_source_size_impl(
     trace!("Call IDXGISwapChain2::SetSourceSize trampoline");
     let result = dxgi_swap_chain_set_source_size(swap_chain.clone(), width, height);
     if result.is_err() {
+        error!("SetSourceSize failed with {result:?} (size={width}x{height})");
         return result;
     }
 
@@ -1093,6 +1100,10 @@ unsafe extern "system" fn dxgi_swap_chain_resize_buffers1_impl(
     );
 
     if result.is_err() {
+        error!(
+            "ResizeBuffers1 failed with {result:?} (size={width}x{height}, buffers={buffer_count}, \
+             format={new_format:?}, flags={flags:#x})"
+        );
         return result;
     }
 

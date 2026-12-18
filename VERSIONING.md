@@ -6,11 +6,11 @@ for the workspace's benefit and are never tagged or released.
 
 | Crate | Version | Ships | Tagged |
 | --- | --- | --- | --- |
-| `desert-tooling` | 0.19.2 | `DesertTooling.asi` | `desert-tooling-v0.19.2` |
+| `desert-tooling` | 0.19.3 | `DesertTooling.asi` | `desert-tooling-v0.19.3` |
 | `desert-harvest` | 0.12.2 | nothing, linked in | never |
 | `desert-overlay` | 0.3.0 | nothing, linked in | never |
-| `desert-dispatch` | 0.7.0 | nothing, linked in | never |
-| `desert-core` | 0.16.2 | nothing, linked in | never |
+| `desert-dispatch` | 0.7.1 | nothing, linked in | never |
+| `desert-core` | 0.16.3 | nothing, linked in | never |
 
 ## What the version actually describes
 
@@ -229,8 +229,8 @@ and a MINOR if the new build needs something new from them: a key, a setting, a 
 6. Commit, get it onto `main` (the release branch) through the `dev` -> `main` pull request, then
    tag the merge commit on `main` and push the tag.
    ```bash
-   git tag desert-tooling-v0.19.2
-   git push origin desert-tooling-v0.19.2
+   git tag desert-tooling-v0.19.3
+   git push origin desert-tooling-v0.19.3
    ```
 7. The release workflow accepts `desert-tooling-v*` tags. It checks that the commit is
    on `main` and the tag matches the plugin manifest, runs the checks, then publishes the

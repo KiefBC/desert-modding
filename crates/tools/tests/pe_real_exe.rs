@@ -36,8 +36,8 @@ fn headers_are_the_expected_shape() {
     assert_eq!(pe.sections.len(), 13);
 
     // DO NOT select a section by its name. This exe's section names are
-    // scrambled, and scrambled differently on every build. On 27311695 the first section is .sdata and the
-    // exception directory is in .debug$P. Build 27031466:
+    // scrambled, and scrambled differently on every build. On 27471360 the first section is .impdata and the
+    // exception directory is in .xtls. Build 27031466:
     //
     //   .shared .reloc .trace .bss .xtls .text1 .00cfg .sxdata .code .impdata
     //   .tls .data
@@ -97,20 +97,20 @@ fn headers_are_the_expected_shape() {
     assert_eq!(
         names,
         [
-            ".sdata", ".bss", ".sbss", ".trace", ".link", ".arch", ".tls", ".shared", ".ecode",
-            ".debug", ".text", ".xtls", ".debug$P",
+            ".impdata", ".debug", ".tls$", ".debug$P", ".xcode", ".shared", ".sxdata",
+            ".xdata", ".text", ".rodata", ".sbss", ".rdata", ".xtls",
         ],
         "the section names moved again - a game update, not a parser bug"
     );
-    // `get_pos` (RVA 0x1A62B40 on 27311695, 0x1A36070 on 26949954, 0x199F370 on 26636972, 0x19399B0
+    // `get_pos` (RVA 0x1A65340 on 27471360, 0x1A36070 on 26949954, 0x199F370 on 26636972, 0x19399B0
     // on 26480954, 0x1938D70 on 26423880, 0x19375C0 on 26361232, 0x1937610 on
     // 26356046 as on 26345091, see tests/dis_cli.rs) is code, in the section
-    // that happens to be called `.shared` this build (`.srdata` on 26949954, `.reloc` on 26636972,
+    // that happens to be called `.impdata` this build (`.srdata` on 26949954, `.reloc` on 26636972,
     // `.text1` on 26480954, `.rsrc` on 26423880, `.sxdata` on 26361232,
     // `.xtext` on 26356046).
-    let get_pos = 0x1A6_2B40;
+    let get_pos = 0x1A6_5340;
     let holding = pe.section_of(get_pos).expect("get_pos is in no section");
-    assert_eq!(holding.name, ".sdata");
+    assert_eq!(holding.name, ".impdata");
     assert_eq!(holding.virtual_address, 0x1000);
 
     // The exception directory, found by index and never by name.
@@ -121,12 +121,12 @@ fn headers_are_the_expected_shape() {
     // 0x144E_9000, timestamp 0x6AF5_D198, (249_586, 51_340) functions.
     // 26480954: (0x139E_B000, 0x2D_8C4C) in `.shared`, SizeOfImage
     // 0x13CC_4000, timestamp 0x6AED_2E85, (248_753, 51_092) functions.
-    assert_eq!((x.rva, x.size), (0x131B_C000, 0x2E_04AC));
-    assert_eq!(pe.section_of(x.rva).map(|s| s.name.as_str()), Some(".debug$P"));
-    assert_eq!(pe.size_of_image(), 0x1349_D000);
-    assert_eq!(pe.timestamp(), 0x6B1B_65C1);
+    assert_eq!((x.rva, x.size), (0x1393_E000, 0x2E_05F0));
+    assert_eq!(pe.section_of(x.rva).map(|s| s.name.as_str()), Some(".xtls"));
+    assert_eq!(pe.size_of_image(), 0x13C1_F000);
+    assert_eq!(pe.timestamp(), 0x6B23_86B5);
     let funcs = desert_tools::funcs::FunctionTable::from_image(&pe.image(), x.rva, x.size).unwrap();
-    assert_eq!((funcs.len(), funcs.chained), (251_321, 52_138));
+    assert_eq!((funcs.len(), funcs.chained), (251_348, 52_138));
     let (_, root) = funcs.containing(get_pos + 0x20).expect("get_pos has a RUNTIME_FUNCTION");
     assert_eq!(root.begin, get_pos);
     assert!(pe.size_of_image as usize > data.len() / 2);

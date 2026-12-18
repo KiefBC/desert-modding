@@ -86,14 +86,15 @@ pub struct Calibration {
 /// 1723, 702 and 1310 bytes in (1796, 731 and 1393 on 26636972), at body
 /// offsets 9776432, 3264834 and 777340. On 27311695 the anchors sit at
 /// 9770164, 3264226 and 776628 with the same relative offsets. Four
-/// records arrived and the flag run lost isHousingGimmick.
+/// records arrived and the flag run lost isHousingGimmick. Build 27471360
+/// adds five records and moves the firewood list to 9773713.
 pub const CALIBRATION: Calibration = Calibration {
     build: desert_tools::paths::CALIBRATED_BUILD,
     lists: 581,
     blocks: 904,
-    records: 14222,
+    records: 14227,
     anchors: &[
-        (9770164, 1002971, "firewood_0001", 1723),
+        (9773713, 1002971, "firewood_0001", 1723),
         (3264226, 1001081, "gimmick_well_0001_parts01", 702),
         (776628, 21030076, "Background_Breakable_66", 1310),
     ],

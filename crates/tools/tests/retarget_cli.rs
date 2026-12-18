@@ -321,7 +321,7 @@ fn report_flags_a_missing_manager_even_when_the_code_matches() {
     pe.data(RDATA + 0x200, b"ClientActorManager::onLogoutActor_Detail\0");
     pe.write(f.dir.path(), "synth.exe");
     let good = f.file("good.txt", GOOD_SIGS);
-    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&f.names())], "27311695");
+    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&f.names())], "27471360");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(text(&o).contains("no verified client manager and component layout"));
 }
@@ -330,7 +330,7 @@ fn report_flags_a_missing_manager_even_when_the_code_matches() {
 fn a_unique_handler_alone_does_not_prove_the_grant_layout() {
     let f = Fixture::new();
     let sigs = f.file("notice.txt", &GOOD_SIGS.replace("callee", "item_log"));
-    let o = f.run(&["report", "--sigs", p(&sigs), "--names", p(&f.names())], "27311695");
+    let o = f.run(&["report", "--sigs", p(&sigs), "--names", p(&f.names())], "27471360");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(text(&o).contains("unverified item notification layout"));
 }
@@ -340,15 +340,15 @@ fn report_exits_one_when_dirty_and_zero_when_clean() {
     let f = Fixture::new();
     let names = f.names();
     let dirty = f.file("dirty.txt", &format!("{GOOD_SIGS}{DEAD_SIG}"));
-    let o = f.run(&["report", "--sigs", p(&dirty), "--names", p(&names)], "27311695");
+    let o = f.run(&["report", "--sigs", p(&dirty), "--names", p(&names)], "27471360");
     let s = text(&o);
     assert_eq!(o.status.code(), Some(1), "{s}");
-    assert!(s.starts_with("# retarget report: build 27311695"), "{s}");
+    assert!(s.starts_with("# retarget report: build 27471360"), "{s}");
     assert!(s.contains("To re-derive: moved."), "{s}");
     assert!(s.contains("Verdict: work to do"), "{s}");
 
     let good = f.file("good.txt", GOOD_SIGS);
-    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&names)], "27311695");
+    let o = f.run(&["report", "--sigs", p(&good), "--names", p(&names)], "27471360");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(text(&o).contains("Verdict: clean"));
     assert!(

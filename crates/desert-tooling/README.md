@@ -1,12 +1,12 @@
 # Desert Tooling
 
-**Version 0.19.2**, for Crimson Desert Enhanced, Steam build **27311695**.
+**Version 0.19.3**, for Crimson Desert Enhanced, Steam build **27471360**.
 [Changelog](CHANGELOG.md) · [versioning](../VERSIONING.md).
 
-> **Steam build 27311695 works in game.** The player confirmed the plugin
-> on 2026-12-13. Tests in a loaded save covered gathering, automatic pickups,
-> skinning, catches, ground item yields and Dispatch material reduction.
-> Freshwater Clams and Tumbleweed use the existing Foraging controls.
+> **Verified in game on 2026-12-18.** Dispatch settings work again on Steam
+> build 27471360. The plugin applied changes to all 939 missions and 221
+> reward tables. Turning Dispatch off and back on restored and reapplied
+> the changes. You can keep your existing `DesertTooling.ini` file.
 >
 > **0.17.0 was seen working in game on 2026-11-29, in part.** It was
 > re-targeted to build 26949954 offline, against the new exe and the new
@@ -651,7 +651,7 @@ than the next launch. Everything below is what that involves and what it looks
 like in the log.
 
 **What the game does.** The gathering rules live in a data table called
-`gimmickinfo`. On build 27311695 the plugin recognizes 300 of its 14,222
+`gimmickinfo`. On build 27471360 the plugin recognizes 300 of its 14,227
 records. These include the water well, wild rock honey, three Freshwater
 Clam variants, three Tumbleweed variants, three stalactites and the three
 placed money records. On build 26949954 the game still reads the whole table

@@ -11,7 +11,7 @@
 /// side of the pin; `paths::CALIBRATED_BUILD` is the table side (the walk
 /// calibrations re-pinned from the extracted archive tables) and lags it
 /// until those have been re-derived.
-pub const BUILD: &str = "27311695";
+pub const BUILD: &str = "27471360";
 
 /// Getters: the getter prologue and bounds check whose call reaches a lazy
 /// accessor, one per accessor. On 26636972 the getter loaded the slot itself
@@ -24,7 +24,7 @@ pub const GETTER_REGS: &str = "mov ebp,edx; mov rsi,rcx";
 pub const GETTER_CALL_DISTS: &[(u32, usize)] = &[(0xC0, 1), (0xCA, 23), (0xCB, 117)];
 /// `mov rcx,[rip+slot]; call` pairs exe-wide (the vote's cost), and votes
 /// per getter by bucket (`census::Census::vote_buckets`).
-pub const CALLERS: usize = 25_507;
+pub const CALLERS: usize = 25_528;
 pub const VOTE_BUCKETS: &[(usize, usize)] = &[(0, 2), (1, 4), (2, 32), (10, 57), (100, 41), (1000, 5)];
 /// Accessors without a settled slot, by name.
 pub const NO_SLOT: &[&str] = &["DyeingColorPalleteInfo", "GameBalanceGroup", "KeyMap", "ValidScheduleAction", "materialrelationinfo", "sheetmusicinfo"];
@@ -75,20 +75,20 @@ pub const LOADER_PROLOGUES: &[(&str, usize)] = &[
 pub const LOADER_HEAD_DISTS: &[(u32, usize)] = &[(0x9A, 140), (0xA7, 1)];
 pub const LOADER_DIST: (u32, u32) = (0x88, 0x95);
 
-/// The `gimmickinfo` chain on 27311695. On 26636972 the getter was
+/// The `gimmickinfo` chain on 27471360. On 26636972 the getter was
 /// `+0x3dac70` with its slot load at `+0x3dac78` (slot `+0x7246398`), the
 /// accessor `+0x3e0cc0` with its head at `+0x3e0cf1`, loader call `+0x3e0d8c`
 /// and loader `+0x3dc7f0`; on 26480954 the accessor head was `+0x3de288`
 /// with its slot load at `+0x3de255` (slot `+0x71c10a8`), loader call
 /// `+0x3de324` and loader `+0x3d9280`.
-pub const GIMMICK_GETTER: u32 = 0x3f1730;
-pub const GIMMICK_GETTER_CALL: u32 = 0x3f17fb;
-pub const GIMMICK_SLOT: u32 = 0x70a70d8;
+pub const GIMMICK_GETTER: u32 = 0x3f1910;
+pub const GIMMICK_GETTER_CALL: u32 = 0x3f19db;
+pub const GIMMICK_SLOT: u32 = 0x70ab198;
 pub const GIMMICK_VOTES: usize = 1278;
-pub const GIMMICK_ACCESSOR_FN: u32 = 0x3f3b00;
-pub const GIMMICK_ACCESSOR: u32 = 0x3f3b9e;
-pub const GIMMICK_LOADER_CALL: u32 = 0x3f3c46;
-pub const GIMMICK_LOADER: u32 = 0x3ee190;
+pub const GIMMICK_ACCESSOR_FN: u32 = 0x3f3ce0;
+pub const GIMMICK_ACCESSOR: u32 = 0x3f3d7e;
+pub const GIMMICK_LOADER_CALL: u32 = 0x3f3e26;
+pub const GIMMICK_LOADER: u32 = 0x3ee370;
 
 /// The stream layout the `gimmickinfo` accessor fills in before its loader
 /// call (`gimmick::StreamLayout::NEW`): buffer, size, cursor, rbp-relative,
@@ -114,19 +114,19 @@ pub const STREAM_SITES: usize = 141;
 /// 0x241f550, 0x241f870, 0x2f8af58, 0x2fd5670, 0x121e290, 0x2c2350c and
 /// 0x2c233b6 (27311695 moved all but `item_log` down by 0xF0..0x110).
 pub const SIGNATURES: &[(&str, u32)] = &[
-    ("alloc_event", 0x17137b0),
-    ("enqueue", 0x2b53a70),
-    ("area_sweep", 0x3d6362f),
-    ("own_check_site", 0x2f03b16),
-    ("get_pos", 0x1a62b40),
-    ("desc_mask+queue", 0x2b54ec3),
-    ("interaction fn", 0x243ba10),
-    ("category fn", 0x243bd30),
-    ("catch_count", 0x2fa7bd8),
-    ("loot_grant", 0x2ff1ff0),
-    ("item_log", 0x123e340),
-    ("banking_deferred_gate", 0x2c4104e),
-    ("banking_surplus_gate", 0x2c40f64),
+    ("alloc_event", 0x1715d60),
+    ("enqueue", 0x2b562a0),
+    ("area_sweep", 0x3d65edf),
+    ("own_check_site", 0x2f06386),
+    ("get_pos", 0x1a65340),
+    ("desc_mask+queue", 0x2b576f3),
+    ("interaction fn", 0x243e1d0),
+    ("category fn", 0x243e4f0),
+    ("catch_count", 0x2faa4b8),
+    ("loot_grant", 0x2ff48d0),
+    ("item_log", 0x1240650),
+    ("banking_deferred_gate", 0x2c438ee),
+    ("banking_surplus_gate", 0x2c43804),
 ];
 
 /// `static-info-names.txt` on this build: 217 on 26636972 (221 on

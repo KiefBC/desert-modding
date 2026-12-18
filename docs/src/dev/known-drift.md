@@ -15,9 +15,8 @@ Things that look stale and are stale on purpose, or are known and left alone. Fi
 
 ## Current game compatibility
 
-**Steam build 27311695, confirmed in game on 2026-12-13.** The player
-confirmed the plugin in a loaded save. The local log shows automatic
-pickups, item receipts and live Dispatch edits. See [Current state](current-state.md#game-build)
+**Steam build 27471360, confirmed in game on 2026-12-18.** The log shows
+live Dispatch changes and 300 patched gathering records. See [Current state](current-state.md#game-build)
 for the session details and the scope of the offline tests.
 
 ## Measured on an older build

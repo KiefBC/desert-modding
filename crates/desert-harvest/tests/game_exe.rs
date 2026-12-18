@@ -17,7 +17,7 @@ fn game_exe() -> std::path::PathBuf {
 
 /// `desert_harvest::looter::game::SIGNATURES`, spelled out again because that
 /// module is Windows-only and these tests run natively, with the RVA each one
-/// hits on Steam build 27311695. All ten, `loot_grant` and `item_log` included
+/// hits on Steam build 27471360. All ten, `loot_grant` and `item_log` included
 /// (`item_log` was added on 26361232 and has no older RVA). The patterns
 /// were re-derived on 26345091, whose RVAs were, in this order: 0x161AFD0,
 /// 0x29A8370, 0x3B539AF, 0x2D35585, 0x1937610, 0x29A97C3, 0x22D6A50, 0x22D6D70,
@@ -39,34 +39,34 @@ fn game_exe() -> std::path::PathBuf {
 /// 0x3D385DF, 0x2EE4D39, 0x1A36070, 0x2B39F53, 0x241F550, 0x241F870, 0x2FD5670
 /// and 0x121E290. On 27031466 all but `item_log` moved down by 0xF0..0x110.
 const SIGNATURES: &[(&str, &str, usize)] = &[
-    ("alloc_event", "48 89 5C 24 ?? 48 89 74 24 ?? 4C 89 44 24 ?? 48 89 4C 24 ?? 57 48 83 EC 30 8B F2 E8 ?? ?? ?? ?? BA ?? ?? 00 00 65 48 8B 04 25 58 00 00 00", 0x17137B0),
-    ("enqueue", "48 89 5C 24 08 48 89 74 24 20 57 48 83 EC 20 48 8B ?? 38 65 48 8B 04 25 58 00 00 00", 0x2B53A70),
-    ("area_sweep+0xF", "55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 50 C5 F8 29 74 24 40 4C 8B ?? 48 8B ?? 48 8B ?? 44 8B", 0x3D6362F),
-    ("own_check_site", "48 8B 89 20 01 00 00 E8 ?? ?? ?? ?? 84 C0 74 06 C6 45 ?? 02", 0x2F03B16),
-    ("get_pos", "40 53 48 83 EC 50 48 8B 41 68 48 8B 88 ?? 01 00 00 48 8B 01", 0x1A62B40),
-    ("desc_mask+queue_site", "E8 ?? ?? ?? ?? 44 8B 05 ?? ?? ?? ?? 0F B7 54 24 ?? E8 ?? ?? ?? ?? 4C 8B 25", 0x2B54EC3),
-    ("interaction_fn", "88 54 24 10 48 89 4C 24 08 53 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 58 49 8B ?? 44 0F B6 ?? 4C 8B ??", 0x243BA10),
-    ("category_fn", "48 89 5C 24 18 88 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 81 EC ?? ?? ?? ?? 41 8B D9 4D 8B F0 44 0F B6 EA 4C 8B F9", 0x243BD30),
-    ("loot_grant", "48 89 5C 24 08 4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B E9 4C 8B E2 4C 8B F9", 0x2FF1FF0),
-    ("item_log", "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 48 89 4C 24 08 57 41 54 41 55 41 56 41 57 48 83 EC ?? 41 0F B7 F9 45 0F B7 F0 4C 8B EA 4C 8B E1 80 BC 24 ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 45 8B CE 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84", 0x123E340),
+    ("alloc_event", "48 89 5C 24 ?? 48 89 74 24 ?? 4C 89 44 24 ?? 48 89 4C 24 ?? 57 48 83 EC 30 8B F2 E8 ?? ?? ?? ?? BA ?? ?? 00 00 65 48 8B 04 25 58 00 00 00", 0x1715d60),
+    ("enqueue", "48 89 5C 24 08 48 89 74 24 20 57 48 83 EC 20 48 8B ?? 38 65 48 8B 04 25 58 00 00 00", 0x2b562a0),
+    ("area_sweep+0xF", "55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 50 C5 F8 29 74 24 40 4C 8B ?? 48 8B ?? 48 8B ?? 44 8B", 0x3d65edf),
+    ("own_check_site", "48 8B 89 20 01 00 00 E8 ?? ?? ?? ?? 84 C0 74 06 C6 45 ?? 02", 0x2f06386),
+    ("get_pos", "40 53 48 83 EC 50 48 8B 41 68 48 8B 88 ?? 01 00 00 48 8B 01", 0x1a65340),
+    ("desc_mask+queue_site", "E8 ?? ?? ?? ?? 44 8B 05 ?? ?? ?? ?? 0F B7 54 24 ?? E8 ?? ?? ?? ?? 4C 8B 25", 0x2b576f3),
+    ("interaction_fn", "88 54 24 10 48 89 4C 24 08 53 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 58 49 8B ?? 44 0F B6 ?? 4C 8B ??", 0x243e1d0),
+    ("category_fn", "48 89 5C 24 18 88 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 81 EC ?? ?? ?? ?? 41 8B D9 4D 8B F0 44 0F B6 EA 4C 8B F9", 0x243e4f0),
+    ("loot_grant", "48 89 5C 24 08 4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4D 8B E9 4C 8B E2 4C 8B F9", 0x2ff48d0),
+    ("item_log", "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 48 89 4C 24 08 57 41 54 41 55 41 56 41 57 48 83 EC ?? 41 0F B7 F9 45 0F B7 F0 4C 8B EA 4C 8B E1 80 BC 24 ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 45 8B CE 41 83 E9 07 0F 84 ?? ?? ?? ?? 41 83 E9 11 0F 84", 0x1240650),
 ];
 
 /// The steal check `own_check_site`'s call lands on, and the context static
-/// its `lea r9` loads 0xE bytes before the site, on 27311695 (`0x298A880`
+/// its `lea r9` loads 0xE bytes before the site, on 27471360 (`0x298A880`
 /// and the same context on 26949954; `0x2865990` and
 /// `0x5970AE8` on 26636972; `0x28061C0` and
 /// `0x58F4960` on 26480954, `0x2805550` and `0x58F2958` on 26423880; `0x28019C0` and
 /// `0x58EC918` on 26361232; `0x2801700` and `0x58EB918` on 26345091; on
 /// 26356046 the check was `0x2801A10` and the context `0x58EC918`).
-const STEAL_CHECK_RVA: usize = 0x29ABA10;
-const STEAL_CTX_RVA: usize = 0x5B543B8;
+const STEAL_CHECK_RVA: usize = 0x29ae260;
+const STEAL_CTX_RVA: usize = 0x5b57438;
 
-/// RVA of the catch-count patch site on 27311695 (file offset `0x2FA6FD8`;
+/// RVA of the catch-count patch site on 27471360 (file offset `0x2FA98B8`;
 /// `0x2F8AF58`, file `0x2F8A358`, on 26949954;
 /// `0x2E43AF8` on 26636972; `0x2DDCBD8`, file offset
 /// `0x2DDBFD8`, on 26480954; `0x2DDBF68`, file `0x2DDB368`, on 26423880; `0x2DD6728`, file `0x2DD5B28`, on 26361232; `0x2DD6778`, file `0x2DD5B78`,
 /// on 26356046; `0x2DD6448`, file `0x2DD5848`, on 26345091).
-const CATCH_RVA: usize = 0x2FA7BD8;
+const CATCH_RVA: usize = 0x2faa4b8;
 
 /// Where the `call rel32` at `e8` lands, `None` if there is no call there.
 fn rel32_target(img: &[u8], e8: usize) -> Option<usize> {
@@ -180,7 +180,7 @@ fn actor_manager_and_native_builders_are_unique() {
     }
     let hit = |name: &str| hits.get(name).copied();
     let site = native::ground_site(&img, hit).unwrap();
-    assert_eq!(site, 0x2f03f70);
+    assert_eq!(site, 0x2f067e0);
     // The copy helper is in an execute-only section absent from the runtime
     // scan. Follow its thunk on disk and verify the row, allocation, copy
     // constructor and unconditional UID reset against the installed game.
@@ -188,21 +188,21 @@ fn actor_manager_and_native_builders_are_unique() {
     assert_eq!(img[thunk], 0xe9);
     let helper = pattern::resolve_rip(&img, thunk, 1, 5).unwrap();
     assert!(img[helper + 0x12..].starts_with(&[0xc6, 1, 0, 0x48, 0x8d, 0x79, 0x30]));
-    assert!(img[helper + 0x38..].starts_with(&[0xb9, 0xc8, 0, 0, 0]));
-    let ctor = rel32_target(&img, helper + 0x7e).unwrap();
+    assert!(img[helper + 0x3e..].starts_with(&[0xb9, 0xc8, 0, 0, 0]));
+    let ctor = rel32_target(&img, helper + 0x84).unwrap();
     assert_eq!(ctor + 0x1f, hits["instance_fields"]);
-    assert!(img[helper + 0x96..].starts_with(&[0x48, 0x89, 0x1f, 0x48, 0xc7, 3, 0xff, 0xff, 0xff, 0xff]));
+    assert!(img[helper + 0x9c..].starts_with(&[0x48, 0x89, 0x1f, 0x48, 0xc7, 3, 0xff, 0xff, 0xff, 0xff]));
     for at in [site, site - 0x100, site + 0x29, site + 0x79] {
         img[at] ^= 1;
         assert_eq!(native::ground_site(&img, hit), None);
         img[at] ^= 1;
     }
     let slot = native::client_slot(&img, hit).unwrap();
-    assert_eq!(slot, 0x70a64f0);
+    assert_eq!(slot, 0x70aa5b0);
     assert!(h.sections.iter().any(|s| s.is_data()
         && (s.virtual_address..s.virtual_address + s.virtual_size).contains(&(slot as u32))));
-    assert!(native::components(&img, hit, 0x70a70d8));
-    assert!(!native::components(&img, hit, 0x70a70d0));
+    assert!(native::components(&img, hit, 0x70ab198));
+    assert!(!native::components(&img, hit, 0x70ab190));
     let queue = hits["desc_mask+queue_site"];
     let ids = native::event_ids(&img, hit, queue);
     assert_eq!(ids, native::EventIds { pickup: Some(2062), catch: Some(2052), skin: Some(2026) });

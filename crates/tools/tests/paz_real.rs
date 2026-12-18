@@ -5,7 +5,7 @@
 //! runs every ignored test in this workspace, this file's with them.
 //!
 //! The oracle is `analysis/tables/`, the 272 static-info files `just
-//! extract-tables` wrote on build 27311695 (270 on 26949954, 272 on 26636972, before
+//! extract-tables` wrote on build 27471360 (270 on 26949954, 272 on 26636972, before
 //! `frameeventattrgroupinfo` left the archive; 274 on 26480954, before
 //! `detectdetailinfo` did): every one must come out of the archive byte for
 //! byte. A table that has left the archive leaves its old copies in
@@ -60,14 +60,14 @@ fn gimmickinfo_entries_are_what_the_listing_says() {
     // (one record, 32 changed) to 17_622_309 and compressed to 1_361_087. On 26423880 it was the same size as on
     // 26361232, 17_621_227 bytes (336 bytes differ inside it), and compressed
     // to 1_360_869 (1_360_890 on 26361232).
-    assert_eq!((body.flags, body.size, body.comp_size, body.paz()), (0x0802_0001, 17_005_921, 1_308_712, 1));
+    assert_eq!((body.flags, body.size, body.comp_size, body.paz()), (0x0802_0001, 17_009_470, 1_308_878, 1));
     assert_eq!((body.compression(), body.encryption()), (2, 0));
     let (_, header) = a.find(&staticinfo::archive_path("gimmickinfo", HEADER_EXT)).unwrap();
     // 26949954: the named header (`u16` count, then per record `u32 key,
     // u32 name_len, name, u32 offset, u32 size`), 740_581 bytes, and now
     // LZ4-compressed to 254_855. Through 26636972 it was stored: 14222 x 8 +
     // 2 = 113_746 (113_682 = 14210 x 8 + 2 through 26480954).
-    assert_eq!((header.flags, header.size, header.comp_size), (0x0902_0001, 740_819, 254_968));
+    assert_eq!((header.flags, header.size, header.comp_size), (0x0902_0001, 741_093, 255_051));
     assert_eq!(header.compression(), 2);
 }
 
@@ -78,7 +78,7 @@ fn gimmickinfo_splits_into_its_records() {
     let t = staticinfo::read_from_archive(&a, "gimmickinfo").unwrap();
     let (shape, recs) = t.split_shape().unwrap();
     assert_eq!(shape.format, staticinfo::Format::Named);
-    assert_eq!(recs.len(), 14222); // 14210 on 26361232..26480954
+    assert_eq!(recs.len(), 14227); // 14210 on 26361232..26480954
     // Record 0's own header names the key the offsets table gives it; on
     // 26949954 the record is `KeyOnly` and its name is the header file's.
     let rshape = records::probe(&t.body).expect("record header shape");
@@ -88,7 +88,7 @@ fn gimmickinfo_splits_into_its_records() {
     assert_eq!((recs[0].key, recs[0].name.as_str()), (0x055D_52BF, "pivotactor"));
     assert_eq!(recs.last().unwrap().end, t.body.len());
     // Every record opens with its key and its own index (`Table::rows`).
-    assert_eq!(t.rows().unwrap().len(), 14222);
+    assert_eq!(t.rows().unwrap().len(), 14227);
 
     // The extracted copy reads the same.
     let d = staticinfo::read_from_dir(&tables_dir(), "gimmickinfo").unwrap();

@@ -230,7 +230,11 @@ thread, sequentially. The five that can all funnel through `release_swap_chain_r
 `ResizeBuffers`, `ResizeBuffers1`, `SetSourceSize`, `CreateSwapChain`, `CreateSwapChainForHwnd` -
 so one guard covers them. `render` records its thread in `PRESENT_TID` on every frame, and
 `release_swap_chain_references` returns without resetting when it is called from another one,
-naming both thread ids at `error`.
+naming both thread IDs at `debug`. The historical log below predates this severity change.
+The guard skips only the early reset. DXGI still receives the original call. If a resize,
+source-size change or swap-chain creation fails, the hook logs the returned HRESULT at
+`error` and passes it back unchanged. Resize failures include the requested dimensions,
+buffer count, format and flags when supplied.
 
 Why a refusal and not a lock: when the same-thread assumption holds the branch never fires and
 behaviour is byte-identical, so this costs nothing to be wrong about in the safe direction. When

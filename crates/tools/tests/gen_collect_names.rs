@@ -82,7 +82,7 @@ fn the_archives_regenerate_collect_rs_byte_for_byte() {
     assert!(o.status.success(), "{}", stderr(&o));
     let stdout = String::from_utf8_lossy(&o.stdout);
     assert!(stdout.contains("source: the archives under"), "{stdout}");
-    assert!(stdout.contains("calibrated: 14222 records, 581 lists, 904 blocks"), "{stdout}");
+    assert!(stdout.contains("calibrated: 14227 records, 581 lists, 904 blocks"), "{stdout}");
     assert_eq!(fs::read_to_string(&out).unwrap(), committed_collect_rs());
 }
 

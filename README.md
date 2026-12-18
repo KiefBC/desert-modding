@@ -3,8 +3,8 @@
 # Crimson Desert mods
 
 Cargo workspace for my [Crimson Desert
-Enhanced](https://store.steampowered.com/) mods. The player confirmed the
-plugin works in game on Steam build **27311695** on 2026-12-13. The mods
+Enhanced](https://store.steampowered.com/) mods. Verified in game on
+Steam build **27471360** on 2026-12-18. The mods
 load as one `.asi` plugin through [Ultimate ASI
 Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) (`winmm.dll` in the
 game's `bin64`).
@@ -27,7 +27,7 @@ game's `bin64`).
 
 | Mod | Version | What it does |
 | --- | --- | --- |
-| [desert-tooling](crates/desert-tooling) | 0.19.2 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
+| [desert-tooling](crates/desert-tooling) | 0.19.3 | Auto-loot, gathering yields, dispatch levers and the in-game menu, in one plugin |
 
 One `DesertTooling.asi`, one `DesertTooling.ini`, one `DesertTooling.log`. It
 carries three subsystems, each with its own section in that ini and its own tag
@@ -52,7 +52,7 @@ scanning).
 Grab the zip from the latest release, or build it yourself, then copy
 `DesertTooling.asi` and `DesertTooling.ini` into the game's `bin64`.
 
-- **Desert Tooling**: [desert-tooling-v0.19.2](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.19.2)
+- **Desert Tooling**: [desert-tooling-v0.19.3](https://github.com/KiefBC/desert-modding/releases/tag/desert-tooling-v0.19.3)
 
 Older versions are on the [releases page](https://github.com/KiefBC/desert-modding/releases).
 

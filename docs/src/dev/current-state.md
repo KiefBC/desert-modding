@@ -4,6 +4,13 @@ Sources: `git tag`, `git ls-remote --tags origin`, `gh release list`, `git log` 
 
 ## Game build
 
+**Steam build 27471360, verified in game on 2026-12-18.** The Dispatch fix
+read all 1,120 faction nodes and patched 939 missions and 221 reward rows.
+Disabling and re-enabling Dispatch restored and reapplied the changes.
+Harvest patched all 300 supported records. The Desert UI test build logged
+a startup resize failure (`0x80070057`) and accepted menu input after the
+game recreated its swap chain. The release uses the standard ImGui menu.
+
 **Steam build 27311695, tested in a loaded save on 2026-12-13.** The player
 confirmed logging, skinning, automatic logging and skinning, mining, ore,
 insects, critters, fishing and Dispatch on 0.17.2. Loose dried fish,
@@ -12,7 +19,7 @@ The log shows 10× carrot and potato grants and a 47% material reduction
 applied to 858 missions. The second pass changed none.
 
 **Player confirmation on 2026-12-13.** The player reported that everything
-worked in game on build 27311695. The latest local session log identifies
+worked in game on build 27311695. The session log from that day identifies
 the plugin as 0.19.0. For the later Foraging additions, the local evidence
 comes from archive tests and a Windows replay.
 
@@ -99,17 +106,17 @@ Before that, Steam build **26361232**, installed 2026-11-01 about 16:55 UTC, the
 
 | Package | Version | Source |
 | --- | --- | --- |
-| `desert-tooling` (the plugin) | 0.19.2 | `crates/desert-tooling/Cargo.toml` |
-| `desert-core` | 0.16.2 | `crates/desert-core/Cargo.toml` |
+| `desert-tooling` (the plugin) | 0.19.3 | `crates/desert-tooling/Cargo.toml` |
+| `desert-core` | 0.16.3 | `crates/desert-core/Cargo.toml` |
 | `desert-harvest` | 0.12.2 | `crates/desert-harvest/Cargo.toml` (the merge of `desert-looter` 0.5.0 and `desert-gatherer` 0.4.0) |
 | `desert-overlay` | 0.3.0 | `crates/desert-overlay/Cargo.toml` |
-| `desert-dispatch` | 0.7.0 | `crates/desert-dispatch/Cargo.toml` |
+| `desert-dispatch` | 0.7.1 | `crates/desert-dispatch/Cargo.toml` |
 
 `just check-versions` prints the same list from the sources and is the answer to trust over this table.
 
 ## Tags and releases
 
-As of 2026-12-13 the newest plugin tag on `origin` is `desert-tooling-v0.17.0`. The standalone Desert Gatherer pack is retired. Its last tag, `desert-gatherer-dmm-v1.8`, remains in the release history.
+The release tag for build 27471360 is `desert-tooling-v0.19.3`. The standalone Desert Gatherer pack is retired. Its last tag, `desert-gatherer-dmm-v1.8`, remains in the release history.
 
 Use `git ls-remote --tags origin` to check published tags. The release links in the root README track the plugin manifest and can point to the next release before it is tagged (see [Known drift](known-drift.md)).
 

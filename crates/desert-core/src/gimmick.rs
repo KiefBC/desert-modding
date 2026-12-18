@@ -397,14 +397,14 @@ const CALL_LEN: usize = 12;
 /// unanimous, and the tables the plugin reads have over a hundred each.
 pub const MIN_SLOT_VOTES: usize = 2;
 
-/// Getters on 27311695: one per [`GETTER_PATTERN`] hit, one per lazy accessor.
+/// Getters on 27471360: one per [`GETTER_PATTERN`] hit, one per lazy accessor.
 pub const CENSUS_GETTERS: usize = 141;
-/// Lazy accessor functions on 27311695, per [`ACCESSORS`] encoding: 123
+/// Lazy accessor functions on 27471360, per [`ACCESSORS`] encoding: 123
 /// `lea`, 18 `mov`, 141 tables in all, each passing a different name.
 pub const CENSUS_SITES: [usize; 2] = [123, 18];
-/// [`CALL_PATTERN`] hits on 27311695 (`retarget census` prints the live
+/// [`CALL_PATTERN`] hits on 27471360 (`retarget census` prints the live
 /// count); the cost of the vote, kept in memory for one scan.
-pub const CENSUS_CALLS: usize = 25_507;
+pub const CENSUS_CALLS: usize = 25_528;
 
 /// Cap on the hits collected per pattern. The real counts are 141 and about
 /// 25,500; a scan that hits this cap has stopped being a census and the error

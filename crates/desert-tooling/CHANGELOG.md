@@ -9,6 +9,21 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
+## [0.19.3] - 2026-12-18
+
+Steam build **27471360**. You can keep your existing `DesertTooling.ini`.
+
+### Fixed
+
+- Restored Dispatch speed, material costs, skill requirements and worker
+  counts after the game update changed how it stores missions. In-game
+  testing covered all 939 missions and 221 reward tables, including turning
+  Dispatch off and back on from the menu.
+- Fixed misleading DX12 errors when the game resizes its window on a
+  different thread. The safety check now appears only in debug logs.
+  If a resize or swap-chain creation fails, the log includes the DX12
+  error code.
+
 ## [0.19.2] - 2026-12-13
 
 Steam build **27311695**, desert-core 0.16.2 and desert-harvest 0.12.2.
