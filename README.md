@@ -28,7 +28,9 @@ You can also use Definitive Mod Manager's ASI tab. Unmount the retired
 Desert Gatherer pack and turn off DMM's gathering multiplier first.
 Otherwise the rates multiply together.
 
-<img src="assets/readme_image.webp" alt="Harvest tab with gathering presets, categories and ranges" width="560">
+![Desert UI’s Harvest page with auto-loot presets, gathering toggles and the ground item yield slider](assets/desert-ui-harvest.png)
+
+*Preview of the new Desert UI. The current release uses the [ImGui menu](assets/readme_image.webp).*
 
 ## Build and test
 
