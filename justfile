@@ -120,6 +120,7 @@ test-game: verify-fixtures
 # Clippy on both targets; any warning fails.
 clippy:
     {{nix}} cargo clippy --release --all-targets -- -D warnings
+    {{nix}} cargo clippy --release -p desert-tooling --no-default-features --all-targets -- -D warnings
     {{nix}} cargo clippy --release --all-targets --target {{native}} -- -D warnings
 
 # Check the plugin and host tools lockfiles against the RustSec advisory database.
@@ -247,3 +248,21 @@ gen-dropsets *args: tools
 [positional-arguments]
 gen-quest-items *args: tools
     {{tools_bin}}/gen-quest-items "$@"
+
+# Interactive Linux preview, or pass a PNG path and optional zero-based page.
+[positional-arguments]
+preview *args:
+    {{nix}} cargo run --release -p desert-preview --target {{native}} -- "$@"
+
+# Build the experimental ImGui-free plugin separately from the normal release.
+desert-ui:
+    {{nix}} cargo build --release -p desert-tooling --no-default-features --target-dir target/desert-ui
+    cp target/desert-ui/x86_64-pc-windows-gnu/release/desert_tooling.dll target/desert-ui/DesertTooling.asi
+    cp crates/desert-ui/fonts/*-OFL.txt LICENSE target/desert-ui/
+    cp vendor/hudhook/LICENSE target/desert-ui/hudhook-LICENSE
+
+# Test the preview, Windows overlay and DX12 software rendering.
+test-desert-ui:
+    {{nix}} cargo test -p desert-preview -p desert-render --target {{native}}
+    {{nix}} cargo test -p desert-overlay --no-default-features
+    {{nix}} cargo test --manifest-path vendor/hudhook/Cargo.toml --target-dir target/warp --lib --no-default-features --features dx12
