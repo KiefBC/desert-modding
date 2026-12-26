@@ -260,7 +260,7 @@ pub fn resolve(m: &crate::module::ScanImage) -> Anchors {
     a
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct World {
     /// On stripped builds re-resolve the parent before reading its manager field.
     pub client_slot: Option<usize>,

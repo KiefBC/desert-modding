@@ -44,3 +44,6 @@ pub mod tables;
 /// the hook installs, the event API, the yields cache, the config reads.
 #[cfg(windows)]
 pub(crate) mod entry;
+
+#[cfg(any(windows, test))]
+pub(crate) mod trust;

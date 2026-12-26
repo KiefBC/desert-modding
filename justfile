@@ -3,10 +3,6 @@
 # Every recipe works from inside `nix develop` and from a plain shell: outside
 # the dev shell each cargo command is re-run through `nix develop --command`,
 # so `just build` is enough either way.
-#
-# Nothing here shells out to python3, objdump, zip or sha256sum any more. Every
-# support script in crates/tools/ is a Rust binary built by `just tools`, and the dev
-# shell is now needed only for the Rust toolchain and the mingw linker.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -18,16 +14,9 @@ nix := if env("IN_NIX_SHELL", "") == "" { "nix develop --command" } else { "" }
 # Where the game lives; override with CD_BIN64=/path/to/bin64.
 bin64 := env("CD_BIN64", "/mnt/f/SteamLibrary/steamapps/common/Crimson Desert/bin64")
 
-# The clean gimmickinfo table body and the Steam appmanifest are not named
-# here: the tools that need them resolve them through crates/tools/src/paths.rs.
-# One rule in one place, instead of a copy here that could drift from it.
-
 built := "target/x86_64-pc-windows-gnu/release"
 native := "x86_64-unknown-linux-gnu"
 
-# Where `just tools` puts the support binaries. Everything in crates/tools/ is Rust
-# now: there are no .py or .sh files left there, and no recipe shells out to
-# python3, objdump, zip or sha256sum any more.
 tools_bin := "crates/tools/target/" + native + "/release"
 
 # Every DLL DesertTooling.asi is allowed to import. All of these ship WITH
@@ -59,16 +48,8 @@ default:
 build crate="":
     {{nix}} cargo build --release {{ if crate == "" { "" } else { "-p " + crate } }}
 
-# crates/tools/ is its OWN cargo workspace, excluded from this one, because everything
-# here cross-compiles to Windows and none of the tools do.
-#
-# CARGO_BUILD_TARGET is not decoration. crates/tools/.cargo/config.toml pins the host
-# target, but cargo discovers config by walking up from the CURRENT DIRECTORY,
-# not from --manifest-path - so run from the repo root, the tools pick up the
-# ROOT config instead and try to cross-compile themselves to Windows, failing
-# with "can't find crate for core". Setting the target in the environment wins
-# over both config files, which lets every recipe below stay in the repo root,
-# where a relative path handed to a tool still means what it says.
+# Cargo reads config from the working directory. Override the root Windows
+# target for host tools even when using --manifest-path.
 
 # Build the support tools in crates/tools/ (host binaries, their own workspace).
 tools:
@@ -79,13 +60,7 @@ tools-check:
     CARGO_BUILD_TARGET={{native}} {{nix}} cargo clippy --manifest-path crates/tools/Cargo.toml --all-targets -- -D warnings
     CARGO_BUILD_TARGET={{native}} {{nix}} cargo test --manifest-path crates/tools/Cargo.toml
 
-# Separate from `tools-check` for the same reason `test-game` is separate from
-# `test`: a CI runner has no game, no table dump and no Ghidra.
-
-# The tools' tests needing the game exe, the game's archives, the table dump or a
-# built plugin. `-- --ignored` runs every #[ignore]d test in the workspace, so a
-# new file such as tests/paz_real.rs (the .pamt/.paz reader against the install
-# and analysis/tables/) is picked up with no change here.
+# Run host tool tests that need local game files or a built plugin.
 tools-check-game: tools
     CARGO_BUILD_TARGET={{native}} {{nix}} cargo test --manifest-path crates/tools/Cargo.toml -- --ignored
 
@@ -108,18 +83,20 @@ test-native:
 test-win: replay
     {{nix}} cargo test
 
-# Require the calibrated executable and the complete, matching table extraction.
+# Check the game files and compare the generated item lists and Trust roster.
 verify-fixtures:
     {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin verify-fixtures
     {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-quest-items -- --check --tables "${CD_TABLES:-analysis/tables}"
+    {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-trust -- --check
 
-# The #[ignore]d tests against the real CrimsonDesert.exe: signatures, vtable, record loader. Run after a game update.
+# Check the installed executable and extracted tables against the plugin.
 test-game: verify-fixtures
     CD_REQUIRE_TABLES=1 {{nix}} cargo test --release --target {{native}} --no-fail-fast -p desert-core -p desert-harvest -p desert-dispatch -- --ignored --nocapture
 
 # Clippy on both targets; any warning fails.
 clippy:
     {{nix}} cargo clippy --release --all-targets -- -D warnings
+    {{nix}} cargo clippy --release -p desert-tooling --no-default-features --all-targets -- -D warnings
     {{nix}} cargo clippy --release --all-targets --target {{native}} -- -D warnings
 
 # Check the plugin and host tools lockfiles against the RustSec advisory database.
@@ -134,17 +111,15 @@ ci: clippy test tools-check audit check-versions check-imports
 check-imports: build tools
     {{tools_bin}}/check-imports {{allowed_imports}}
 
-# Rewrite the version tables in README.md / VERSIONING.md from the Cargo.toml versions.
+# Update README and version references from the Cargo manifests.
 sync-versions: tools
     {{tools_bin}}/sync-versions
 
-# Fail if those docs have drifted from the Cargo.toml versions. Part of `just ci`.
+# Check document versions, the changelog and the Steam build.
 check-versions: tools
     {{tools_bin}}/sync-versions --check
 
-# Build the documentation book in docs/; output in target/book. The
-# reverse-engineering part is local-only: on a fresh clone each of its missing
-# files logs a warning and the build still succeeds.
+# Build the handbook in target/book. Include research when present.
 docs:
     {{nix}} mdbook build docs
 
@@ -160,20 +135,16 @@ logo: tools
 sigscan: tools
     {{tools_bin}}/sigscan
 
-# Re-target after a game update: `just retarget report` first, then `triage`,
-# `census`, `calls`, `callers`, `prologue`, `pe`. `just retarget --help` lists them.
+# Check a game update. Start with `just retarget report`.
 retarget *args: tools
     {{tools_bin}}/retarget {{args}}
 
-# Extract every static-info table (.staticinfobody / .staticinfoheader) out of
-# the game's archives, group 0008, into analysis/tables/. `--out DIR` and
-# `--game-dir DIR` are passed through; CD_GAME_DIR overrides the install.
+# Extract static-info tables to analysis/tables or --out DIR.
+[positional-arguments]
 extract-tables *args: tools
-    {{tools_bin}}/paz extract-tables {{args}}
+    {{tools_bin}}/paz extract-tables "$@"
 
-# Re-export the Ghidra evidence tree into evidence/ (needs Ghidra running on
-# Windows with GhidraMCP listening). Resumable: existing files are not
-# re-fetched. `just evidence --depth 2` and any other flag is passed through.
+# Export local evidence from GhidraMCP. Use --force to refresh existing files.
 evidence *flags: tools
     {{tools_bin}}/evidence {{flags}}
 
@@ -194,10 +165,6 @@ install: build
         echo "install: WARNING {{bin64}}/$stale.asi is still there; delete it (two copies of a hook is a crash)" >&2; \
      done
 
-# One plugin means one log: the old `glog` and `olog` recipes are gone, and every
-# line carries its subsystem's tag, so `just log | grep '\[harvest\]'` is what
-# they were for.
-
 # Follow DesertTooling.log from the game folder.
 log:
     tail -n 40 -F "{{bin64}}/DesertTooling.log"
@@ -215,35 +182,40 @@ clean:
     {{nix}} cargo clean --manifest-path crates/tools/Cargo.toml
     rm -rf dist
 
-# Regenerate crates/desert-core/src/species_table.rs (every creature species by
-# how it is caught) from the game's characterinfo, interactioninfo and tribeinfo.
-# `--tables DIR` reads extracted copies instead of the archives.
+# Generate the creature and body classifications from game tables.
 [positional-arguments]
 gen-species *args: tools
     {{tools_bin}}/gen-species "$@"
 
-# Regenerate crates/desert-core/src/container_table.rs (the baskets, sacks and
-# boxes with a take interaction, by gimmick key; used only for the F11 survey's
-# container= label) from the game's gimmickinfo and interactioninfo. `--tables DIR` reads extracted copies instead
-# of the archives.
+# Generate the container labels for F11 surveys.
 [positional-arguments]
 gen-containers *args: tools
     {{tools_bin}}/gen-containers "$@"
 
-# Regenerate crates/desert-core/src/dropset_table.rs (the dropsetinfo rows the
-# [Harvest] Pouches and Breakables levers multiply (written by dispatch), with every row another
-# source also pays from refused) from the game's dropsetinfo, gimmickinfo,
-# interactioninfo, breakableobjectinfo, itemuseinfo, iteminfo, multichangeinfo,
-# missioninfo and factionnode. `--tables DIR` reads extracted copies instead of
-# the archives.
+# Generate mission reward keys and exclusive pouch and breakable rows.
 [positional-arguments]
 gen-dropsets *args: tools
     {{tools_bin}}/gen-dropsets "$@"
 
-# Regenerate crates/desert-core/src/quest_items.rs (the quest and key items the
-# [Harvest] LootLogQuest item-log filter always shows, by inventory group) from
-# the game's itemgroupinfo and iteminfo. `--tables DIR` reads extracted copies
-# instead of the archives.
+# Generate quest item keys and ground item stack limits, or compare with --check.
 [positional-arguments]
 gen-quest-items *args: tools
     {{tools_bin}}/gen-quest-items "$@"
+
+# Interactive Linux preview, or pass a PNG path and optional zero-based page.
+[positional-arguments]
+preview *args:
+    {{nix}} cargo run --release -p desert-preview --target {{native}} -- "$@"
+
+# Build the experimental ImGui-free plugin separately from the normal release.
+desert-ui:
+    {{nix}} cargo build --release -p desert-tooling --no-default-features --target-dir target/desert-ui
+    cp target/desert-ui/x86_64-pc-windows-gnu/release/desert_tooling.dll target/desert-ui/DesertTooling.asi
+    cp crates/desert-ui/fonts/*-OFL.txt LICENSE target/desert-ui/
+    cp vendor/hudhook/LICENSE target/desert-ui/hudhook-LICENSE
+
+# Test the preview, Windows overlay and DX12 software rendering.
+test-desert-ui:
+    {{nix}} cargo test -p desert-preview -p desert-render --target {{native}}
+    {{nix}} cargo test -p desert-overlay --no-default-features
+    {{nix}} cargo test --manifest-path vendor/hudhook/Cargo.toml --target-dir target/warp --lib --no-default-features --features dx12

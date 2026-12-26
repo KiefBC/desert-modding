@@ -4,7 +4,15 @@ use std::ffi::c_void;
 use std::mem::{offset_of, ManuallyDrop};
 use std::{mem, ptr, slice};
 
+#[cfg(not(feature = "imgui"))]
+use desert_render::{Frame as DrawData, Vertex as DrawVert};
+#[cfg(not(feature = "imgui"))]
+use crate::TextureId;
+#[cfg(not(feature = "imgui"))]
+type DrawIdx = u16;
+#[cfg(feature = "imgui")]
 use imgui::internal::RawWrapper;
+#[cfg(feature = "imgui")]
 use imgui::{BackendFlags, Context, DrawCmd, DrawData, DrawIdx, DrawVert, TextureId};
 use tracing::error;
 use windows::core::{s, w, Error, Interface, Result, HRESULT};
@@ -103,7 +111,7 @@ impl D3D12RenderEngine {
 
     pub fn new(
         command_queue: &ID3D12CommandQueue,
-        ctx: &mut Context,
+        #[cfg(feature = "imgui")] ctx: &mut Context,
         rtv_format: DXGI_FORMAT,
     ) -> Result<Self> {
         let device: ID3D12Device = util::try_out_ptr(|v| unsafe { command_queue.GetDevice(v) })?;
@@ -136,9 +144,12 @@ impl D3D12RenderEngine {
 
         let fence = Fence::new(&device)?;
 
-        ctx.set_ini_filename(None);
-        ctx.io_mut().backend_flags |= BackendFlags::RENDERER_HAS_VTX_OFFSET;
-        ctx.set_renderer_name(String::from(concat!("hudhook-dx12@", env!("CARGO_PKG_VERSION"))));
+        #[cfg(feature = "imgui")]
+        {
+            ctx.set_ini_filename(None);
+            ctx.io_mut().backend_flags |= BackendFlags::RENDERER_HAS_VTX_OFFSET;
+            ctx.set_renderer_name(String::from(concat!("hudhook-dx12@", env!("CARGO_PKG_VERSION"))));
+        }
 
         Ok(Self {
             device,
@@ -238,6 +249,7 @@ impl RenderEngine for D3D12RenderEngine {
         Ok(())
     }
 
+    #[cfg(feature = "imgui")]
     fn setup_fonts(&mut self, ctx: &mut Context) -> Result<()> {
         let fonts = ctx.fonts();
         let fonts_texture = fonts.build_rgba32_texture();
@@ -269,6 +281,7 @@ impl Drop for D3D12RenderEngine {
 }
 
 impl D3D12RenderEngine {
+    #[cfg(feature = "imgui")]
     unsafe fn render_draw_data(&mut self, draw_data: &DrawData) -> Result<()> {
         if draw_data.total_vtx_count == 0 {
             return Ok(());
@@ -356,14 +369,49 @@ impl D3D12RenderEngine {
         Ok(())
     }
 
+    // All Desert UI geometry has already been clipped on the CPU. One atlas
+    // is uploaded per device, so the entire menu takes one draw.
+    #[cfg(not(feature = "imgui"))]
+    unsafe fn render_draw_data(&mut self, frame: &DrawData) -> Result<()> {
+        let [w, h] = frame.size;
+        let Some(atlas) = self.texture_heap.textures.first() else {
+            return Err(E_FAIL.into());
+        };
+        let fc = &mut self.frame_contexts[self.frame_index];
+        fc.vertex_buffer.clear();
+        fc.index_buffer.clear();
+        fc.vertex_buffer.extend(frame.vertices().iter().copied());
+        fc.index_buffer.extend(frame.indices().iter().copied());
+        fc.vertex_buffer.upload(&self.device, self.node_mask)?;
+        fc.index_buffer.upload(&self.device, self.node_mask)?;
+        self.projection_buffer = [
+            [2.0 / w, 0., 0., 0.], [0., -2.0 / h, 0., 0.],
+            [0., 0., 0.5, 0.], [-1., 1., 0.5, 1.],
+        ];
+        self.setup_render_state(frame);
+        self.command_list.SetGraphicsRootDescriptorTable(1, atlas.gpu_desc);
+        self.command_list.RSSetScissorRects(&[RECT {
+            left: 0, top: 0, right: w as i32, bottom: h as i32,
+        }]);
+        self.command_list.DrawIndexedInstanced(frame.indices().len() as u32, 1, 0, 0, 0);
+        Ok(())
+    }
+
     unsafe fn setup_render_state(&self, draw_data: &DrawData) {
+        #[cfg(feature = "imgui")]
+        let [width, height] = [
+            draw_data.display_size[0] * draw_data.framebuffer_scale[0],
+            draw_data.display_size[1] * draw_data.framebuffer_scale[1],
+        ];
+        #[cfg(not(feature = "imgui"))]
+        let [width, height] = draw_data.size;
         let fc = &self.frame_contexts[self.frame_index];
 
         self.command_list.RSSetViewports(&[D3D12_VIEWPORT {
             TopLeftX: 0f32,
             TopLeftY: 0f32,
-            Width: draw_data.display_size[0] * draw_data.framebuffer_scale[0],
-            Height: draw_data.display_size[1] * draw_data.framebuffer_scale[1],
+            Width: width,
+            Height: height,
             MinDepth: 0f32,
             MaxDepth: 1f32,
         }]);
@@ -1202,3 +1250,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, not(feature = "imgui")))]
+#[path = "warp_test.rs"]
+mod warp_test;

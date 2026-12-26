@@ -21,6 +21,7 @@ pub const SIGNATURES: &[(&str, &str)] = &[
     ("pickup_builder", "41 BC ?? ?? 00 00 66 44 89 65 AF C6 45 B1 FF 44 88 7D B2 48 8B 43 08 8B 48 60 89 4D B3 66 C7 45 B7 01 01 C6 45 B9 00 B8 FF 00 00 00 66 89 45 BA E8 ?? ?? ?? ?? 41 8B D4 44 8B 05 ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B E8 48 8B 05 ?? ?? ?? ?? 48 89 45 5F 41 BC 0D 00 00 00 41 8B D4 E8 ?? ?? ?? ??"),
     ("catch_builder", "BF ?? ?? 00 00 66 89 BC 24 98 00 00 00 C6 84 24 9A 00 00 00 FF 41 8B 41 60 89 84 24 9B 00 00 00 4C 8B B4 24 A0 00 00 00 41 0F B6 06 88 84 24 9F 00 00 00 E8 ?? ?? ?? ?? 8B D7 44 8B 05 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B F8 4C 8B 25 ?? ?? ?? ?? BA 08 00 00 00 E8 ?? ?? ?? ??"),
     ("skin_builder", "BD ?? ?? 00 00 66 89 6C 24 30 C6 44 24 32 FF 8B 46 60 89 44 24 33 E8 ?? ?? ?? ?? 44 8B 05 ?? ?? ?? ?? 8B D5 E8 ?? ?? ?? ?? 4C 8B 35 ?? ?? ?? ?? 41 BC 07 00 00 00 41 8B D4 48 8B E8 E8 ?? ?? ?? ??"),
+    ("trust_builder", "BE 19 08 00 00 66 89 75 9F C6 45 A1 FF 44 89 6D A2 41 8B 46 60 89 45 A6 4C 89 65 AA C6 45 B2 06 E8 ?? ?? ?? ?? 8B D6 44 8B 05 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B F0 4C 8B 3D ?? ?? ?? ?? BA 14 00 00 00 E8 ?? ?? ?? ??"),
 ];
 
 fn rel(img: &[u8], ins: usize, len: usize) -> Option<usize> {
@@ -67,6 +68,7 @@ pub struct EventIds {
     pub pickup: Option<u16>,
     pub catch: Option<u16>,
     pub skin: Option<u16>,
+    pub trust: Option<u16>,
 }
 
 /// Cross-check each builder against the separately matched queue site. The
@@ -114,11 +116,21 @@ pub fn event_ids(img: &[u8], hit: impl Fn(&str) -> Option<usize>, queue: usize) 
     {
         return EventIds::default();
     }
-    EventIds {
-        pickup,
-        catch,
-        skin,
-    }
+    let trust = builder("trust_builder", [1, 0x20, 0x27, 0x2e, 0x36, 0x42, 0x9f]).filter(|id| {
+        // The zero at payload+3 comes from r13d. The inline fallback
+        // calls the same Trust processor as the queued event handler.
+        *id == 0x819 && ![pickup, catch, skin].contains(&Some(*id))
+            && hit("trust_builder") == Some(0x2f26552)
+            && img.get(0x2f263b7..0x2f263ba) == Some(&[0x45, 0x33, 0xed])
+            && img.get(0x2f26686) == Some(&0xe8)
+            && rel(img, 0x2f26686, 5) == Some(0x2c7e2a0)
+            // The consumer must still read target +7, reason +19 and delta +11.
+            && img.get(0xe654c54..0xe654c5f) == Some(&[0x49, 0x8b, 0x58, 0x18, 0x4d, 0x8b, 0x30, 0x44, 0x8b, 0x43, 7])
+            && img.get(0xe654d31..0xe654d3d) == Some(&[0x0f, 0xb6, 0x43, 0x13, 0x88, 0x44, 0x24, 0x30, 0x48, 0x8b, 0x43, 0x0b])
+            && img.get(0xe654d58) == Some(&0xe8)
+            && rel(img, 0xe654d58, 5) == Some(0x2c7e2a0)
+    });
+    EventIds { pickup, catch, skin, trust }
 }
 
 /// The item notification reads the item index from grant+8. Follow the
@@ -162,4 +174,32 @@ pub fn ground_site(img: &[u8], hit: impl Fn(&str) -> Option<usize>) -> Option<us
                               0x8b, 0x85, 0x38, 1, 0, 0, 0x89, 0x45, 0xe0])
         && has(site + 0x79, &[0x66, 0x89, 0x7c, 0x24, 0x58])) // source = di
         .then_some(copy.checked_add(site - 0xde)?)
+}
+
+/// The reader and the bounds are specific to Steam 27471360. Verify the
+/// getter, its map probe and both identity paths before reading live data.
+pub fn trust_layout(img: &[u8], character_slot: usize) -> bool {
+    let has = |at: usize, bytes: &[u8]| img.get(at..).is_some_and(|s| s.starts_with(bytes));
+    has(0x1a70322, &[0x48, 0x8b, 0x41, 0x68, 0x48, 0x8b, 0xb8, 0x40, 1, 0, 0, 0x48, 0x8b, 0x42, 0x68,
+                     0x4c, 0x8b, 0x40, 0x20, 0x41, 0x0f, 0xb7, 0x50, 0x30])
+        && rel(img, 0x1a7033a, 7) == Some(character_slot)
+        && rel(img, 0x21a7f79, 7) == Some(character_slot)
+        && has(0x1a70356, &[0x38, 0x59, 0x2f, 0x74])
+        && has(0x1a7037e, &[0xe8, 0xdd, 0x7b, 0x73, 0, 0x48, 0x85, 0xc0, 0x74, 4, 0x48, 0x8b, 0x58, 8])
+        && has(0x21a7f9e, &[0x83, 0x7b, 0x1c, 0, 0x74, 0x4d, 0x8b, 0x4b, 0x18, 0x85, 0xc9, 0x74, 0x46,
+                             0x45, 0x8b, 9, 0x33, 0xd2, 0x41, 0x8b, 0xc1, 0xf7, 0xf1, 0x44, 0x8b, 0xd2,
+                             0x33, 0xd2, 0x49, 0xc1, 0xe2, 8, 0x4c, 3, 0x53, 0x28, 0x45, 0x8b, 0x1a])
+        && has(0x21a7fd0, &[0x45, 0x39, 0x4c, 0xd2, 8, 0x75, 0x13, 0x41, 0x8b, 0x4c, 0xd2, 0x0c,
+                             0x48, 0x8b, 0x43, 0x30, 0x4c, 0x8b, 4, 0xc8, 0x45, 0x39, 0x48, 4])
+        && has(0x21a8028, &[0x80, 0x79, 0x44, 0, 0x74, 0x13, 0x48, 0x8b, 3])
+        && has(0x21a8041, &[0x48, 0x8b, 0x0b, 0x8b, 0x53, 8, 0x8b, 0x47, 0x60, 0x4c, 0x6b, 0xc2, 0x78,
+                             0x4c, 3, 0xc1, 0x49, 0x3b, 0xc8, 0x74, 0x9b, 0x39, 0x41, 0x60])
+        && has(0x1ee8cf, &[0xc7, 5, 0x5f, 0x44, 0xe3, 6, 0x9c, 0xff, 0xff, 0xff])
+        && has(0x1ee9cf, &[0x48, 0x89, 0x1d, 0xb2, 0x43, 0xe3, 6])
+        && has(0x1eeabf, &[0xc7, 5, 0x0f, 0x43, 0xe3, 6, 0x64, 0, 0, 0])
+        // Signed clamps and the protected-record floor.
+        && rel(img, 0xc31903e, 7) == Some(0x7022dd8)
+        && has(0xc31904a, &[0x44, 0x38, 0x73, 4, 0x74, 0x0c])
+        && rel(img, 0xc319050, 7) == Some(0x7022d88)
+        && rel(img, 0xc31905c, 7) == Some(0x7022d38)
 }

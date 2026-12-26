@@ -205,7 +205,17 @@ fn actor_manager_and_native_builders_are_unique() {
     assert!(!native::components(&img, hit, 0x70ab190));
     let queue = hits["desc_mask+queue_site"];
     let ids = native::event_ids(&img, hit, queue);
-    assert_eq!(ids, native::EventIds { pickup: Some(2062), catch: Some(2052), skin: Some(2026) });
+    assert_eq!(ids, native::EventIds { pickup: Some(2062), catch: Some(2052), skin: Some(2026), trust: Some(2073) });
+    assert!(native::trust_layout(&img, 0x70ab110));
+    assert!(!native::trust_layout(&img, 0x70ab118));
+    img[0x21a804d] ^= 1;
+    assert!(!native::trust_layout(&img, 0x70ab110));
+    img[0x21a804d] ^= 1;
+    for offset in [0x2f265f1, 0xe654d3c] {
+        img[offset] ^= 1;
+        assert_eq!(native::event_ids(&img, hit, queue), native::EventIds { trust: None, ..ids });
+        img[offset] ^= 1;
+    }
     // Simulate a different client global and a changed enqueue destination.
     img[hits["client_player"] + 3] ^= 8;
     assert_eq!(native::client_slot(&img, hit), None);

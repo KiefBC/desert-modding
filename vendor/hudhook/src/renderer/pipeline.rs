@@ -3,21 +3,34 @@ use std::mem;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
+#[cfg(feature = "imgui")]
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "imgui")]
 use imgui::Context;
-use once_cell::sync::{Lazy, OnceCell};
+use once_cell::sync::Lazy;
+#[cfg(feature = "imgui")]
+use once_cell::sync::OnceCell;
+#[cfg(not(feature = "imgui"))]
+type Context = [f32; 2];
+#[cfg(not(feature = "imgui"))]
+type WndProcType = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 use parking_lot::Mutex;
-use tracing::{error, warn};
+use tracing::error;
+#[cfg(feature = "imgui")]
+use tracing::warn;
 use windows::core::{Error, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC,
 };
 
+#[cfg(feature = "imgui")]
 use crate::renderer::input::{imgui_wnd_proc_impl, WndProcType};
 use crate::renderer::RenderEngine;
-use crate::{util, ImguiRenderLoop, MessageFilter};
+#[cfg(feature = "imgui")]
+use crate::util;
+use crate::{ImguiRenderLoop, MessageFilter};
 
 type RenderLoop = Box<dyn ImguiRenderLoop + Send + Sync>;
 
@@ -52,24 +65,32 @@ pub(crate) struct Pipeline<T: RenderEngine> {
     render_loop: RenderLoop,
     rx: Receiver<PipelineMessage>,
     shared_state: Arc<PipelineSharedState>,
+    #[cfg(feature = "imgui")]
     queue_buffer: Vec<PipelineMessage>,
+    #[cfg(feature = "imgui")]
     start_of_first_frame: OnceCell<Instant>,
 }
 
 impl<T: RenderEngine> Pipeline<T> {
     pub(crate) fn new(
         hwnd: HWND,
-        mut ctx: Context,
+        ctx: Context,
         mut engine: T,
         mut render_loop: RenderLoop,
     ) -> std::result::Result<Self, (Error, RenderLoop)> {
-        let (width, height) = util::win_size(hwnd);
+        #[cfg(feature = "imgui")]
+        let mut ctx = ctx;
 
-        ctx.io_mut().display_size = [width as f32, height as f32];
-
-        render_loop.initialize(&mut ctx, &mut engine);
-
-        if let Err(e) = engine.setup_fonts(&mut ctx) {
+        #[cfg(feature = "imgui")]
+        let initialized = {
+            let (width, height) = util::win_size(hwnd);
+            ctx.io_mut().display_size = [width as f32, height as f32];
+            render_loop.initialize(&mut ctx, &mut engine);
+            engine.setup_fonts(&mut ctx)
+        };
+        #[cfg(not(feature = "imgui"))]
+        let initialized = render_loop.initialize(&mut engine);
+        if let Err(e) = initialized {
             return Err((e, render_loop));
         }
 
@@ -95,6 +116,7 @@ impl<T: RenderEngine> Pipeline<T> {
 
         PIPELINE_STATES.lock().insert(hwnd.0 as usize, Arc::clone(&shared_state));
 
+        #[cfg(feature = "imgui")]
         let queue_buffer = Vec::new();
 
         Ok(Self {
@@ -104,11 +126,14 @@ impl<T: RenderEngine> Pipeline<T> {
             render_loop,
             rx,
             shared_state: Arc::clone(&shared_state),
+            #[cfg(feature = "imgui")]
             queue_buffer,
+            #[cfg(feature = "imgui")]
             start_of_first_frame: OnceCell::new(),
         })
     }
 
+    #[cfg(feature = "imgui")]
     pub(crate) fn prepare_render(&mut self) -> Result<()> {
         let mut queue_buffer = mem::take(&mut self.queue_buffer);
         queue_buffer.clear();
@@ -134,6 +159,7 @@ impl<T: RenderEngine> Pipeline<T> {
         Ok(())
     }
 
+    #[cfg(feature = "imgui")]
     pub(crate) fn render(&mut self, render_target: T::RenderTarget) -> Result<()> {
         let delta_time = Instant::now()
             .checked_duration_since(*self.start_of_first_frame.get_or_init(Instant::now))
@@ -163,20 +189,24 @@ impl<T: RenderEngine> Pipeline<T> {
         Ok(())
     }
 
+    #[cfg(feature = "imgui")]
     pub(crate) fn context(&mut self) -> &mut Context {
         &mut self.ctx
     }
 
+    #[cfg(feature = "imgui")]
     pub(crate) fn render_loop(&mut self) -> &mut RenderLoop {
         &mut self.render_loop
     }
 
+    #[cfg(feature = "imgui")]
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
             self.ctx.io_mut().display_size = [width as f32, height as f32];
         }
     }
 
+    #[cfg(feature = "imgui")]
     pub(crate) fn update_display_size_from_swap_chain(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
             let io = self.ctx.io_mut();
@@ -191,6 +221,38 @@ impl<T: RenderEngine> Pipeline<T> {
             // owns.
             io.display_framebuffer_scale = [1.0, 1.0];
         }
+    }
+
+    #[cfg(not(feature = "imgui"))]
+    pub(crate) fn prepare_render(&mut self) -> Result<()> {
+        for PipelineMessage(hwnd, msg, w, l) in self.rx.try_iter() {
+            if hwnd.0 == self.hwnd {
+                self.render_loop.message(msg, w, l);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "imgui"))]
+    pub(crate) fn update_display_size_from_swap_chain(&mut self, width: u32, height: u32) {
+        self.ctx = [width as f32, height as f32];
+    }
+
+    #[cfg(not(feature = "imgui"))]
+    pub(crate) fn render(&mut self, target: T::RenderTarget) -> Result<()> {
+        if self.ctx[0] <= 0.0 || self.ctx[1] <= 0.0 {
+            return Ok(());
+        }
+        let frame = self.render_loop.render(self.hwnd, self.ctx);
+        let result = if frame.indices().is_empty() {
+            Ok(())
+        } else {
+            self.engine.render(frame, target)
+        };
+        self.shared_state.message_filter.store(
+            self.render_loop.message_filter().bits(), Ordering::SeqCst,
+        );
+        result
     }
 
     pub(crate) fn wait_idle(&mut self) -> Result<()> {

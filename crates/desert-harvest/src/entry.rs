@@ -206,6 +206,7 @@ pub fn start(module: crate::module::ScanImage) {
     };
     let api_ok = can_send && resolve_event_api(&module, &anchors);
     let cache_header = crate::looter::entry::yield_header(module.bytes());
+    let mut trust = crate::looter::trust::Worker::new(&module, hooked && api_ok);
     let module = module.into_module();
     events::set_module(module.clone());
     if cfg.enabled() {
@@ -354,6 +355,7 @@ pub fn start(module: crate::module::ScanImage) {
             }
         }
         publish_position(world.as_ref());
+        trust.tick(&module, world.as_ref(), cfg.gatherer.dry_run, cfg.debug());
         if let Some(inbox) = &inbox { inbox.drain(); }
         if !cfg.enabled() {
             std::thread::sleep(std::time::Duration::from_millis(30));

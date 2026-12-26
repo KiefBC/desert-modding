@@ -57,10 +57,12 @@ pub const LOG_TAG: &str = "overlay";
 pub mod config;
 pub mod dynmodel;
 pub mod logo;
+pub mod menu;
 pub mod rewrite;
 pub mod store;
 pub mod theme;
 pub mod themes;
+mod trust;
 
 // The Windows half: the hudhook render loop, the tracing bridge and the two
 // user32 hooks that keep the game from pinning the mouse pointer while the
@@ -71,7 +73,10 @@ pub mod themes;
 pub mod cursor;
 #[cfg(windows)]
 pub mod trace;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "legacy-imgui"))]
+pub mod ui;
+#[cfg(all(windows, not(feature = "legacy-imgui")))]
+#[path = "native.rs"]
 pub mod ui;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -129,7 +134,16 @@ pub fn start(hmodule: *mut core::ffi::c_void, sections: Vec<desert_core::schema:
     }
 
     let debug = cfg.debug;
+    #[cfg(feature = "legacy-imgui")]
     let overlay = Overlay::new(cfg, sections);
+    #[cfg(not(feature = "legacy-imgui"))]
+    let overlay = match Overlay::new(cfg, sections) {
+        Ok(overlay) => overlay,
+        Err(reason) => {
+            crate::log!("[menu] Desert UI initialization failed: {reason}");
+            return;
+        }
+    };
 
     let hmodule = hudhook::windows::Win32::Foundation::HINSTANCE(hmodule);
 

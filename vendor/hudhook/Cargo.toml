@@ -34,6 +34,7 @@ repository = "https://github.com/veeenu/hudhook"
 
 [features]
 default = [
+    "imgui",
     "dx9",
     "dx11",
     "dx12",
@@ -56,7 +57,11 @@ path = "src/lib.rs"
 [dependencies.bitflags]
 version = "2.5.0"
 
+[dependencies.desert-render]
+path = "../../crates/desert-render"
+
 [dependencies.imgui]
+optional = true
 version = "0.12"
 
 [dependencies.once_cell]
