@@ -10,7 +10,7 @@ Sources: `justfile`, `flake.nix`, `.cargo/config.toml`, `.github/workflows/ci.ym
 
 ## Test without launching Crimson Desert
 
-Use `just replay` for a quick pickup regression check. Use `just verify`
+Use `just replay` for a quick pickup and Trust regression check. Use `just verify`
 before handing off a gameplay change. Both run the code in the working tree
 and leave the running game, its settings and the installed ASI alone.
 
@@ -37,6 +37,13 @@ from the log with synthetic quantities. It rejects an unrelated catch, a
 different plant, invalid amounts, stale notices and duplicate learning.
 A missing or renamed replay test fails the recipe.
 
+A synthetic guard exercises the Trust reader, dry run, signed event
+payload, actor replacement, movement, concurrent score changes and readback.
+Two Brown Dogs share a character key and switch
+order during an edit. The replay checks that the event targets the selected
+dog's entity ID, that a bear and a goose appear and that a fish stays out.
+The replay supplies the resulting score itself.
+
 The Windows Dispatch test uses local buffers to apply and restore speed,
 skill and worker settings. It changes pointers, keys, counts, pin expiry
 and the planned value to check that stale writes are refused.
@@ -55,10 +62,12 @@ fixtures cannot reproduce. Capture several such checks in one session.
 | --- | --- | --- |
 | Build | `build [crate]` | Release build of the plugin, or one crate |
 | | `tools` | Build the host tools in `crates/tools/` (own workspace) |
+| | `desert-ui` | Build the [experimental menu](overlay.md#desert-ui-experimental) separately |
 | | `dist` | ASI release zip and `SHA256SUMS` into `dist/` |
 | | `install` | Copy `desert_tooling.dll` into `bin64` as `DesertTooling.asi`; refuses while the game runs, warns about pre-merge `.asi` files; `CD_BIN64` overrides the path |
 | | `clean` | Remove build output and `dist/` |
-| Test | `replay` | Isolated Windows pickup scenarios using the checked-in fixture |
+| Test | `replay` | Isolated Windows pickup and Trust scenarios |
+| | `test-desert-ui` | Preview, Windows overlay and DX12 readback tests |
 | | `verify` | Run `test` and `test-game` without installing or launching the game |
 | | `test` | `test-native` then `test-win` (Windows binaries through WSL interop) |
 | | `verify-fixtures` | Check the executable, extraction build and SHA-256 of every extracted static-info header and body |

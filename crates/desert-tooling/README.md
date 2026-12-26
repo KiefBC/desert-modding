@@ -130,19 +130,15 @@ instead. And the source is public: all of it is in this repository.
 
 ## The menu
 
-Press **Insert** and a window appears over the game (DirectX 12, Dear ImGui)
-with every setting in it as a checkbox, slider or key picker, behind a row of
-tabs: **Harvest** and **Dispatch**, then **Settings** (every key you can bind,
-and how the menu itself looks, the overlay's own included) and **Debug** (every
-logging switch and dump). Change one and
-it takes effect within about a second, without leaving the game and without a
-restart.
+Press **Insert** to open the menu. Choose **Harvest** or **Dispatch** to
+adjust gameplay settings. **Settings** includes hotkeys and appearance.
+**Debug** controls logging and diagnostics. [Nearby NPCs](#nearby-npcs-experimental)
+sends a Trust change to the game only when you select **Apply**.
 
-The ini is the whole contract. The menu writes `DesertTooling.ini` and each
-subsystem re-reads its own section of it once a second, so:
+The menu saves settings in `DesertTooling.ini`. Each subsystem checks its
+section once a second.
 
-- **Every change is permanent.** It is in the file, so it is still there next
-  time you launch. There is no separate "apply" or "save".
+- **Settings save automatically.** They carry over to the next launch.
 - **Editing the file by hand still works**, even while the game is running. The
   menu notices within a second and shows the new value.
 - **Your file is not rewritten, only edited.** The menu replaces the value on
@@ -170,6 +166,30 @@ turn the camera. Window messages are not blocked: alt-tab still works. The game
 hides the hardware cursor, so the overlay draws its own and releases the cursor
 clip while the menu is up; the game takes the cursor back the next time it wants
 it.
+
+## Nearby NPCs (experimental)
+
+Press **Insert** and open **Nearby NPCs**. The list includes people,
+pets and special mounts with Trust enabled. It shows four per page,
+nearest first. The search starts at 8 metres. Adjust **Radius** from
+1 to 25 metres for this session. The search includes positions up to
+3 metres above or below you and can reach through walls. Use distance
+and the ID beside a name to tell two guards or two dogs apart.
+
+The **Trust** label shows the current value. A new relationship starts
+at zero. Move a slider to propose a change. **Reset** discards the draft
+and **Apply** requests one change from the game. Check the resulting score
+before making another change. The usual range is −100 to 100. Some NPCs
+have a floor of zero. The game can limit changes, and a quest may check
+a separate condition.
+
+Use a separate save for testing. **Trust changes can persist after you
+remove the mod.** Lowering Trust may leave previous rewards in place.
+Taking in a dog after raising Trust worked in game. Special mounts use
+the same Trust editor but still lack in-game verification. Use the game's
+usual interaction to take in a pet or claim a mount.
+Harvest **DryRun** makes this page read only. Auto gather can stay off.
+Trust scores are never written to the INI.
 
 ## Keys
 
@@ -579,14 +599,14 @@ re-checks on every restart, which is why a repeating mission that needed a skill
 or a full crew stops with an error message at its next restart once the plugin is
 gone.
 
-**Nothing here is saved into your game.** The mission and reward tables are read
+**The Dispatch table edits reset when you quit.** The mission and reward tables are read
 from the game's own files every launch, so setting these back to `1` and `0` puts
 every mission back, and deleting the plugin leaves nothing to undo. `Rewards`
 banks nothing either: a reward still waiting on you is worked out from the table
 at the moment it lands, so set it back to `1`, or remove the plugin, and what is
 waiting pays vanilla.
 
-**Nor, on any build measured so far, does anything else.** The game has code to bank a
+The game also has code to bank a
 single percentage figure for a finished mission in your save, and part of that
 figure is a bonus for sending more workers than the mission needed, which is the
 one thing `AnyOperatorCount` could have inflated, since it tells the game every

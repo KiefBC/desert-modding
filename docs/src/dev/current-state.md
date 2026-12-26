@@ -11,6 +11,12 @@ Harvest patched all 300 supported records. The Desert UI test build logged
 a startup resize failure (`0x80070057`) and accepted menu input after the
 game recreated its swap chain. The release uses the standard ImGui menu.
 
+**Nearby NPCs on build 27471360, tested on 2026-12-26.** In the Desert UI
+build, Delkin went from 48 to 100 Trust and stayed at 100 after a save and
+reload. The same guard went from 7 to 100 and back down to 13. A Boarhound
+and a Jindo each went from 5 to 100. The player could take in a dog.
+Special mounts have only been tested in simulation.
+
 **Steam build 27311695, tested in a loaded save on 2026-12-13.** The player
 confirmed logging, skinning, automatic logging and skinning, mining, ore,
 insects, critters, fishing and Dispatch on 0.17.2. Loose dried fish,

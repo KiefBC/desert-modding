@@ -9,7 +9,8 @@ stops the game from launching.
 The published [hudhook](https://github.com/veeenu/hudhook) 0.9.2 crate (MIT,
 by Andrea Venuta) with a handful of changes applied. Desert Overlay is its only
 user: hudhook hooks the game's DX12 present/resize and runs the Dear ImGui
-render loop the settings menu draws in. Nothing else in the tree depends on it.
+render loop by default. The experimental Desert UI build uses the same
+hooks with the [custom DX12 backend](hudhook/DESERT-CHANGES.md#desert-ui-backend).
 
 ### Why a copy
 

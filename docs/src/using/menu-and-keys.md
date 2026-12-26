@@ -7,10 +7,11 @@ Source: `crates/desert-harvest/src/entry.rs` (main loop), `crates/desert-harvest
 Press **Insert** to show or hide the menu, drawn with Dear ImGui over the game's DirectX 12 frame. It has a row of tabs:
 
 - **Harvest**, **Dispatch**: one tab per subsystem section that has settings of its own, in that order. A tab whose subsystem is disabled is drawn dimmed. The Overlay has no tab of its own: all its settings sit on Settings and Debug.
+- **Nearby NPCs** shows Trust for nearby people, pets and special mounts. Move a slider and select **Apply** to request a change. **Reset** discards the draft. Trust changes can persist in your game save after removing the mod. See the [player guide](../repo/desert-tooling/index.md#nearby-npcs-experimental).
 - **Settings**: every hotkey, and how the menu itself looks.
 - **Debug**: every logging switch, dump and dry run.
 
-A change takes effect within about a second, with no restart. The menu writes `DesertTooling.ini` and each subsystem re-reads its own section once a second, so every change is saved, and editing the file by hand while the game runs also works. The menu edits only the value on the lines whose key it owns, under the right `[Section]`, and writes through a temporary file and a rename.
+A settings change takes effect within about a second, with no restart. The menu writes `DesertTooling.ini` and each subsystem re-reads its own section once a second, so settings are saved, and editing the file by hand while the game runs also works. The menu edits only the value on the lines whose key it owns, under the right `[Section]`, and writes through a temporary file and a rename.
 
 The Harvest tab opens with four presets, `Everything`, `Plants only`, `Wood only` and `Rock and ore only`. Each sets the four gather families (`GatherForaging`, `GatherLogging`, `GatherMining`, `GatherOre`) and `GatherItems`, and leaves everything else alone. Below them, top to bottom:
 

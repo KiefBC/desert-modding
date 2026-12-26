@@ -35,7 +35,9 @@ on every log line:
 
 - **Harvest** (`[Harvest]`, `[harvest]`): auto-loot for gathering nodes and the
   gathering yield multipliers.
-- **Overlay** (`[Overlay]`, `[overlay]`): the in-game settings menu, `Insert`.
+- **Overlay** (`[Overlay]`, `[overlay]`): press **Insert** for settings and the experimental
+  [Nearby NPCs Trust editor](crates/desert-tooling/README.md#nearby-npcs-experimental).
+  Trust changes can persist in your save.
 - **Dispatch** (`[Dispatch]`, `[dispatch]`): lower material costs, faster missions,
   bigger rewards, a dump of both into the log, and a read-only buff/stat
   census (`[buffs]`).
@@ -136,6 +138,10 @@ read-only checks against the installed executable and extracted tables. Both
 commands work while the game is running. Neither installs a plugin or loads
 a save. The [testing guide](docs/src/dev/build-and-test.md) explains when
 a live check adds evidence.
+
+The default build uses ImGui. Run `just desert-ui` for the optional Rust
+menu or `just preview target/nearby-npcs.png 2` for an offline sample.
+See the [overlay guide](docs/src/dev/overlay.md) for details.
 
 ## Rules the plugin follows
 

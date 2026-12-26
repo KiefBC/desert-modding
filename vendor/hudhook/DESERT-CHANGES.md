@@ -312,3 +312,23 @@ Window input passes UTF-16 units to ImGui and clears the pending surrogate
 on focus loss. Failed window registration, subclassing, missing COM outputs
 and missing diagnostic blobs propagate as errors. The shader error logger
 borrows COM-owned memory. The DXGI logger checks the copied message range.
+
+## Desert UI backend
+
+The optional `imgui` feature selects the original UI path. The workspace
+enables it through `legacy-imgui` by default. A DX12-only build without
+that feature uses `DesertRenderLoop` and the workspace's `desert-render`
+geometry. The builder retains its original hook names. Other graphics
+backends require the ImGui feature.
+
+The window subclass and queue are shared. In Desert UI builds the present
+thread forwards scalar window messages to the host, passes the back-buffer
+size to the frame callback and updates message capture after the callback.
+The first texture on each new device is the only atlas. A failed upload
+aborts pipeline setup before installing the subclass. CPU-clipped vertex
+and index buffers go through the existing allocator ring and HDR shader
+with one scissor and one draw. Empty frames skip command submission.
+
+The backend test in `src/renderer/backend/warp_test.rs` uses a software
+D3D12 device and pixel readback. Run it with `just test-desert-ui` from the
+workspace root on WSL with Windows interop. The test creates no game hooks.

@@ -9,6 +9,7 @@ desert-mods/
   Cargo.toml  Cargo.lock  justfile  flake.nix  clippy.toml  .cargo/
   crates/
     desert-core  desert-harvest  desert-dispatch  desert-overlay  desert-tooling
+    desert-ui    desert-render   desert-preview
     tools               its own cargo workspace, excluded from the root one
   docs/                 the mdBook (tracked) and the RE record (gitignored)
   vendor/hudhook/       the patched hudhook fork
@@ -26,6 +27,8 @@ Every Cargo crate lives under `crates/`, the usual Rust layout, so the root hold
 | `desert-core` | rlib | nothing, linked in | none: plumbing (hooks, guarded reads, logger, PE/RTTI, byte patterns, ini, schema, the gather-record table) |
 | `desert-harvest` | rlib | nothing, linked in | `start()`, never returns. Two halves as modules, `looter` (auto-loot) and `gatherer` (yield multipliers) |
 | `desert-overlay` | rlib | nothing, linked in | `start(hmodule, sections)`, returns once its hooks are applied |
+| `desert-ui`, `desert-render` | rlib | linked in | [Experimental menu and renderer](overlay.md#desert-ui-experimental) |
+| `desert-preview` | binary | local only | Linux preview with in-memory sample data |
 | `desert-dispatch` | rlib | nothing, linked in | `start()` |
 
 `crates/tools/` is a separate cargo workspace of host binaries, excluded from this one (`exclude = ["crates/tools"]`), because everything here cross-compiles to Windows and the tools do not.
