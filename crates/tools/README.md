@@ -35,7 +35,7 @@ and `--tables DIR` for generators to select another directory.
 headers, bodies and build marker. Start with an empty directory when the
 game changes. `just verify-fixtures` checks the installed executable, build
 marker and complete set of extracted tables against the reviewed hashes,
-then compares generated quest and ground item data.
+then compares generated quest items, ground item limits and the Trust roster.
 
 ```sh
 export CD_TABLES="$(mktemp -d)"
@@ -54,10 +54,19 @@ running one. Change its inputs or rules to correct the output.
 | `just gen-containers` | `container_table.rs` for survey labels |
 | `just gen-dropsets` | `dropset_table.rs` for dispatch rewards and exclusive pouch and breakable rows |
 | `just gen-quest-items` | `quest_items.rs` and Harvest's `looter/ground_items.rs`. Use `--check` to compare without writing. |
+| `"$tools/gen-trust" --check` | Compare the Nearby NPCs roster with the tables in `CD_TABLES` (default `analysis/tables`). |
 | `just logo` | Overlay `logo.rgba` from `assets/logo.svg`. The rasterizer supports the logo's pixel-art paths. |
 
-The Rust tables live in `crates/desert-core/src/` except for
-`crates/desert-harvest/src/looter/ground_items.rs`.
+The Rust tables live in `crates/desert-core/src/` except for `ground_items.rs`
+and `trust/names.rs` under `crates/desert-harvest/src/looter/`.
+
+`gen-trust --check` derives eligible character keys and the flag for shared
+or individual Trust records from `characterinfo`, `tribeinfo` and
+`mercenaryinfo`. A clean checkout needs only the extracted tables for
+this check. If you keep local exports, provide both `analysis/npcs/npcs.tsv`
+and `analysis/strings/character.eng.tsv`. The tool also compares English
+names in that case. Running it without `--check` requires both exports and
+rewrites the roster.
 
 ## Looking up data
 

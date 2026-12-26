@@ -54,9 +54,12 @@ just extract-tables --out "$CD_TABLES"
 just test-game
 ```
 
-`just verify-fixtures` checks the build marker, file set and SHA-256 hashes
-against `crates/tools/fixtures/`, then checks the quest and ground item
-lists. A new game build needs [a compatibility review](retarget.md).
+`just verify` includes `just verify-fixtures` through `just test-game`.
+It checks the build marker, file set and SHA-256 hashes against
+`crates/tools/fixtures/`, then compares the quest items, ground item
+limits and [Trust roster](../repo/tools/index.md#tables-and-generated-code).
+These checks leave the generated files untouched. A new game build needs
+[a compatibility review](retarget.md).
 
 ## Documentation and packaging
 

@@ -83,10 +83,11 @@ test-native:
 test-win: replay
     {{nix}} cargo test
 
-# Require the calibrated executable and the complete, matching table extraction.
+# Check the game files and compare the generated item lists and Trust roster.
 verify-fixtures:
     {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin verify-fixtures
     {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-quest-items -- --check --tables "${CD_TABLES:-analysis/tables}"
+    {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-trust -- --check
 
 # Check the installed executable and extracted tables against the plugin.
 test-game: verify-fixtures
@@ -139,8 +140,9 @@ retarget *args: tools
     {{tools_bin}}/retarget {{args}}
 
 # Extract static-info tables to analysis/tables or --out DIR.
+[positional-arguments]
 extract-tables *args: tools
-    {{tools_bin}}/paz extract-tables {{args}}
+    {{tools_bin}}/paz extract-tables "$@"
 
 # Export local evidence from GhidraMCP. Use --force to refresh existing files.
 evidence *flags: tools
