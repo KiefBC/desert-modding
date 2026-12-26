@@ -111,7 +111,7 @@ impl SceneFixture {
 
         mem.link(base + 24, 0x40);
         let event = mem.block(0x80);
-        mem.link(event + 0x70, 13);
+        mem.link(event + 0x70, 20);
         let descriptor = mem.block(0x20);
         simulated::install(base + 24, event, descriptor);
         Self { mem, module, world, player_tf, inventory, tab, slot, nodes }
@@ -133,8 +133,12 @@ impl SceneFixture {
             "fish" => (6, 0x23, 4031),
             "hedgehog" | "carcass" => (3, 0x75, 3850),
             "body" => (3, 0x5a, 101),
-            "friendly" => (3, 0x5a, 102),
+            "friendly" | "guard" => (3, 0x5a, 102),
             "protected" => (3, 0x5a, 103),
+            "dog" => (3, 0x75, 6506),
+            "bear" => (3, 0x75, 3419),
+            "goose" => (6, 0x2c, 6640),
+            "wild_fish" => (6, 0x23, 4027),
             _ => {
                 mem.put(ty + 1, 7u8);
                 let comp = mem.link(sub + 0x30, 0x100);
@@ -517,4 +521,173 @@ fn gameplay() {
     hedgehog(&mut fixture);
     stuck_item(&mut fixture);
     stale_requests_and_coordinates(&mut fixture);
+    nearby_trust(&mut fixture);
+}
+
+/// Synthetic Trust scene, isolated with the pickup replay because both use
+/// the process-wide sweep and simulated event API. The change itself is
+/// supplied by the fixture, so an enqueue cannot masquerade as confirmation.
+fn nearby_trust(f: &mut SceneFixture) {
+    use desert_core::trust;
+    use crate::looter::trust::Worker;
+    let mut worker = Worker::replay();
+    let player = actors::player_actor(f.world.manager).unwrap();
+    let ptr = |p| safe::read_ptr(p).unwrap();
+    let entries = ptr(ptr(f.module.base + 8) + 0x18);
+    let entry = entries + 102 * 48;
+    let key = 53214u32;
+    f.mem.put(entry, key);
+    let info = f.mem.link(entry + 0x20, 0x50);
+    f.mem.put(info, key);
+    f.mem.put(info+4, 102u32);
+    f.mem.put(info+0x2f, 1u8);
+    f.mem.put(f.player_tf+0xb4, 0f32);
+    let mgr = f.mem.link(ptr(player+0x68)+0x140, 0x38);
+    let config = f.mem.block(0x100);
+    f.module.base = config - 0x7022d38;
+    f.module.size = 0x7022e38;
+    f.mem.put(config, -100i32);
+    f.mem.put(config+0xa0, 100i32);
+    let desc = config+0xc0;
+    f.mem.put(desc, config);
+    f.mem.put(desc+0x18, 20u16);
+    f.mem.put(desc+0x1c, 1u32);
+    simulated::trust_descriptor(desc);
+    events::set_module(f.module.clone());
+    let eid = 0xb0100385;
+    let guard = f.target("guard", eid, 4.);
+    let tf = ptr(ptr(guard+0x68)+0x1a0);
+    let refresh = |w: &mut Worker, dry| {
+        let _ = trust::view(8);
+        w.replay_tick(&f.module, &f.world, dry);
+        trust::view(8).unwrap()
+    };
+    let view = refresh(&mut worker, true);
+    assert!(!view.editable);
+    assert_eq!(view.rows.len(), 1);
+    let row = view.rows[0];
+    assert_eq!((row.name, row.distance), ("Hernandian Guard", 4.));
+    let score = row.score.unwrap();
+    assert!(score.new);
+    assert!(!trust::apply(row.id, score, -20, 8));
+    assert!(refresh(&mut worker, false).editable);
+    assert!(trust::apply(row.id, score, -20, 8));
+    assert!(!refresh(&mut worker, false).editable);
+    f.mem.put(tf+0xb4, 9f32);
+    assert_eq!(simulated::trust_sweep(), None, "walked out of range before the sweep");
+    assert!(refresh(&mut worker, false).rows.is_empty());
+    f.mem.put(tf+0xb4, 4f32);
+    let id = refresh(&mut worker, false).rows[0].id;
+    assert_ne!(id, row.id);
+    assert!(!trust::apply(row.id, score, -20, 8));
+    assert!(trust::apply(id, score, -20, 8));
+    refresh(&mut worker, false);
+    let payload = simulated::trust_sweep().unwrap();
+    assert_eq!(&payload[7..11], &eid.to_le_bytes());
+    assert_eq!(&payload[11..19], &(-20i64).to_le_bytes());
+    assert_eq!(simulated::trust_sweep(), None);
+    assert!(!refresh(&mut worker, false).editable, "waiting for actual score");
+    f.mem.put(mgr+0x18, 1u32);
+    f.mem.put(mgr+0x1c, 1u32);
+    let bucket = f.mem.link(mgr+0x28, 256);
+    f.mem.put(bucket, 1u32);
+    f.mem.put(bucket+8, key);
+    let slots = f.mem.link(mgr+0x30, 8);
+    let slot = f.mem.link(slots, 24);
+    f.mem.put(slot+4, key);
+    f.mem.put(slot+16, 1u32);
+    let record = f.mem.link(slot+8, 0x78);
+    f.mem.put(record+0x60, eid);
+    f.mem.put(record+8, -20i64);
+    let confirmed = refresh(&mut worker, false);
+    assert!(confirmed.editable && confirmed.message.contains("-20"));
+    let current = confirmed.rows[0].score.unwrap();
+    assert!(trust::apply(id, current, 30, 8));
+    refresh(&mut worker, false);
+    f.mem.put(record+8, -19i64);
+    assert_eq!(simulated::trust_sweep(), None, "score changed before the sweep");
+    let score = refresh(&mut worker, false).rows[0].score.unwrap();
+    assert!(trust::apply(id, score, 30, 8));
+    refresh(&mut worker, false);
+    assert_eq!(&simulated::trust_sweep().unwrap()[11..19], &49i64.to_le_bytes());
+    f.mem.put(record+8, 30i64);
+    assert!(refresh(&mut worker, false).editable);
+    let score = refresh(&mut worker, false).rows[0].score.unwrap();
+    assert!(trust::apply(id, score, 60, 8));
+    refresh(&mut worker, false);
+    let actor = ptr(f.slot+8);
+    f.mem.put(f.slot+8, guard); // A different actor with the same eid and sub-object.
+    assert_eq!(simulated::trust_sweep(), None, "actor replaced before the sweep");
+    f.mem.put(f.slot+8, actor);
+    assert!(refresh(&mut worker, false).editable);
+    f.mem.put(info+0x2f, 0u8);
+    assert!(refresh(&mut worker, false).rows.is_empty());
+    eprintln!("Nearby NPC Trust, dry run, range, score conflicts, signed changes and readback passed");
+    animal_trust(f, &mut worker, bucket, slot);
+}
+
+/// Two dogs share a CharacterInfo key. Put them in reverse order in the
+/// per-actor score array and move the selected dog during an edit.
+fn animal_trust(f: &mut SceneFixture, worker: &mut crate::looter::trust::Worker, bucket: usize, slot: usize) {
+    use desert_core::trust;
+    let entries = f.mem.table(tables::character_slot_addr().unwrap(), 6641);
+    let container = safe::read_ptr(f.world.manager + 8).unwrap();
+    let values = f.mem.link(container + 0xa0, 5 * 8);
+    f.mem.put(container + 0x90, 5u32);
+    f.mem.put(container + 0x94, 5u32);
+    f.mem.put(container + 0x98, values);
+    let dog = 1000368u32;
+    let first = 0xb0100401u32;
+    let second = first + 1;
+    let mut positions = Vec::new();
+    for (i, (kind, index, key)) in [
+        ("dog", 6506, dog),
+        ("dog", 6506, dog),
+        ("bear", 3419, 30048),
+        ("goose", 6640, 30072),
+        ("wild_fish", 4027, 1000389),
+    ].into_iter().enumerate() {
+        let entry = entries + index * 48;
+        f.mem.put(entry, key);
+        let info = f.mem.link(entry + 0x20, 0x50);
+        f.mem.put(info, key);
+        f.mem.put(info + 4, index as u32);
+        f.mem.put(info + 0x2f, 1u8);
+        f.slot = f.mem.link(values + i * 8, 16);
+        let actor = f.target(kind, first + i as u32, 2. + i as f32);
+        let sub = safe::read_ptr(actor + 0x68).unwrap();
+        positions.push(safe::read_ptr(sub + 0x1a0).unwrap() + 0xb4);
+    }
+    f.mem.put(bucket + 8, dog);
+    f.mem.put(slot + 4, dog);
+    f.mem.put(slot + 16, 2u32);
+    let records = f.mem.link(slot + 8, 2 * 0x78);
+    f.mem.put(records + 0x60, second);
+    f.mem.put(records + 8, 48i64);
+    f.mem.put(records + 0x78 + 0x60, first);
+    f.mem.put(records + 0x78 + 8, 25i64);
+    let mut scan = || {
+        let _ = trust::view(8);
+        worker.replay_tick(&f.module, &f.world, false);
+        trust::view(8).unwrap()
+    };
+    let before = scan();
+    let names: Vec<_> = before.rows.iter().map(|r| r.name).collect();
+    assert_eq!(names, ["Brown Dog", "Brown Dog", "Bear", "Goose"]);
+    let selected = before.rows[1];
+    assert_eq!(selected.score.unwrap().value, 48);
+    assert!(trust::apply(selected.id, selected.score.unwrap(), 100, 8));
+    f.mem.put(positions[1], 1f32);
+    assert_eq!(scan().rows[0].id, selected.id);
+    let payload = simulated::trust_sweep().unwrap();
+    assert_eq!(&payload[7..11], &second.to_le_bytes());
+    assert_eq!(&payload[11..19], &52i64.to_le_bytes());
+    assert!(!scan().editable);
+    f.mem.put(records + 8, 100i64);
+    let after = scan();
+    assert!(after.editable && after.message.contains("100 Trust"));
+    assert_eq!(after.rows[1].eid, first);
+    assert_eq!(after.rows[1].score.unwrap().value, 25);
+    assert_eq!(simulated::trust_sweep(), None);
+    eprintln!("Nearby Trust includes pets and mounts, excludes fish and follows each dog's own entity ID");
 }

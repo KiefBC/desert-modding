@@ -203,9 +203,33 @@ pub fn decode_received(p: &[u8]) -> Result<(u32, u32), RecvReject> {
     Ok((item, count))
 }
 
+pub const TRUST_DESCRIPTOR: &str = "TrocTrVaryFriendlyByFrameEventOnceTimer";
+pub const TRUST_PAYLOAD_SIZE: usize = 20;
+
+/// Steam 27471360, builder +2F26552. Reason 6 is the game's normal path.
+/// The handler reads the target from +7 and a signed *change* from +11.
+pub fn trust_payload(id: u16, eid: u32, delta: i64) -> [u8; TRUST_PAYLOAD_SIZE] {
+    let mut p = [0; TRUST_PAYLOAD_SIZE];
+    p[..2].copy_from_slice(&id.to_le_bytes());
+    p[2] = 0xff;
+    p[7..11].copy_from_slice(&eid.to_le_bytes());
+    p[11..19].copy_from_slice(&delta.to_le_bytes());
+    p[19] = 6;
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_trust_event() {
+        assert_eq!(trust_payload(2073, 0xb0100385, -2), [
+            0x19, 8, 0xff, 0, 0, 0, 0, 0x85, 3, 0x10, 0xb0,
+            0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 6
+        ]);
+        assert_eq!(&trust_payload(2073, 42, 200)[11..19], &200i64.to_le_bytes());
+    }
 
     #[test]
     fn notice_requires_a_real_index_and_a_bounded_signed_quantity() {

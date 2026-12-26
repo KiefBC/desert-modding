@@ -41,6 +41,7 @@ pub mod schema;
 pub mod species_table;
 pub mod telemetry;
 pub mod trampoline;
+pub mod trust;
 pub mod walk;
 
 #[cfg(windows)]

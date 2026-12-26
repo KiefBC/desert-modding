@@ -211,7 +211,13 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
         let ids = hit("desc_mask+queue").map(|q| native::event_ids(&exe.image, hit, q)).unwrap_or_default();
         writeln!(out, "| Client and components | `looter/native.rs` | slot {}, components {components} |",
             client.map_or_else(|| "unresolved".to_owned(), |rva| format!("+{rva:#x}")))?;
-        writeln!(out, "| Pickup, catch and skin | `looter/native.rs` | {ids:?} |")?;
+        writeln!(out, "| Native event builders | `looter/native.rs` | {ids:?} |")?;
+        let trust = c.site_named("characterinfo").and_then(|g| g.slot())
+            .is_some_and(|slot| native::trust_layout(&exe.image, slot as usize));
+        writeln!(out, "| Nearby NPC Trust | `looter/native.rs` | reader {trust}, event {:?} |", ids.trust)?;
+        if !trust || ids.trust.is_none() {
+            why.push("unverified Trust reader or event builder".to_owned());
+        }
         if client.is_none() || !components {
             why.push("no verified client manager and component layout".to_owned());
         }
