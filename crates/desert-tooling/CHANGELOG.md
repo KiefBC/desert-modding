@@ -2,7 +2,7 @@
 
 All notable changes to Desert Tooling. The format is [Keep a
 Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic
-Versioning](../VERSIONING.md).
+Versioning](https://semver.org/).
 
 Desert Tooling is the merge of three plugins that shipped separately up to 0.2.0: Desert Looter,
 Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 entry, one section

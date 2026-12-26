@@ -4,29 +4,25 @@
 
 # Using the mod
 
-- [Install and upgrade](using/install.md)
-- [Menu and hotkeys](using/menu-and-keys.md)
-- [Settings quick reference](using/settings.md)
+- [Player guide](repo/desert-tooling/index.md)
+- [Settings reference](using/settings.md)
 - [Reading the log](using/log.md)
-- [After a game update](using/game-update.md)
-- [Player manual, full text](repo/desert-tooling/README.md)
 - [Changelog](repo/desert-tooling/CHANGELOG.md)
 
 # Developing
 
 - [Current state](dev/current-state.md)
+- [Build and test](dev/build-and-test.md)
 - [Workspace and rules](dev/workspace.md)
-- [Build, test and just recipes](dev/build-and-test.md)
-- [Looter internals](dev/looter.md)
-- [Gatherer internals](dev/gatherer.md)
-- [Overlay internals](dev/overlay.md)
-- [Dispatch internals](dev/dispatch.md)
-- [Tools](repo/tools/README.md)
-- [Re-targeting and analysis tools](dev/retarget.md)
+- [Pickups and item notifications](dev/looter.md)
+- [Gathering yields and catches](dev/gatherer.md)
+- [Dispatch missions and rewards](dev/dispatch.md)
+- [Overlay](dev/overlay.md)
+- [Developer tools](repo/tools/index.md)
+- [Checking a game update](dev/retarget.md)
 - [Versioning and releases](repo/VERSIONING.md)
 - [hudhook fork changes](repo/vendor/hudhook/DESERT-CHANGES.md)
-- [Known drift](dev/known-drift.md)
-- [Open design questions](dev/open-questions.md)
+- [Open questions](dev/open-questions.md)
 
 # Reverse-engineering record (local only)
 
@@ -55,8 +51,8 @@
   - [2026-11-06 build 26480954 retarget](re/findings/2026-11-06-build-26480954-retarget.md)
   - [2026-11-13 build 26636972 retarget](re/findings/2026-11-13-build-26636972-retarget.md)
   - [2026-11-29 build 26949954 retarget](re/findings/2026-11-29-build-26949954-retarget.md)
-  - [2026-12-11 build 27311695 retarget](re/findings/2026-12-11-build-27311695-retarget.md)
   - [2026-11-30 build 27031466 retarget](re/findings/2026-11-30-build-27031466-retarget.md)
+  - [2026-12-11 build 27311695 retarget](re/findings/2026-12-11-build-27311695-retarget.md)
 - [Archive](re/archive.md)
   - [2026-09-08 next session prompt](re/archive/2026-09-08-next-session-prompt.md)
   - [2026-09-13 next session prompts](re/archive/2026-09-13-next-session-prompts.md)

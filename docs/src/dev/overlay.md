@@ -1,18 +1,25 @@
-# Overlay internals
+# Overlay
 
-Sources: `crates/desert-overlay/src/lib.rs`, `ui.rs`, `rewrite.rs`, `store.rs`, `crates/desert-core/src/schema.rs`, `crates/desert-tooling/src/lib.rs`, root `Cargo.toml`, `.cargo/config.toml`, `CLAUDE.md` (How Desert Overlay works). Evidence: `docs/reference-overlay.md`.
+The released plugin uses Dear ImGui. Both frontends read the same
+settings schemas, save to the same INI and use the
+[hudhook fork](../repo/vendor/hudhook/DESERT-CHANGES.md) for DX12.
 
-Read `docs/reference-overlay.md` before touching `crates/desert-overlay/src/ui.rs` or `vendor/hudhook`: it records the swapchain, DPI, HDR, font and input traps that each cost a launch to find, and how to verify a change in game.
+## Startup and settings
 
-## Start-up
+`desert_overlay::start` reads `[Overlay]` once at startup. With `Enabled=0`
+it returns before installing graphics hooks. Otherwise it sets up tracing,
+applies the DX12 hooks and installs cursor hooks. The menu then runs on
+the game's render thread. A failed graphics setup is logged and leaves
+the other subsystems running.
 
-hudhook, vendored under `vendor/hudhook` as a `[patch.crates-io]` (the changes are in [hudhook fork changes](../repo/vendor/hudhook/DESERT-CHANGES.md)), hooks DX12 `Present`, `ResizeBuffers` and `ExecuteCommandLists` through a throwaway device of its own and drives a Dear ImGui render loop inside the game's present. `desert-tooling` calls `desert_overlay::start(hmodule, sections)` on its own thread with the module handle and every subsystem's `schema::Section`. `start` reads `[Overlay]`, returns early with no graphics hook under `Enabled=0`, installs the tracing bridge, applies the hooks, then installs the cursor hooks, and **returns**: from then on the menu runs on the game's render thread. A failed apply is logged and never ejects the DLL.
-
-## The menu is the schemas
-
-Each subsystem declares its settings once, as `schema()` in its own `config.rs`, naming the `[Section]` it owns in `DesertTooling.ini`. **That is the one place a menu setting is added**; nothing in `desert-overlay` changes. Sections are sorted by `(order, title)`.
-
-The menu is a tab bar: one tab per section that has a field of its own (Harvest, Dispatch; every `[Overlay]` key sits on a shared tab), then Nearby NPCs and the shared Settings and Debug tabs. A tab's label is drawn dimmed while that subsystem's `Enabled` is off. The widget comes from the field's `Kind`: `Bool` checkbox, `Int` input or slider, `Float` slider, `Choice` combo, `Key` combo over `desert_core::ini::key_names()`. One `Store<DynModel>` sits behind each section.
+- `ui.rs` draws the ImGui menu. Each field's schema selects its tab,
+  control and help text. Theme changes apply live.
+- `store.rs` tracks one model per INI section. It polls for outside edits
+  once a second and defers reloads while a local change is pending.
+  Slider writes are limited to one per 250 ms during a drag.
+- `rewrite.rs` updates keys within the correct section and preserves
+  comments and unknown settings. The shared writer uses a temporary
+  file and rename. Harvest and Dispatch read the updated file independently.
 
 ## Nearby NPCs
 
@@ -28,15 +35,8 @@ With Harvest debug logging enabled, the worker logs the first list when
 scanning starts, then new arrivals and score changes. Look for the name,
 character key, entity ID, distance and score when checking a pet or mount.
 
-## Writing the ini
-
-For settings the overlay edits `DesertTooling.ini` and each subsystem picks the change up on its own once-a-second poll. Writes go through `rewrite::write_atomically` (`DesertTooling.ini.tmp` beside the target, then rename) and touch only the lines whose key the overlay owns inside the right `[Section]`, so comments, order and unshown keys survive. The hazard is same-named keys under different headers (`Enabled`, `Debug`, `DryRun`); `rewrite`'s tests cover it, and `ini::lines_in_section` is the reading side of the same problem. `store.rs` re-reads only when the file's mtime moved.
-
-Nothing on the overlay side checks that a schema agrees with its subsystem's parser; each subsystem's own `config::parse`-against-`schema()` test does. The same sections seed the file: `desert-tooling` calls `schema::create_ini_if_missing_all` before any subsystem reads it, opening with `create_new`, so an existing ini is never rewritten.
-
-## Keeping libstdc++ out
-
-imgui is C++, and the mingw `cc` crate would link `libstdc++-6.dll`, which `bin64` does not have. The `[env]` block in `.cargo/config.toml` (`CXXSTDLIB=""`, `CXXFLAGS_x86_64_pc_windows_gnu=-fno-threadsafe-statics`) keeps the C++ runtime out; `just check-imports`, part of `just ci` and of CI, proves it stayed out.
+Run `just check-imports` after changing the ImGui build. The C++ flags in
+`.cargo/config.toml` keep the plugin independent of MinGW runtime DLLs.
 
 ## Desert UI (experimental)
 
@@ -63,8 +63,8 @@ The experimental recipe builds only `desert-tooling` with
 `--no-default-features` in a separate target directory. Both plugins use the
 same INI and must never be loaded together. With the game closed, keep a
 backup of the installed plugin outside the game directory before replacing
-it for a test. Restoring the original plugin leaves saved Trust changes in place. The recipe itself leaves the
-game directory alone.
+it for a test. Restoring the original plugin leaves saved Trust changes
+in place. The recipe itself leaves the game directory alone.
 
 ### Rendering and testing
 
@@ -86,8 +86,8 @@ swapchain reset path and colour conversion remain in use. A hidden menu
 submits no draw.
 
 The WARP test creates a Windows software device and reads pixels back from
-an offscreen target after cycling the frame allocators. For further in-game checks,
-verify startup and swapchain replacement with
+an offscreen target after cycling the frame allocators. For further in-game
+checks, verify startup and swapchain replacement with
 ReShade, HDR brightness, alignment at 125% display scaling, cursor capture
 during play and in menus, alt-tab, resolution changes, and INI reload after
 closing a slider drag. Check that gameplay input resumes when the menu closes.
