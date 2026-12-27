@@ -109,10 +109,8 @@ impl DesertRenderLoop for Overlay {
                 _ => {}
             },
             WM_CHAR => {
-                if let Some(c) =
-                    char::from_u32(w.0 as u32).filter(|c| c.is_ascii_digit() || ".-".contains(*c))
-                {
-                    if self.input.text.len() < 16 {
+                if let Some(c) = char::from_u32(w.0 as u32).filter(|c| !c.is_control()) {
+                    if self.input.text.len() < 64 {
                         self.input.text.push(c);
                     }
                 }

@@ -51,6 +51,7 @@ running one. Change its inputs or rules to correct the output.
 | --- | --- |
 | `"$tools/gen-collect-names"` | `collect.rs` for gathering families. Needs `crates/tools/extra-families.json` and `analysis/strings/gimmick.eng.tsv` or `--strings FILE`. |
 | `just gen-species` | `species_table.rs` for catches and lootable bodies |
+| `just gen-item-limits` | `limit_items/data.rs` for gathering rewards and catches. Regeneration uses `analysis/strings/item.eng.tsv`. Use `--check` to verify keys without the local names. |
 | `just gen-containers` | `container_table.rs` for survey labels |
 | `just gen-dropsets` | `dropset_table.rs` for dispatch rewards and exclusive pouch and breakable rows |
 | `just gen-quest-items` | `quest_items.rs` and Harvest's `looter/ground_items.rs`. Use `--check` to compare without writing. |

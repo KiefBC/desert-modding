@@ -32,6 +32,35 @@ both call `Gatherer::pickup` in `autogather.rs`.
    Confirmed ownership blocks the actor until it leaves or is replaced.
    Changing worlds discards pending requests and old replies.
 
+## Item limits
+
+`desert-core/src/limit_items` maps stable gimmick and character keys to
+inventory item keys. Run `just gen-item-limits` to regenerate the catalogue
+with the local English item names. `just verify` checks the mappings from
+the extracted tables even when those names are unavailable.
+
+`looter/item_limits.rs` filters the nearest eligible candidates in order.
+It sums stacks in the configured bag once per search when a limit applies.
+The menu has a separate, short-lived copy. The sweep rejects a changed rule
+or bag before sending. Only automatic requests for limited items carry
+allowances. F9, loose items, skinning and body searches bypass them.
+
+On Steam build 27471360, the gathering branch rolls the rewards before
+passing them to the inventory transaction with source `0x1C`. The hook at
+`+0x2F07555` checks the actor, component, record and fresh item rows and
+reduces each applicable quantity in that transaction. The catch hook caps
+its count after the species multiplier. A pending request matches by entity
+ID and record row. Another limited pickup waits for the bag to reflect
+the grant or for the two-second receipt window to expire. The worker
+discards pending allowances on a world change. Capped requests never
+teach the yield cache a smaller amount.
+
+Run `just replay` to exercise a split stack, the last unit of a large roll,
+a catch, mixed stone grades and F9. For a live test, set a flower and a bug
+to one above their bag counts with multipliers greater than one. Compare
+the `[limits]` log lines against the bag after each pickup, then spend one
+and confirm collection resumes. Check that F9 still gives the normal yield.
+
 ## Ground item yield
 
 `ground/live.rs` checks the original item's inventory ID and the temporary

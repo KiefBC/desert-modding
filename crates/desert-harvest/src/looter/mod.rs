@@ -36,6 +36,8 @@ pub mod hunting;
 #[cfg(windows)]
 pub mod itemlog;
 #[cfg(windows)]
+pub(crate) mod item_limits;
+#[cfg(windows)]
 pub(crate) mod notices;
 #[cfg(windows)]
 pub mod tables;

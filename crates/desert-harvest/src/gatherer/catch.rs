@@ -344,6 +344,14 @@ fn count_for(actor: usize) -> u32 {
         crate::looter::autogather::note_catch(eid, row, at);
     }
 
+    let count = multiplied(kind, class);
+    match (eid, row) {
+        (Some(eid), Some(row)) => crate::looter::item_limits::catch_count(eid, row, count),
+        _ => count,
+    }
+}
+
+fn multiplied(kind: creature::CatchClass, class: u8) -> u32 {
     let Some(cfg) = LIVE.try_load() else { return 1 };
     if !cfg.enabled {
         bump(&LEFT_AT_1X);

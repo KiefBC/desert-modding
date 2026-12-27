@@ -6,13 +6,11 @@
 //! second, so a checkbox ticked here takes effect in a second or so without a
 //! restart.
 //!
-//! **The ini is the whole contract.** The overlay never calls into the other
-//! subsystems and shares no memory with them; the file beside the game exe is
-//! the source of truth, and a hand edit made in Notepad shows up in the menu
-//! just as fast as a click in the menu shows up on disk.
+//! The INI is the source of truth for schema settings. Nearby NPCs and
+//! Item Limits also use the shared Trust and inventory snapshots in
+//! `desert-core`. Per-item limits are saved separately from the INI.
 //!
-//! **It knows nothing about any particular mod.** There is no list of keys,
-//! defaults or ranges in this crate. Each subsystem declares its settings as a
+//! Each subsystem declares its settings as a
 //! [`desert_core::schema::Section`] in its own `config.rs`, and `desert-tooling`
 //! hands all of them to [`start`] at startup: [`dynmodel`] holds one model per
 //! section, [`store`] watches and writes the one file, and [`ui`] draws
@@ -56,6 +54,7 @@ pub const LOG_TAG: &str = "overlay";
 // about what the overlay writes is actually verified.
 pub mod config;
 pub mod dynmodel;
+mod item_limits;
 pub mod logo;
 pub mod menu;
 pub mod rewrite;

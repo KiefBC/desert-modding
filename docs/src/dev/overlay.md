@@ -38,6 +38,14 @@ character key, entity ID, distance and score when checking a pet or mount.
 Run `just check-imports` after changing the ImGui build. The C++ flags in
 `.cargo/config.toml` keep the plugin independent of MinGW runtime DLLs.
 
+## Item Limits
+
+The two menus share the picker and editor in `desert-overlay/src/item_limits.rs`.
+Opening the page requests bag counts from the Harvest worker, including
+when automatic gathering is off. Applying or removing a rule saves
+`DesertTooling.limits` through `desert-core/src/limits.rs`. The preview
+keeps its own rules in memory.
+
 ## Desert UI (experimental)
 
 Run these from the workspace root.
@@ -47,6 +55,7 @@ Run these from the workspace root.
 | `just preview` | Linux X11 window with the three subsystem schemas and in-memory stores |
 | `just preview target/menu.png 1` | Headless PNG of Dispatch. Page numbers start at zero and follow the sidebar. |
 | `just preview target/nearby-npcs.png 2` | Nearby NPCs with interactive sample data in memory |
+| `just preview target/item-limits.png 3` | Item Limits with sample bag counts and saved rules |
 | `just desert-ui` | Separate Windows build in `target/desert-ui/DesertTooling.asi`, with license files alongside it |
 | `just test-desert-ui` | Linux interaction and geometry tests, Windows overlay tests, and a DX12 readback test. Requires Windows interop. |
 

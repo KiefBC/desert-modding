@@ -31,6 +31,7 @@ struct Editor {
 #[derive(Default)]
 pub struct Menu {
     trust: crate::trust::Panel,
+    item_limits: crate::item_limits::Panel,
     position: PanelPosition,
     page: usize,
     scroll: f32,
@@ -62,6 +63,7 @@ impl Menu {
     }
     pub fn cancel(&mut self) {
         self.trust.cancel();
+        self.item_limits.cancel();
         self.position.cancel_drag();
         self.editor = None;
         self.drag = None;
@@ -86,7 +88,7 @@ impl Menu {
             self.drag = None;
             self.thumb = None;
         }
-        let modal = self.editor.is_some();
+        let modal = self.editor.is_some() || self.item_limits.editing();
         ui.blocked = modal;
         ui.place_panel(&mut self.position, HEADER);
         let mut close = ui.input.escape && !modal;
@@ -97,6 +99,8 @@ impl Menu {
             .map(|(i, e)| (Some(i), Tab::Section, e.ini_section()))
             .collect();
         pages.push((None, Tab::Section, "Nearby NPCs"));
+        let limits_page = pages.len();
+        pages.push((None, Tab::Section, "Item Limits"));
         pages.extend([(None, Tab::Settings, "Settings"), (None, Tab::Debug, "Debug")]);
         if !ui.blocked && ui.input.page != 0 {
             self.navigate(
@@ -115,7 +119,7 @@ impl Menu {
         ui.fill(Rect(30., 132., 168., 1.), RULE);
         ui.icon(Icon::Diamond, 114., 132., 9., ui.accent);
         for (i, (section, tab, name)) in pages.iter().enumerate() {
-            let y = 159. + i as f32 * 52.;
+            let y = 148. + i as f32 * 47.;
             let r = Rect(15., y, 198., 46.);
             if ui.clicked(r) {
                 self.navigate(i);
@@ -137,6 +141,7 @@ impl Menu {
             let icon = match tab {
                 Tab::Debug => Icon::Debug,
                 Tab::Settings => Icon::Settings,
+                _ if i == limits_page => Icon::Bag,
                 _ if section.is_none() => Icon::People,
                 _ if i == 0 => Icon::Leaf,
                 _ => Icon::Compass,
@@ -165,13 +170,19 @@ impl Menu {
         ui.fill(Rect(X, 86., 64., 1.), ui.accent);
         ui.icon(Icon::Diamond, X + 64., 86., 9., ui.accent);
 
-        if section.is_none() && tab == Tab::Section {
-            self.trust.draw(ui, preview);
+        if self.page == limits_page {
+            // The limit editor dims the whole panel, including the footer.
+            self.footer(ui, entries, preview);
+            self.item_limits.draw(ui, preview);
         } else {
-            self.body(ui, entries, section, tab);
+            if section.is_none() && tab == Tab::Section {
+                self.trust.draw(ui, preview);
+            } else {
+                self.body(ui, entries, section, tab);
+            }
+            self.footer(ui, entries, preview);
         }
-        self.footer(ui, entries, preview);
-        if modal {
+        if modal && self.editor.is_some() {
             ui.blocked = false;
             self.popup(ui, entries);
         } else if let Some(tip) = &self.tip {
@@ -475,7 +486,10 @@ impl Menu {
         };
         let mut result = None;
         if options.is_empty() {
-            if ui.input.backspace || !ui.input.text.is_empty() {
+            let mut numeric = ui.input.text.chars()
+                .filter(|c| c.is_ascii_digit() || ".-".contains(*c))
+                .peekable();
+            if ui.input.backspace || numeric.peek().is_some() {
                 if edit.select_all {
                     edit.text.clear();
                     edit.select_all = false;
@@ -483,7 +497,7 @@ impl Menu {
                 if ui.input.backspace {
                     edit.text.pop();
                 }
-                for c in ui.input.text.chars().filter(|c| c.is_ascii_digit() || ".-".contains(*c)) {
+                for c in numeric {
                     if edit.text.len() < 16 {
                         edit.text.push(c);
                     }

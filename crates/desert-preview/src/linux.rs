@@ -26,7 +26,12 @@ fn input(window: &Window, held: bool) -> Input {
             Key::Backspace => input.backspace = true,
             Key::Period => input.text.push('.'),
             Key::Minus => input.text.push('-'),
+            Key::Space => input.text.push(' '),
+            Key::Apostrophe => input.text.push('\''),
             _ if key <= Key::Key9 => input.text.push((b'0' + key as u8) as char),
+            _ if (Key::A..=Key::Z).contains(&key) => {
+                input.text.push((b'a' + key as u8 - Key::A as u8) as char)
+            }
             _ => {}
         }
     }
@@ -335,9 +340,24 @@ mod tests {
     }
 
     #[test]
-    fn key_picker_and_scroll() {
+    fn limit_editor_consumes_escape_without_closing_menu_or_editing_ini() {
         let mut d = Demo::new();
         d.event(Input { page: 3, ..Input::default() });
+        d.click(365., 175.);
+        d.event(Input { text: "camel cricket".into(), ..Input::default() });
+        d.click(870., 260.);
+        let escape = Input { escape: true, ..Input::default() };
+        assert!(!d.event(escape.clone()));
+        d.click(870., 260.);
+        d.event(Input { text: "49".into(), enter: true, ..Input::default() });
+        assert!(d.event(escape));
+        assert!(d.entries.iter().all(|e| !e.store.dirty()));
+    }
+
+    #[test]
+    fn key_picker_and_scroll() {
+        let mut d = Demo::new();
+        d.event(Input { page: 4, ..Input::default() });
         assert_eq!(d.value("Harvest", "KeyToggle"), "F10");
         d.click(823., 165.);
         d.event(Input { wheel: 10., ..Input::default() });
@@ -352,7 +372,7 @@ mod tests {
     #[test]
     fn every_page_and_scroll_extreme_fits_the_viewport() {
         let mut d = Demo::new();
-        for _ in 0..5 {
+        for _ in 0..6 {
             for wheel in [0., -100., 100.] {
                 d.event(Input { wheel, ..Input::default() });
                 assert!(!d.frame.indices().is_empty());

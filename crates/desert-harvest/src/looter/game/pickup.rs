@@ -207,12 +207,13 @@ fn target(m: &MainModule, sc: &Scene, candidate: Nearby, action: Action) -> Opti
     Some(target)
 }
 
-pub fn nearest_gather(
+pub(crate) fn nearest_gather(
     m: &MainModule,
     sc: &Scene,
     cfg: &Config,
     available: Available,
     skip: impl Fn(u32) -> bool,
+    limits: &mut crate::looter::item_limits::Filter,
 ) -> Result<GatherTarget, NoTarget> {
     let range = cfg.gather_range;
     let mut unreadable = 0usize;
@@ -274,8 +275,10 @@ pub fn nearest_gather(
             }
         }
     };
+    let bag = sc.tabs.as_ref().and_then(|tabs| actors::bag_tab(tabs, cfg.bag_tab));
     if let Some((candidate, action)) = selection::nearest(
-        nearby(m, sc, range), cfg, available, skip, |a| details(m, sc, a), report,
+        nearby(m, sc, range), cfg, available, skip,
+        |action| limits.accepts(action, bag), |a| details(m, sc, a), report,
     ) {
         if let Some(t) = target(m, sc, candidate, action) { return Ok(t); }
         unreadable += 1;

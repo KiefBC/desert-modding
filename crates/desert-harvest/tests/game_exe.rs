@@ -197,6 +197,13 @@ fn actor_manager_and_native_builders_are_unique() {
         assert_eq!(native::ground_site(&img, hit), None);
         img[at] ^= 1;
     }
+    assert_eq!(native::gather_grant_site(&img, hit), Some(0x2f07555));
+    for at in [0x2f0600c, 0x2f0712a, 0x2f07212, 0x2f07555, 0x2f0759c,
+        0x1d686a9, 0x277e225, 0x277e233, 0x2efff6c, 0x2623014] {
+        img[at] ^= 1;
+        assert_eq!(native::gather_grant_site(&img, hit), None);
+        img[at] ^= 1;
+    }
     let slot = native::client_slot(&img, hit).unwrap();
     assert_eq!(slot, 0x70aa5b0);
     assert!(h.sections.iter().any(|s| s.is_data()

@@ -13,7 +13,7 @@ use crate::looter::config::Config;
 use crate::looter::events;
 use crate::looter::game::{self, Scene, World};
 use crate::module::MainModule;
-use crate::looter::{actors, selection};
+use crate::looter::{actors, item_limits::{Filter, Plan}, selection};
 use crate::looter::tracking::{Ack, Pickup, Review, MAX_ATTEMPTS, RETRY_PAUSE};
 
 // The scene and the grant handler can hold different objects for the same
@@ -144,6 +144,8 @@ impl Gatherer {
 
     pub(crate) fn clear_world(&mut self) {
         self.pickups.clear();
+        crate::looter::item_limits::clear();
+        desert_core::limits::publish_counts(None);
     }
 
     fn skip(&self, eid: u32) -> bool {
@@ -210,19 +212,20 @@ impl Gatherer {
         });
     }
 
-    fn nearest(&self, m: &MainModule, sc: &Scene) -> Result<game::GatherTarget, game::NoTarget> {
+    fn nearest(&self, m: &MainModule, sc: &Scene, limits: &mut Filter) -> Result<game::GatherTarget, game::NoTarget> {
         let available = selection::Available {
             catch: events::catch_descriptor().is_some(),
             skin: events::skin_descriptor().is_some(),
         };
-        game::nearest_gather(m, sc, &self.cfg, available, |eid| self.skip(eid))
+        game::nearest_gather(m, sc, &self.cfg, available, |eid| self.skip(eid), limits)
     }
 
-    fn send(&mut self, sc: &Scene, target: &game::GatherTarget, bag: actors::BagCheck, why: &str) {
+    fn send(&mut self, sc: &Scene, target: &game::GatherTarget, bag: actors::BagCheck, limit: Option<Plan>, why: &str) {
         let req = events::PickupRequest {
             debug: self.cfg.debug,
             world: sc.world,
             bag,
+            limit,
             index: target.index,
             target_eid: target.eid,
             record_key: target.record_key,
@@ -315,14 +318,14 @@ impl Gatherer {
     /// Both triggers use the same selection, inventory check and event queue.
     /// Only automatic attempts consume the interval on a miss or a full bag.
     fn pickup(&mut self, m: &MainModule, sc: &Scene, trigger: Trigger) {
-        let why = match trigger {
-            Trigger::Manual => "manual",
-            Trigger::Auto => "auto",
+        let (why, mut limits) = match trigger {
+            Trigger::Manual => ("manual", Filter::manual()),
+            Trigger::Auto => ("auto", Filter::automatic()),
         };
-        match self.nearest(m, sc) {
+        match self.nearest(m, sc, &mut limits) {
             Ok(t) => {
-                if let Some(bag) = self.inventory.check(m, sc, &t, &self.cfg, why) {
-                    self.send(sc, &t, bag, why);
+                if let Some(bag) = self.inventory.check(m, sc, &t, &self.cfg, why, limits.selected.as_ref()) {
+                    self.send(sc, &t, bag, limits.selected, why);
                 } else if matches!(trigger, Trigger::Auto) {
                     self.last_send = Some(Instant::now());
                 }

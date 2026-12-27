@@ -46,6 +46,7 @@ pub enum Icon {
     Cursor,
     Crest,
     People,
+    Bag,
 }
 impl Icon {
     fn origin(self) -> (usize, usize) {
@@ -84,6 +85,17 @@ impl Icon {
                 (24., 16., 25., 7.),
                 (14., 18., 14., 11.),
                 (17., 15., 24., 15.),
+            ]),
+            Self::Bag => path(&[
+                (5., 10., 27., 10.),
+                (5., 10., 4., 27.),
+                (4., 27., 28., 27.),
+                (28., 27., 27., 10.),
+                (11., 12., 11., 6.),
+                (11., 6., 16., 4.),
+                (16., 4., 21., 6.),
+                (21., 6., 21., 12.),
+                (11., 19., 21., 19.),
             ]),
             Self::Compass => ring(11.).min(path(&[
                 (11., 21., 14., 14.),
@@ -188,6 +200,7 @@ impl Atlas {
             Icon::Cursor,
             Icon::Crest,
             Icon::People,
+            Icon::Bag,
         ] {
             let (ox, oy) = icon.origin();
             for y in 0..64 {

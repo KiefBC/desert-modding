@@ -2,7 +2,8 @@
 //! read-only survey. Nothing here touches game state.
 
 mod pickup;
-pub use pickup::{nearest_gather, GatherTarget, NoTarget};
+pub(crate) use pickup::nearest_gather;
+pub use pickup::{GatherTarget, NoTarget};
 
 use desert_core::creature;
 

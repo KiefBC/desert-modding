@@ -23,6 +23,7 @@ need separate checks.
    `desert-harvest/src/looter/native.rs`. On builds without type names,
    the player and logout routines must agree on the client. Coordinates
    can work while pickup, catch or skinning checks fail independently.
+   Check the gathering grant and catch count sites for Item Limits.
    For Nearby NPCs, check both the Trust reader and the change event.
 3. Check the gathering header, output lists and all generated tables.
    Review the [mission layout](dispatch.md#mission-layout) and test
@@ -34,7 +35,9 @@ need separate checks.
    also compare the player guide and status card.
 5. Run `just verify` on the new files. It runs `gen-trust --check` to
    compare the eligible people, pets and special mounts and how their
-   Trust records are identified. Run `just tools-check-game` with
+   Trust records are identified. It also compares the item keys for
+   gathering nodes and catches with the Item Limits catalogue.
+   Run `just tools-check-game` with
    the matching local inputs and built plugin. Investigate mismatches
    before accepting new reference values.
 

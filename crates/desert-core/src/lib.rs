@@ -29,6 +29,8 @@ pub mod dropset_table;
 pub mod gimmick;
 pub mod ini;
 pub mod inventory;
+pub mod limit_items;
+pub mod limits;
 pub mod log;
 pub mod live;
 pub mod manager;

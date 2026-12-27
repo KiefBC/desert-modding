@@ -1,21 +1,15 @@
 //! The menu: hudhook's render loop, the key that shows it, and the input
 //! blocking that keeps the game from reacting while it is on screen.
 //!
-//! Everything the window does is a read or a write of a mod's ini file
-//! through [`crate::store`]. There is no other channel to the plugins, and
-//! this module never touches game memory, calls a game function, or holds a
-//! lock a render thread could block on.
-//!
-//! Nothing below names a mod, a key or a range. The sections, their widgets
-//! and their presets all arrive in [`crate::start`], one
-//! [`desert_core::schema::Section`] per subsystem: this module is a renderer
-//! for [`desert_core::schema::Field`] and nothing more.
+//! The schema settings use [`crate::store`]. Nearby NPCs and Item Limits
+//! use shared snapshots from `desert-core`. This module never touches game
+//! memory or calls a game function.
 //!
 //! The window is four things stacked, and only the third of them scrolls:
 //!
 //! 1. the header - the logo and the name;
 //! 2. the tab bar - one tab per section that kept fields of its own, labelled
-//!    by that section's ini `[Header]`, then the two shared tabs `Settings`
+//!    by that section's ini `[Header]`, Nearby NPCs, Item Limits, then `Settings`
 //!    (every key a player binds, plus the menu's own look) and `Debug` (every
 //!    switch a bug report asks for), each grouping its fields by the section
 //!    that declared them;
@@ -147,6 +141,7 @@ const LOGO_RATIO: f32 = 2.2;
 
 pub struct Overlay {
     trust: crate::trust::Panel,
+    item_limits: crate::item_limits::Panel,
     cfg: Config,
     /// One section per subsystem, in display order, fixed for the life of the
     /// process. Each owns a store on the one shared ini, scoped to its own
@@ -245,6 +240,7 @@ impl Overlay {
         let font_size = cfg.font_size;
         Overlay {
             trust: crate::trust::Panel::default(),
+            item_limits: crate::item_limits::Panel::default(),
             theme,
             pending_theme: None,
             window_size: [0.0, 0.0],
@@ -637,6 +633,7 @@ impl ImguiRenderLoop for Overlay {
     fn render(&mut self, ui: &mut Ui) {
         if !self.visible {
             self.trust.cancel();
+            self.item_limits.cancel();
             return;
         }
         let mut window_size = self.window_size;
@@ -650,9 +647,8 @@ impl ImguiRenderLoop for Overlay {
             // collapsing header on one page; the tabs are what made it shorter.
             // Unscaled units, the same as the constraints below.
             .size([575.0 * self.scale, 700.0 * self.scale], Condition::FirstUseEver)
-            // 480 across rather than the old 360: five tabs have to fit on one
-            // row at FontSize 20, and a narrower window would hide some of them
-            // behind imgui's scrolling arrows. 200 down rather than 120: the
+            // Leave room for the tab bar, which can scroll at larger fonts.
+            // 200 down rather than 120: the
             // header, the tab bar and the footer come to about 160 at FontSize
             // 20 before the page gets a pixel, and imgui never shrinks the page
             // below four, so a shorter window would push the footer off the
@@ -766,6 +762,11 @@ impl Overlay {
             tab_body(ui, reserve, || self.trust.draw_imgui(ui));
         } else {
             self.trust.cancel();
+        }
+        if let Some(_tab) = ui.tab_item("Item Limits") {
+            tab_body(ui, reserve, || self.item_limits.draw_imgui(ui));
+        } else {
+            self.item_limits.cancel();
         }
         for tab in [Tab::Settings, Tab::Debug] {
             if !dynmodel::any_fields_on(&self.sections, tab) {

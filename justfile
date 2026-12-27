@@ -87,6 +87,7 @@ test-win: replay
 verify-fixtures:
     {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin verify-fixtures
     {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-quest-items -- --check --tables "${CD_TABLES:-analysis/tables}"
+    {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-species -- --item-limits --check --tables "${CD_TABLES:-analysis/tables}"
     {{nix}} cargo run --quiet --locked --release --manifest-path crates/tools/Cargo.toml --target {{native}} --bin gen-trust -- --check
 
 # Check the installed executable and extracted tables against the plugin.
@@ -186,6 +187,11 @@ clean:
 [positional-arguments]
 gen-species *args: tools
     {{tools_bin}}/gen-species "$@"
+
+# Generate the auto-loot item catalogue or compare it with --check.
+[positional-arguments]
+gen-item-limits *args: tools
+    {{tools_bin}}/gen-species --item-limits "$@"
 
 # Generate the container labels for F11 surveys.
 [positional-arguments]

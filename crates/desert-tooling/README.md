@@ -72,6 +72,33 @@ usual interaction to take in a pet or claim a mount.
 Harvest **DryRun** makes this page read only. Auto gather can stay off.
 Trust scores are never written to the INI.
 
+## Item Limits (experimental)
+
+Open **Insert → Item Limits**, search by item name or ID, choose **Set limit**
+and enter a whole number. Select **Apply**. **Saved limits only** shows all
+your rules, including items you have none of. Enable **Auto gather** and the
+corresponding categories under **Harvest**.
+
+For example, with 99 Marigolds in your bag and a limit of 100, the next
+automatic gather adds one even if your Foraging multiplier would give more.
+It leaves later Marigolds alone until you use or move some. You can also set
+a separate target of 50 Camel Crickets. Counts include every stack in the
+configured bag. Lowering a limit never removes items.
+
+- Set **0** to skip an item. Use **Remove limit** for unlimited gathering.
+- Limits cover gathering nodes and live catches. F9, gathering by hand,
+  loose ground items, carcasses and body loot keep their usual behavior.
+  These sources can take you over a limit.
+- A rock can yield several grades of stone. If any possible grade has
+  reached its limit, auto gather leaves the rock alone.
+- Normal bag space and ownership checks still apply. A dash in the bag
+  column means the count is unavailable. Limited pickups wait for a valid
+  reading.
+
+The plugin saves the rules in `bin64/DesertTooling.limits` when you apply
+an edit. They apply across saves. To reset just these rules, close the game
+and move that file out of `bin64`.
+
 ## Harvest
 
 **To gather automatically**, turn on **Auto gather** and select categories.
@@ -142,7 +169,8 @@ for sending extra workers.
   `DesertTooling.log` and what you tried in your report. For a pickup
   problem, enable `LogReceived` and compare the log with the change in your bag.
 
-To reset settings, close the game and move the INI out of `bin64`.
+To reset all settings, close the game and move the INI and
+`DesertTooling.limits` out of `bin64`.
 To uninstall, disable the mod in DMM or remove `DesertTooling.asi`.
 
 ## Credits

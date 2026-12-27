@@ -24,6 +24,12 @@ Hernandian Guard went from 7 to 100 and back down to 13. A Boarhound and
 a Jindo each went from 5 to 100. The player could take in a dog.
 Special mounts have only been tested in simulation.
 
+## Item Limits
+
+The catalogue on Steam build 27471360 covers 263 distinct items. The
+Windows replay tests use simulated inventory and rewards. The live
+gathering and catch limits still need an in-game test.
+
 ## Where to check
 
 - [Player guide](../repo/desert-tooling/index.md) names the targeted Steam build.

@@ -229,6 +229,7 @@ pub fn find_descriptor(m: &MainModule, api: &EventApi, name: &str) -> Result<Des
 pub struct PickupRequest {
     pub debug: bool,
     pub bag: actors::BagCheck,
+    pub(super) limit: Option<super::item_limits::Plan>,
     pub target_eid: u32,
     /// Stable gimmick key for yield learning across table reordering.
     pub record_key: Option<u32>,
@@ -870,8 +871,10 @@ pub unsafe extern "system" fn on_sweep(this: usize, item: usize, _r8: usize, _r9
                 SENT.fetch_add(1, Ordering::Relaxed);
                 let _ = ack.try_send(Ack::Sent(sent));
                 arm_recv_dump();
+                // A trimmed grant is not evidence of the node's normal yield.
+                let learn = r.mode == PickupMode::Gather && !r.limit.as_ref().is_some_and(|p| p.limited());
                 *LAST_SENT.lock().unwrap_or_else(|e| e.into_inner()) = r.record_key
-                    .filter(|&key| key != 0 && r.mode == PickupMode::Gather)
+                    .filter(|&key| key != 0 && learn)
                     .map(|key| (key, sent));
                 let what = match r.mode {
                     PickupMode::Catch => "PushCharacterToInventory",
@@ -1012,10 +1015,20 @@ unsafe fn send_pickup(
             return Err("inventory changed since selection".into());
         }
         if GENERATION.load(Ordering::Acquire) != generation { return Err("pickup cancelled".into()); }
+        // The grant can run on another thread before enqueue returns.
+        if let Some(plan) = &r.limit {
+            plan.arm(r.target_eid, r.bag.tab)?;
+        } else if matches!(r.mode, PickupMode::Catch | PickupMode::Gather) {
+            super::item_limits::disarm(r.target_eid);
+        }
         Ok(())
     };
     // SAFETY: send_pickup runs only from the game-thread sweep.
-    unsafe { enqueue_event(api, desc, header, bytes, validate) }
+    let result = unsafe { enqueue_event(api, desc, header, bytes, validate) };
+    if result.is_err() && r.limit.as_ref().is_some_and(|p| p.limited()) {
+        super::item_limits::disarm(r.target_eid);
+    }
+    result
 }
 
 pub(super) struct Header {
@@ -1466,7 +1479,7 @@ mod tests {
             world: super::super::game::World { client_slot: None, manager_slot: (&raw mut global) as usize, manager: global },
             index: 0, player_actor: player.as_ptr() as usize, target_actor: target.as_ptr() as usize,
             player_eid: 0xA000_0001, target_eid: 12, route: 42, mode: PickupMode::Gather,
-            record_key: None, cat: 0, flag: 0, body: false,
+            limit: None, record_key: None, cat: 0, flag: 0, body: false,
         };
         let ack = request(r.clone()).unwrap();
         assert!(request(r.clone()).is_none());

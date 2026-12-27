@@ -6,6 +6,10 @@ Auto-loot nearby items, change gathering yields and adjust dispatch missions
 from one in-game menu. Press **Insert** to open it. Automatic gathering starts
 off and all multipliers start at 1×.
 
+[Item Limits](crates/desert-tooling/README.md#item-limits-experimental)
+lets you set a bag target for each plant, resource or catch. Auto gather
+takes only what fits the target and resumes when you use some.
+
 The experimental [Nearby NPCs](crates/desert-tooling/README.md#nearby-npcs-experimental)
 tab lets you adjust Trust for nearby people, pets and special mounts.
 Changes can persist in your game save after you remove the plugin.

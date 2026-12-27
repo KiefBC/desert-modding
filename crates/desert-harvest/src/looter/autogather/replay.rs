@@ -2,7 +2,7 @@
 //! the real worker and sweep. The game calls end at events::simulated.
 
 use super::*;
-use crate::looter::{entry, events::simulated, tables};
+use crate::looter::{entry, events::simulated, item_limits, tables};
 use crate::{gatherer, safe, telemetry};
 
 const CAPTURE: &str = include_str!("../../../tests/fixtures/pickups-27311695.tsv");
@@ -77,8 +77,15 @@ impl SceneFixture {
         mem.record(species, 102, 11, "NDEM_Citizen_14601");
         mem.record(species, 103, 12, "Kliff");
         mem.record(species, 3850, 1000812, "Animal_Baby_Hedgehog_Wild_1");
-        mem.record(species, 3891, 1, "Animal_Insect_Camel_Cricket");
+        mem.record(species, 3891, 1000856, "Animal_Insect_Camel_Cricket");
         mem.record(species, 4031, 2, "Animal_Small_Beyaz_Fish_Wild_1");
+        let items = mem.table(base + 32, 1298);
+        mem.record(items, 1297, 757002, "Marigold");
+        mem.record(items, 1296, 756901, "Other");
+        mem.record(items, 1295, 1001198, "Camel Cricket");
+        mem.record(items, 1294, 1000689, "Stone");
+        mem.record(items, 1293, 1000555, "Fine Stone");
+        mem.record(items, 1292, 1000610, "Flawless Stone");
         tables::replay_slots(base);
         actors::use_native_components();
         crate::species::tick();
@@ -169,6 +176,39 @@ impl SceneFixture {
         mem.put(grant + 0x88, ty);
         grant
     }
+
+    /// A single rolled gather output, just before it enters the bag. Supply
+    /// the game's result independently of the transmitted pickup request.
+    fn gather_grant(&mut self, actor: usize, index: u16, rolled: i64) -> i64 {
+        self.gather_rows(actor, &[(index, rolled)])[0]
+    }
+
+    fn gather_rows(&mut self, actor: usize, rows: &[(u16, i64)]) -> Vec<i64> {
+        let sub = safe::read_ptr(actor + 0x68).unwrap();
+        let component = safe::read_ptr(sub + 0x30).unwrap();
+        self.mem.put(component + 8, actor);
+        self.mem.put(component + 0x48, 0u16);
+        let frame = self.mem.block(0x400);
+        self.mem.put(frame + 0x28, actor);
+        self.mem.put(frame + 0x3b0, component);
+        let data = if rows.len() == 1 { frame + 0xf0 } else { self.mem.block(0x38 * rows.len()) };
+        self.mem.put(frame + 0xe0, data);
+        self.mem.put(frame + 0xe8, rows.len() as u32);
+        self.mem.put(frame + 0xec, rows.len() as u32);
+        let mut items = vec![];
+        for (i, &(index, rolled)) in rows.iter().enumerate() {
+            let row = data + 0x38 * i;
+            self.mem.put(row, 0u8);
+            let item = self.mem.link(row + 0x30, 200);
+            self.mem.put(item, u64::MAX);
+            self.mem.put(item + 8, index);
+            self.mem.put(item + 0x10, rolled);
+            items.push(item);
+        }
+        // SAFETY: the fixture owns the frame, rolled items, actor and component.
+        unsafe { item_limits::on_gather(frame) };
+        items.iter().map(|item| safe::read(item + 0x10).unwrap()).collect()
+    }
 }
 
 fn settings(extra: &str) -> Config {
@@ -210,10 +250,7 @@ fn captured_pickups(f: &mut SceneFixture, debug: bool) {
 fn item_notifications(f: &mut SceneFixture) {
     use crate::looter::{itemlog, logfilter, notices};
     let inbox = notices::listen().unwrap();
-    let items = f.mem.table(f.module.base + 32, 1298);
     // Recorded Marigold index, key and source. Quantities are synthetic.
-    f.mem.record(items, 1297, 757002, "Marigold");
-    f.mem.record(items, 1296, 756901, "Other");
     let grant = f.mem.block(24);
     let cfg = settings("Debug=0");
     logfilter::LIVE.publish(&cfg);
@@ -353,6 +390,159 @@ fn bag_and_ownership(f: &mut SceneFixture) {
     eprintln!("Category changes, bag rechecks, ownership, reused IDs and world reset passed");
 }
 
+fn automatic_limits(f: &mut SceneFixture) {
+    use desert_core::limits;
+    let dir = std::env::temp_dir().join(format!("desert-replay-limits-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    limits::init(&dir);
+    limits::set_limit(757002, Some(100)).unwrap();
+    limits::set_limit(1001198, Some(50)).unwrap();
+    item_limits::enable_for_replay();
+    let mut g = Gatherer::new(&settings("Foraging=61"));
+    let tick = |g: &mut Gatherer, f: &SceneFixture| {
+        g.last_send = None; // advance the pacing interval without sleeping
+        g.tick(&f.module, &f.world);
+    };
+
+    // Two flower stacks, a cricket stack and a free slot. Only the
+    // synthetic game below changes slots, never the grant hook itself.
+    let bag = f.mem.link(f.tab, 4 * 200);
+    f.mem.put(f.tab + 8, 4i16);
+    f.mem.put(f.tab + 0x12, 3i16);
+    f.mem.put(f.tab + 0x14, 4i16);
+    for (slot, idx, count) in [(0, 1297u16, 64i64), (1, 1297, 35), (2, 1295, 49), (3, u16::MAX, 0)] {
+        f.mem.put(bag + slot * 200 + 8, idx);
+        f.mem.put(bag + slot * 200 + 0x10, count);
+    }
+    let flowers = bag + 200 + 0x10;
+    let crickets = bag + 400 + 0x10;
+    let mut menu = item_limits::MenuBag::default();
+    assert!(limits::counts().is_none());
+    menu.tick(Some(&f.world), g.cfg.bag_tab);
+    let display = limits::counts().unwrap();
+    assert_eq!(display.get(&757002), Some(&99));
+    assert_eq!(display.get(&1001198), Some(&49));
+    menu.tick(None, g.cfg.bag_tab);
+    assert!(limits::counts().is_none(), "a lost world clears the display immediately");
+
+    let eid = 0xb0100760;
+    let flower = f.target("marigold_01", eid, 1.);
+    limits::set_limit(757002, None).unwrap();
+    tick(&mut g, f);
+    assert!(events::has_pending());
+    limits::set_limit(757002, Some(100)).unwrap();
+    assert_eq!(simulated::sweep(false), None, "an unrestricted request gained a limit");
+    limits::publish_counts(Some(Default::default())); // stale display, the actual bag wins
+    tick(&mut g, f);
+    assert!(events::has_pending());
+    limits::set_limit(757002, Some(99)).unwrap();
+    assert_eq!(simulated::sweep(false), None, "limit tightened after selection");
+    limits::set_limit(757002, Some(100)).unwrap();
+    tick(&mut g, f);
+    assert!(events::has_pending());
+    f.mem.put(flowers, 36i64);
+    assert_eq!(simulated::sweep(false), None, "recheck both stacks before enqueue even with a free slot");
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "64 + 36 marigolds already in the bag");
+
+    // A capped plant cannot starve a more distant bug. Like a real catch,
+    // the grant goes to a separate object with the same entity ID.
+    let container = safe::read_ptr(f.world.manager + 8).unwrap();
+    let values = f.mem.link(container + 0xa0, 16);
+    f.mem.put(container + 0x90, 2u32);
+    f.mem.put(container + 0x94, 2u32);
+    f.mem.put(container + 0x98, values);
+    f.mem.put(values, f.slot);
+    let first = f.slot;
+    f.slot = f.mem.link(values + 8, 16);
+    let bug = f.target("bug", eid + 1, 2.);
+    tick(&mut g, f);
+    assert_eq!(simulated::sweep(false).as_deref(), Some("04 08 FF 61 07 10 B0 03"));
+    f.target("bug", eid + 2, 2.);
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "no second limited catch while the first grant is pending");
+    // SAFETY: both grant and client actors belong to the scene fixture.
+    assert_eq!(unsafe { gatherer::catch::on_catch_count(bug) }, 1, "49 + 1 despite Bugs=36");
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "the client still shows 49 while waiting for the grant");
+    f.mem.put(crickets, 50i64);
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "both items at their limits");
+    g.manual(&f.module, &f.world);
+    assert_eq!(simulated::sweep(false).as_deref(), Some("0E 08 FF 05 60 07 10 B0 00 00 01 FF 00"));
+    assert_eq!(f.gather_grant(flower, 1297, 61), 61, "F9 keeps the full rolled yield");
+    f.slot = first;
+    f.mem.put(container + 0x90, 1u32);
+
+    // Spend one flower, then fill the free slot with unrelated loot. The
+    // fallback parsed layout declares a 61..427 roll. Only one needs to fit.
+    f.mem.put(flowers, 35i64);
+    f.mem.put(bag + 600 + 8, 1296u16);
+    f.mem.put(bag + 600 + 0x10, 5i64);
+    f.mem.put(f.tab + 0x12, 4i16);
+    let actor = f.target("marigold_01", eid + 3, 1.);
+    let node = f.mem.link(f.nodes + 0x20, 0x300);
+    f.mem.put(node + 8, 17020003u32);
+    let outputs = f.mem.link(node + 0x278, 16);
+    f.mem.put(node + 0x280, 1u32);
+    let block = f.mem.link(outputs, 0x70);
+    f.mem.put(block + 0x20, 61u64);
+    f.mem.put(block + 0x28, 427u64);
+    f.mem.put(block + 0x68, 757002u32);
+    tick(&mut g, f);
+    assert!(simulated::sweep(false).is_some(), "resume below the limit and fit the clipped grant");
+    assert_eq!(f.gather_grant(flower, 1297, 61), 61, "unrelated actor keeps its roll");
+    assert_eq!(f.gather_grant(actor, 1297, 427), 1, "64 + 35 leaves room for one");
+    assert_eq!(safe::read::<i64>(flowers), Some(35), "never write directly to the bag");
+    assert_eq!(safe::read::<u64>(block + 0x28), Some(427), "never change shared yield records");
+    f.mem.put(flowers, 36i64);
+    f.mem.put(f.nodes + 0x20, 0usize);
+    f.mem.put(f.tab + 0x12, 3i16);
+    f.mem.put(bag + 600 + 8, u16::MAX);
+    let bug = f.target("bug", eid + 4, 1.);
+    g.manual(&f.module, &f.world);
+    assert!(simulated::sweep(false).is_some());
+    // SAFETY: this catch is also supplied by the fixture.
+    assert_eq!(unsafe { gatherer::catch::on_catch_count(bug) }, 36, "F9 can exceed the cap");
+
+    f.mem.put(bag + 400 + 8, u16::MAX);
+    f.mem.put(f.tab + 0x12, 2i16);
+    let bug = f.target("bug", eid + 5, 1.);
+    limits::set_limit(1001198, Some(0)).unwrap();
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "zero excludes even an item absent from the bag");
+    limits::set_limit(1001198, None).unwrap();
+    tick(&mut g, f);
+    assert!(simulated::sweep(false).is_some());
+    // SAFETY: another fixture-owned instance of the same creature.
+    assert_eq!(unsafe { gatherer::catch::on_catch_count(bug) }, 36, "removing a rule restores normal loot");
+    f.target("item_basic_onehand", eid + 6, 1.);
+    tick(&mut g, f);
+    assert_eq!(simulated::sweep(false).as_deref(), Some("0E 08 FF 00 66 07 10 B0 01 01 00 FF 00"));
+    // A stone node can pay different grades. Never consume it if any
+    // possible grade is excluded. Otherwise clip only matching output rows.
+    f.mem.put(flowers, 36i64); // reflect the last flower grant
+    limits::set_limit(1000689, Some(15)).unwrap();
+    limits::set_limit(1000555, Some(0)).unwrap();
+    let rock = f.target("mine_stone_01", eid + 7, 1.);
+    tick(&mut g, f);
+    assert!(!events::has_pending());
+    limits::set_limit(1000555, Some(2)).unwrap();
+    tick(&mut g, f);
+    assert!(simulated::sweep(false).is_some());
+    assert_eq!(f.gather_rows(rock, &[(1292, 10), (1294, 7), (1293, 12)]), [10, 7, 2]);
+    limits::set_limit(1000689, None).unwrap();
+    limits::set_limit(1000555, None).unwrap();
+    g.clear_world();
+    limits::set_limit(757002, None).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    f.mem.put(f.tab, 0usize);
+    f.mem.put(f.tab + 8, 0i16);
+    f.mem.put(f.tab + 0x12, 144i16);
+    f.mem.put(f.tab + 0x14, 145i16);
+    eprintln!("Item limits, bag rechecks, split stacks, reduced grants, next target and F9 passed");
+}
+
 fn corpse_pickups(f: &mut SceneFixture) {
     use crate::looter::hunting;
     let mut g = Gatherer::new(&settings(""));
@@ -468,7 +658,7 @@ fn stuck_item(f: &mut SceneFixture) {
     assert!(g.skip(eid));
     let mut scene = game::scene(&f.module, &f.world).unwrap();
     scene.entries.push((1, eid, actor));
-    let nearest = |g: &Gatherer| g.nearest(&f.module, &scene).unwrap().eid;
+    let nearest = |g: &Gatherer| g.nearest(&f.module, &scene, &mut item_limits::Filter::manual()).unwrap().eid;
     assert_eq!(nearest(&g), second);
     g.review_at(now + Duration::from_secs(30), actors, |_| true);
     assert_eq!(nearest(&g), eid);
@@ -517,6 +707,7 @@ fn gameplay() {
     item_notifications(&mut fixture);
     foraging_pickups_without_a_prompt(&mut fixture);
     bag_and_ownership(&mut fixture);
+    automatic_limits(&mut fixture);
     corpse_pickups(&mut fixture);
     hedgehog(&mut fixture);
     stuck_item(&mut fixture);
