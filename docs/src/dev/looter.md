@@ -43,7 +43,7 @@ the extracted tables even when those names are unavailable.
 It sums stacks in the configured bag once per search when a limit applies.
 The menu has a separate, short-lived copy. The sweep rejects a changed rule
 or bag before sending. Only automatic requests for limited items carry
-allowances. F9, loose items, skinning and body searches bypass them.
+allowances. F9, skinning and body searches bypass them.
 
 On Steam build 27471360, the gathering branch rolls the rewards before
 passing them to the inventory transaction with source `0x1C`. The hook at
@@ -56,16 +56,27 @@ discards pending allowances on a world change. Capped requests never
 teach the yield cache a smaller amount.
 
 Run `just replay` to exercise a split stack, the last unit of a large roll,
-a catch, mixed stone grades and F9. For a live test, set a flower and a bug
+a catch, a dropped stack, mixed stone grades and F9. For a live test, set a flower and a bug
 to one above their bag counts with multipliers greater than one. Compare
 the `[limits]` log lines against the bag after each pickup, then spend one
 and confirm collection resumes. Check that F9 still gives the normal yield.
 
 ## Ground item yield
 
+The same `item_basic_*` carrier can hold many different items. On build
+27471360, the pickup caller moves the item at gimmick component `+0xC0`
+into a local owner and passes it to the grant handler. With any saved
+limits, the worker reads the original UID, item index and count before
+pickup and resolves the index to the bag's stable item key. The sweep
+rechecks the contents before sending. An unknown stack is skipped. A
+stack larger than the remaining allowance is also skipped because the
+game takes the entire object. The worker can still select a farther item.
+
 `ground/live.rs` checks the original item's inventory ID and the temporary
 grant copy. It scales only the copy, so a failed pickup can retry from
-the original amount. `ground.rs` excludes quest items and caps eligible
+the original amount. A matching automated request can reduce the bonus
+to its remaining allowance. At 1× and on discards the original count
+still counts toward the pending grant. `ground.rs` excludes quest items and caps eligible
 items at 50 or 100. `just gen-quest-items` generates both the quest list
 and `ground_items.rs`.
 

@@ -26,9 +26,12 @@ Special mounts have only been tested in simulation.
 
 ## Item Limits
 
-The catalogue on Steam build 27471360 covers 263 distinct items. The
-Windows replay tests use simulated inventory and rewards. The live
-gathering and catch limits still need an in-game test.
+The catalogue on Steam build 27471360 covers 263 distinct items. On
+2026-12-29, White Lavender went from 23 to 30, Pond Loach from 0 to 25
+and Peony from 0 to 25. The previous build then picked up a loose stack
+of 358 Peonies, bringing the total to 383. The Windows replay now checks
+that both the 358 and 383 stacks stay on the ground. Loose item limits
+still need a live test.
 
 ## Where to check
 

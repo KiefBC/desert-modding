@@ -2,7 +2,7 @@
 //! the real worker and sweep. The game calls end at events::simulated.
 
 use super::*;
-use crate::looter::{entry, events::simulated, item_limits, tables};
+use crate::looter::{entry, events::simulated, ground, item_limits, tables};
 use crate::{gatherer, safe, telemetry};
 
 const CAPTURE: &str = include_str!("../../../tests/fixtures/pickups-27311695.tsv");
@@ -79,7 +79,8 @@ impl SceneFixture {
         mem.record(species, 3850, 1000812, "Animal_Baby_Hedgehog_Wild_1");
         mem.record(species, 3891, 1000856, "Animal_Insect_Camel_Cricket");
         mem.record(species, 4031, 2, "Animal_Small_Beyaz_Fish_Wild_1");
-        let items = mem.table(base + 32, 1298);
+        let items = mem.table(base + 32, 1299);
+        mem.record(items, 1298, 757006, "Peony");
         mem.record(items, 1297, 757002, "Marigold");
         mem.record(items, 1296, 756901, "Other");
         mem.record(items, 1295, 1001198, "Camel Cricket");
@@ -152,6 +153,7 @@ impl SceneFixture {
                 mem.put(comp, self.module.base);
                 let key = match name {
                     "item_basic_onehand" => 18010001,
+                    "item_basic_onehand_quickpickup" => 1001755,
                     _ => crate::collect::COLLECT_RECORDS.iter().find(|r| r.1 == name).unwrap().0,
                 };
                 mem.record(self.nodes, 0, key, name);
@@ -209,6 +211,43 @@ impl SceneFixture {
         unsafe { item_limits::on_gather(frame) };
         items.iter().map(|item| safe::read(item + 0x10).unwrap()).collect()
     }
+
+    fn loose(&mut self, eid: u32, metres: f32, index: u16, uid: u64, count: i64) -> (usize, usize) {
+        let actor = self.target("item_basic_onehand_quickpickup", eid, metres);
+        let sub = safe::read_ptr(actor + 0x68).unwrap();
+        let component = safe::read_ptr(sub + 0x30).unwrap();
+        self.mem.put(component + 8, actor);
+        let item = self.mem.link(component + 0xc0, 200);
+        self.mem.put(item, uid);
+        self.mem.put(item + 8, index);
+        self.mem.put(item + 0x10, count);
+        (actor, item)
+    }
+
+    fn loose_grant(&mut self, actor: usize) -> i64 {
+        let sub = safe::read_ptr(actor + 0x68).unwrap();
+        let component = safe::read_ptr(sub + 0x30).unwrap();
+        let original = safe::read_ptr(component + 0xc0).unwrap();
+        let count = safe::read::<i64>(original + 0x10).unwrap();
+        // The caller has already moved the object to the local owner.
+        self.mem.put(component + 0xc0, 0usize);
+        let frame = self.mem.block(0x400);
+        self.mem.put(frame + 0x28, actor);
+        self.mem.put(frame + 0x40, 1u8);
+        self.mem.put(frame + 0x130, frame + 0x140);
+        self.mem.put(frame + 0x138, 1u32);
+        self.mem.put(frame + 0x13c, 2u32);
+        let owner = self.mem.link(frame + 0x3c8, 8);
+        self.mem.put(owner, original);
+        let copy = self.mem.link(frame + 0x170, 200);
+        self.mem.put(copy, u64::MAX);
+        self.mem.put(copy + 8, safe::read::<u16>(original + 8).unwrap());
+        self.mem.put(copy + 0x10, count);
+        // SAFETY: the frame, owner, actor, item and copy are fixture-owned.
+        unsafe { ground::on_pickup(frame) };
+        assert_eq!(safe::read::<i64>(original + 0x10), Some(count));
+        safe::read(copy + 0x10).unwrap()
+    }
 }
 
 fn settings(extra: &str) -> Config {
@@ -216,6 +255,7 @@ fn settings(extra: &str) -> Config {
     let (cfg, warnings) = crate::config::parse(&ini);
     assert!(warnings.is_empty(), "{warnings:?}");
     gatherer::config::LIVE.publish(&cfg.gatherer);
+    ground::publish(&cfg);
     cfg.looter
 }
 
@@ -516,7 +556,7 @@ fn automatic_limits(f: &mut SceneFixture) {
     assert!(simulated::sweep(false).is_some());
     // SAFETY: another fixture-owned instance of the same creature.
     assert_eq!(unsafe { gatherer::catch::on_catch_count(bug) }, 36, "removing a rule restores normal loot");
-    f.target("item_basic_onehand", eid + 6, 1.);
+    f.loose(eid + 6, 1., 1296, u64::MAX, 1);
     tick(&mut g, f);
     assert_eq!(simulated::sweep(false).as_deref(), Some("0E 08 FF 00 66 07 10 B0 01 01 00 FF 00"));
     // A stone node can pay different grades. Never consume it if any
@@ -535,12 +575,112 @@ fn automatic_limits(f: &mut SceneFixture) {
     limits::set_limit(1000555, None).unwrap();
     g.clear_world();
     limits::set_limit(757002, None).unwrap();
+    loose_limits(f);
     std::fs::remove_dir_all(dir).unwrap();
     f.mem.put(f.tab, 0usize);
     f.mem.put(f.tab + 8, 0i16);
     f.mem.put(f.tab + 0x12, 144i16);
     f.mem.put(f.tab + 0x14, 145i16);
     eprintln!("Item limits, bag rechecks, split stacks, reduced grants, next target and F9 passed");
+}
+
+fn loose_limits(f: &mut SceneFixture) {
+    use desert_core::limits;
+    let mut g = Gatherer::new(&settings("Foraging=61\nGroundItems=10"));
+    let tick = |g: &mut Gatherer, f: &SceneFixture| {
+        g.last_send = None;
+        g.tick(&f.module, &f.world);
+    };
+    let bag = f.mem.link(f.tab, 3 * 200);
+    f.mem.put(f.tab + 8, 3i16);
+    f.mem.put(f.tab + 0x14, 3i16);
+    f.mem.put(f.tab + 0x12, 0i16);
+    for slot in 0..3 { f.mem.put(bag + slot * 200 + 8, u16::MAX); }
+    limits::set_limit(757006, Some(25)).unwrap();
+
+    // 2026-12-29: the Peony plant paid 25, then a discarded stack of 358
+    // was picked up automatically half a second later on the old build.
+    let plant = f.target("peony_01", 0xb0100e19, 0.6);
+    tick(&mut g, f);
+    assert!(simulated::sweep(false).is_some());
+    assert_eq!(f.gather_grant(plant, 1298, 175), 25);
+    f.mem.put(bag + 8, 1298u16);
+    f.mem.put(bag + 0x10, 25i64);
+    f.mem.put(f.tab + 0x12, 1i16);
+    let (_, discard) = f.loose(0xb0100e4a, 1.4, 1298, 42, 358);
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "the dropped Peonies stay put at 25/25");
+    assert_eq!(safe::read::<i64>(discard + 0x10), Some(358));
+
+    // A farther loose drop uses exactly the same carrier, but a different
+    // item. Capping the nearer one must not starve the next pickup.
+    let container = safe::read_ptr(f.world.manager + 8).unwrap();
+    let values = f.mem.link(container + 0xa0, 16);
+    f.mem.put(container + 0x90, 2u32);
+    f.mem.put(container + 0x94, 2u32);
+    f.mem.put(container + 0x98, values);
+    f.mem.put(values, f.slot);
+    let first = f.slot;
+    f.slot = f.mem.link(values + 8, 16);
+    let (_, other) = f.loose(0xb0100e51, 2., 1296, u64::MAX, 1);
+    tick(&mut g, f);
+    assert!(events::has_pending());
+    f.mem.put(other + 8, 1298u16);
+    assert_eq!(simulated::sweep(false), None, "uncapped carrier became a capped item");
+    f.mem.put(other + 8, 1296u16);
+    tick(&mut g, f);
+    assert_eq!(simulated::sweep(false).as_deref(), Some("0E 08 FF 00 51 0E 10 B0 01 01 00 FF 00"));
+    f.slot = first;
+    f.mem.put(container + 0x90, 1u32);
+
+    g.clear_world();
+    f.mem.put(bag + 8, u16::MAX);
+    f.mem.put(f.tab + 0x12, 0i16);
+    let (dropped, original) = f.loose(0xb0100e4b, 1.1, 1298, 43, 383);
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "a 383-stack cannot be split into 25 and 358");
+    assert_eq!(safe::read::<i64>(original + 0x10), Some(383));
+    g.manual(&f.module, &f.world);
+    assert!(simulated::sweep(false).is_some(), "F9 recovers the whole stack");
+    assert_eq!(f.loose_grant(dropped), 383);
+
+    let (fresh, item) = f.loose(0xb0100e52, 1., 1298, u64::MAX, 3);
+    tick(&mut g, f);
+    assert!(events::has_pending());
+    f.mem.put(item + 0x10, 26i64);
+    assert_eq!(simulated::sweep(false), None, "stack grew between selection and send");
+    f.mem.put(item + 0x10, 3i64);
+    tick(&mut g, f);
+    assert!(simulated::sweep(false).is_some());
+    assert_eq!(f.loose_grant(fresh), 25, "clip the 10x bonus");
+    let (small, _) = f.loose(0xb0100e53, 1., 1298, 44, 2);
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "wait for the bag after a loose grant");
+    f.mem.put(bag + 8, 1298u16);
+    f.mem.put(bag + 0x10, 25i64);
+    f.mem.put(f.tab + 0x12, 1i16);
+    tick(&mut g, f);
+    assert!(!events::has_pending());
+    f.mem.put(bag + 0x10, 23i64);
+    tick(&mut g, f);
+    assert!(simulated::sweep(false).is_some());
+    assert_eq!(f.loose_grant(small), 2, "a fitting discard never gets the bonus");
+    f.mem.put(bag + 0x10, 25i64);
+
+    let (manual, _) = f.loose(0xb0100e54, 1., 1298, u64::MAX, 1);
+    tick(&mut g, f);
+    assert!(!events::has_pending());
+    g.manual(&f.module, &f.world);
+    assert!(simulated::sweep(false).is_some());
+    assert_eq!(f.loose_grant(manual), 10, "manual pickup still gets the full multiplier");
+    f.target("item_basic_onehand", 0xb0100e55, 1.);
+    tick(&mut g, f);
+    assert!(!events::has_pending(), "an unreadable stack is not a guessed pickup");
+    limits::set_limit(757006, None).unwrap();
+    tick(&mut g, f);
+    assert!(simulated::sweep(false).is_some(), "no rules restores ordinary targeting");
+    g.clear_world();
+    eprintln!("Peony discards, mixed loose targets, ground grant limits and manual pickup passed");
 }
 
 fn corpse_pickups(f: &mut SceneFixture) {

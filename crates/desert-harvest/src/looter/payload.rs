@@ -171,10 +171,16 @@ impl RecvReject {
 /// Decode a copy of Grant[8..24] from the item notification. The first
 /// field is a table index. Only a resolved item key can become a yield.
 pub fn notice_fields(fields: &[u8]) -> Option<(u16, u32)> {
+    instance_fields(fields).filter(|&(_, count)| count <= RECV_MAX_COUNT)
+}
+
+/// Item[8..24]. A discarded inventory stack can exceed the sanity limit
+/// used when interpreting HUD messages.
+pub(crate) fn instance_fields(fields: &[u8]) -> Option<(u16, u32)> {
     let index = u16::from_le_bytes(fields.get(..2)?.try_into().ok()?);
     let amount = i64::from_le_bytes(fields.get(8..16)?.try_into().ok()?);
     let count = u32::try_from(amount).ok()?;
-    (index != u16::MAX && (1..=RECV_MAX_COUNT).contains(&count)).then_some((index, count))
+    (index != u16::MAX && count > 0).then_some((index, count))
 }
 
 /// `(item key, count)` out of a `HandleGameEvent` payload's first bytes, or

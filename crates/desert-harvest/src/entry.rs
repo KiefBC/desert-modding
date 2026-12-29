@@ -191,8 +191,8 @@ pub fn start(module: crate::module::ScanImage) {
     // The Hunting multiplier's hook, installed regardless of what the key is
     // set to: the callback reads the live value on every grant.
     hunting::install(&module, &anchors);
-    ground::install(&module, &anchors);
-    crate::looter::item_limits::install(&module, &anchors, catching);
+    let ground = ground::install(&module, &anchors);
+    crate::looter::item_limits::install(&module, &anchors, catching, ground);
     // The item-log filter's gate, the same way: in regardless of
     // `LootLogMinTier`, which the callback reads live; 0 is the vanilla log.
     // Its quest map is built later, by `itemlog::tick` in the loop below.

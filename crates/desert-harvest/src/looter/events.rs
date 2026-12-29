@@ -1017,8 +1017,9 @@ unsafe fn send_pickup(
         if GENERATION.load(Ordering::Acquire) != generation { return Err("pickup cancelled".into()); }
         // The grant can run on another thread before enqueue returns.
         if let Some(plan) = &r.limit {
-            plan.arm(r.target_eid, r.bag.tab)?;
-        } else if matches!(r.mode, PickupMode::Catch | PickupMode::Gather) {
+            let ground = (r.mode == PickupMode::Item).then_some(target);
+            plan.arm(r.target_eid, r.bag.tab, ground)?;
+        } else if matches!(r.mode, PickupMode::Catch | PickupMode::Gather | PickupMode::Item) {
             super::item_limits::disarm(r.target_eid);
         }
         Ok(())

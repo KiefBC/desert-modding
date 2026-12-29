@@ -176,6 +176,28 @@ pub fn ground_site(img: &[u8], hit: impl Fn(&str) -> Option<usize>) -> Option<us
         .then_some(copy.checked_add(site - 0xde)?)
 }
 
+/// Build 27471360. The shared item_basic_* record is only the carrier.
+/// The caller moves the actual item from component+0xc0 to a local owner,
+/// then passes &owner in r9 to the handler that makes the inventory copy.
+/// Check this separately so a changed reader never disables ordinary yield.
+pub fn ground_stack_layout(img: &[u8], hit: impl Fn(&str) -> Option<usize>) -> bool {
+    let Some(base) = hit("ground_copy").and_then(|p| p.checked_sub(0xaaa)) else { return false };
+    let Some(body) = img.get(base..) else { return false };
+    let has = |at, bytes: &[u8]| body.get(at..).is_some_and(|b: &[u8]| b.starts_with(bytes));
+    hit("gimmick_component").is_some() && hit("instance_fields").is_some()
+        && has(0x2c, &[0x48, 0x8b, 0xf9, 0x4c, 0x8b, 0x71, 8]) // component and actor
+        && has(0xc3, &[0x48, 0x8d, 0xb7, 0xc0, 0, 0, 0, 0x48, 0x83, 0x3e, 0, 0x0f, 0x84])
+        && has(0x22e, &[0x48, 0x8b, 6, 0x48, 0x89, 0x45, 0xcf, 0x48, 0xc7, 6, 0, 0, 0, 0])
+        && has(0x2b4, &[0x4c, 0x8d, 0x4d, 0xcf, 0x4d, 0x8b, 0xc5, 0x48, 0x8d, 0x55, 0xcb,
+            0x48, 0x8b, 0x4d, 0x47, 0xe8])
+        && rel(body, 0x2c3, 5) == Some(0x500)
+        && has(0x505, &[0x4c, 0x89, 0x4c, 0x24, 0x20, 0x48, 0x89, 0x4c, 0x24, 8])
+        && has(0x529, &[0x4d, 0x8b, 0xe9]) // r13 = owner
+        && has(0x53c, &[0x4c, 0x8b, 0x71, 8, 0x4c, 0x89, 0x75, 0x28]) // grant actor
+        && has(0x831, &[0x49, 0x8b, 0x5d, 0, 0x48, 0x85, 0xdb, 0x0f, 0x84])
+        && has(0x83e, &[0x0f, 0xb7, 0x5b, 8]) // item index from original
+}
+
 /// Copy a separate argument into a local, after the gathering roll and
 /// before the inventory transaction. All four instructions are independent
 /// of the instruction pointer. The next instruction overwrites eax.

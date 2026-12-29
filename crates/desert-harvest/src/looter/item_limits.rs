@@ -1,10 +1,10 @@
-//! Inventory targets for automatic gathering and hand catches. The worker
-//! filters candidates, the sweep checks the bag again and the two grant
+//! Inventory targets for automatic gathering, loose items and hand catches.
+//! The worker filters candidates, the sweep checks the bag again and grant
 //! callbacks see a short-lived allowance for exactly one actor and row.
 //! The HUD and yield cache are not inventory counters.
 
 use super::actors::{self, InventorySlot, InventoryTab};
-use super::{game, native, selection::Action, tables};
+use super::{game, ground, native, selection::Action, tables};
 use crate::{hook, module::ScanImage, safe, trampoline};
 use desert_core::{limit_items::{self, MAX_OUTPUTS}, limits, manager};
 use std::collections::BTreeMap;
@@ -61,6 +61,7 @@ fn catch_key(row: u16) -> Option<u32> {
 enum Source {
     Gather(u16),
     Catch(u16),
+    Ground(ground::Stack),
 }
 
 #[derive(Debug)]
@@ -68,7 +69,7 @@ struct Allowance {
     item: u32,
     held: u64,
     room: u32,
-    paid: AtomicU32,
+    unconfirmed: AtomicU32,
 }
 
 #[derive(Debug)]
@@ -106,9 +107,18 @@ impl Plan {
     /// Called by the sweep only after the normal ownership and bag gates.
     /// Recheck rules even on unrestricted requests. A new rule could have
     /// been saved while the event was parked.
-    pub(super) fn arm(&self, eid: u32, tab: InventoryTab) -> Result<(), String> {
+    pub(super) fn arm(&self, eid: u32, tab: InventoryTab, ground_actor: Option<usize>) -> Result<(), String> {
         if !limits::try_rules().is_some_and(|r| r == self.rules) {
             return Err("item limits changed".into());
+        }
+        // A carrier can keep its entity ID while its contents change. Check
+        // even an unrestricted pickup in case it now holds a limited item.
+        if let Some(actor) = ground_actor.filter(|_| !self.rules.is_empty()) {
+            let stack = ground::stack(actor).ok_or("ground item unavailable")?;
+            let expected = self.rules.contains_key(&stack.key).then_some(Source::Ground(stack));
+            if self.limited.as_ref().map(|l| l.grant.source) != expected {
+                return Err("ground item changed since selection".into());
+            }
         }
         let Some(limited) = &self.limited else { return Ok(()) };
         // Even a bag with unchanged free space can have gained a whole stack.
@@ -128,6 +138,22 @@ impl Plan {
 
 static GATHER_READY: AtomicBool = AtomicBool::new(false);
 static CATCH_READY: AtomicBool = AtomicBool::new(false);
+static GROUND_READY: AtomicBool = AtomicBool::new(false);
+
+// A refused stack can stay in range for minutes. Explain it once per
+// entity, with a bounded history for the current world.
+static SKIPPED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn skip_ground(eid: u32, why: std::fmt::Arguments<'_>) -> bool {
+    if let Ok(mut seen) = SKIPPED.try_lock() {
+        if seen.len() < 128 && !seen.contains(&eid) {
+            seen.push(eid);
+            drop(seen);
+            crate::log!("[limits] ground eid={eid:08X} {why}, left on ground");
+        }
+    }
+    false
+}
 
 /// One lazy bag walk per selection, shared by every nearby candidate.
 #[derive(Default)]
@@ -143,24 +169,32 @@ impl Filter {
         Self { selected: Some(Plan { rules: limits::rules(), limited: None }), bag: None }
     }
 
-    pub(super) fn accepts(&mut self, action: &Action, tab: Option<InventoryTab>) -> bool {
+    pub(super) fn accepts(&mut self, action: &Action, actor: usize, eid: u32, tab: Option<InventoryTab>) -> bool {
         let Some(plan) = &mut self.selected else { return true };
         let rules = &plan.rules;
-        let caught;
+        let single;
         let (source, outputs, ready) = match action {
-            Action::Item(_) | Action::Skin(_) => {
+            Action::Skin(_) => {
                 self.selected = None;
                 return true;
             }
             _ if rules.is_empty() => return true,
+            Action::Item(_) => {
+                if !GROUND_READY.load(Ordering::Acquire) { return false; }
+                let Some(stack) = ground::stack(actor) else {
+                    return skip_ground(eid, format_args!("unreadable stack"));
+                };
+                single = [stack.key];
+                (Source::Ground(stack), single.as_slice(), &GROUND_READY)
+            }
             Action::Gather(node, _) => {
                 let Some(key) = node.key else { return false };
                 (Source::Gather(node.index), limit_items::node_items(key), &GATHER_READY)
             }
             Action::Catch(_, Some(row)) => {
                 let Some(key) = catch_key(*row) else { return false };
-                caught = [key];
-                (Source::Catch(*row), caught.as_slice(), &CATCH_READY)
+                single = [key];
+                (Source::Catch(*row), single.as_slice(), &CATCH_READY)
             }
             Action::Catch(_, None) => return false,
         };
@@ -176,10 +210,19 @@ impl Filter {
             let Some(&limit) = rules.get(&item) else { continue };
             let held = counts.get(&item).copied().unwrap_or(0);
             let room = limits::remaining(limit, held);
+            // PickUpItem takes the entire object. Reducing the original
+            // quantity in the grant would silently delete the remainder.
+            if let Source::Ground(stack) = source {
+                if stack.count > room {
+                    return skip_ground(eid, format_args!(
+                        "item {item} held {held} limit {limit} stack {}", stack.count
+                    ));
+                }
+            }
             // The game chooses the output after the request. Never consume
             // a mixed node when one of its possible results has no room.
             if room == 0 { return false; }
-            allowances.push(Allowance { item, held, room, paid: AtomicU32::new(0) });
+            allowances.push(Allowance { item, held, room, unconfirmed: AtomicU32::new(0) });
         }
         plan.limited = Some(Limited {
             selected_at, slots: slots.clone(),
@@ -204,6 +247,7 @@ const WINDOW: Duration = Duration::from_secs(2);
 
 pub(super) fn clear() {
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = None;
+    SKIPPED.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Don't let a failed send leave a matching manual pickup subject to the cap.
@@ -217,10 +261,19 @@ fn waiting(counts: &Counts) -> bool {
     let active = ACTIVE.read().unwrap_or_else(|e| e.into_inner());
     let Some(p) = active.as_ref().filter(|p| p.at.elapsed() < WINDOW) else { return false };
     if !p.received.load(Ordering::Acquire) { return true; }
-    p.grant.allowances.iter().any(|a| {
-        let paid = a.paid.load(Ordering::Relaxed);
-        paid != 0 && counts.get(&a.item).copied().unwrap_or(0) < a.held + u64::from(paid)
-    })
+    let mut outstanding = false;
+    for a in &p.grant.allowances {
+        let paid = a.unconfirmed.load(Ordering::Relaxed);
+        if paid == 0 { continue; }
+        if counts.get(&a.item).copied().unwrap_or(0) < a.held + u64::from(paid) {
+            outstanding = true;
+        } else {
+            // Once observed, spending or dropping some must not make this
+            // old grant look pending again for the rest of the window.
+            a.unconfirmed.store(0, Ordering::Relaxed);
+        }
+    }
+    outstanding
 }
 
 impl Pending {
@@ -236,9 +289,29 @@ pub(crate) fn catch_count(eid: u32, row: u16, count: u32) -> u32 {
     let Some(p) = active.as_ref().filter(|p| p.matches(eid, Source::Catch(row))) else { return count };
     let [a] = p.grant.allowances.as_slice() else { return count };
     let after = count.min(a.room);
-    a.paid.store(after, Ordering::Relaxed);
+    a.unconfirmed.store(after, Ordering::Relaxed);
     p.received.store(true, Ordering::Release);
     crate::log!("[limits] catch eid={eid:08X} item {} held {} grant {count} -> {after}", a.item, a.held);
+    after
+}
+
+/// Let the existing loose-item hook scale only the bonus that fits. Record
+/// the actual grant even at 1x or after a discard so a second pickup waits
+/// for the bag to catch up. Manual and unrelated grants keep normal yield.
+pub(super) fn ground_grant(frame: usize, stack: ground::Stack, grant: impl FnOnce(u32) -> u32) -> u32 {
+    let Ok(active) = ACTIVE.try_read() else { return stack.count };
+    let Some(p) = active.as_ref().filter(|p| matches!(p.grant.source, Source::Ground(_))
+        && !p.received.load(Ordering::Acquire) && p.at.elapsed() < WINDOW)
+    else { return grant(u32::MAX) };
+    let Some(eid) = frame.checked_add(0x28).and_then(safe::read_ptr).and_then(actors::actor_eid)
+    else { return stack.count };
+    if p.eid != eid { return grant(u32::MAX); }
+    if p.grant.source != Source::Ground(stack) { return stack.count; }
+    let Some(a) = p.grant.get(stack.key) else { return stack.count };
+    let after = grant(a.room);
+    a.unconfirmed.store(after, Ordering::Relaxed);
+    p.received.store(true, Ordering::Release);
+    crate::log!("[limits] ground eid={eid:08X} item {} held {} stack {} grant {after}", stack.key, a.held, stack.count);
     after
 }
 
@@ -305,15 +378,19 @@ pub(crate) unsafe extern "system" fn on_gather(frame: usize) -> u32 {
             crate::log!("[limits] item {key} grant write refused");
             return 0;
         }
-        a.paid.store(after, Ordering::Relaxed);
+        a.unconfirmed.store(after, Ordering::Relaxed);
         crate::log!("[limits] gather eid={eid:08X} item {key} held {} grant {count} -> {after}", a.held);
     }
     p.received.store(true, Ordering::Release);
     0 // the replayed code and subsequent argument setup replace r8
 }
 
-pub(crate) fn install(module: &ScanImage, anchors: &game::Anchors, catching: bool) {
+pub(crate) fn install(module: &ScanImage, anchors: &game::Anchors, catching: bool, ground: bool) {
     CATCH_READY.store(catching, Ordering::Release);
+    GROUND_READY.store(ground, Ordering::Release);
+    if !ground {
+        crate::log!("[limits] ground item layout unavailable, skipping loose auto-loot while limits are set");
+    }
     let hit = |name: &str| anchors.get(name)?.checked_sub(module.base);
     let Some(site) = native::gather_grant_site(module.bytes(), hit) else {
         crate::log!("[limits] gathering layout unavailable, skipping capped nodes");
@@ -341,4 +418,5 @@ pub(crate) fn install(module: &ScanImage, anchors: &game::Anchors, catching: boo
 pub(crate) fn enable_for_replay() {
     GATHER_READY.store(true, Ordering::Release);
     CATCH_READY.store(true, Ordering::Release);
+    GROUND_READY.store(true, Ordering::Release);
 }

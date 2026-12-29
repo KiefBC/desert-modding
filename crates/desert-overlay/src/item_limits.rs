@@ -12,8 +12,8 @@ use std::{
 
 const PER_PAGE: usize = 7;
 const SCOPE: &str =
-    "Auto gather stops at each bag limit. Loose items, carcasses and bodies are unaffected.";
-const HELP: &str = "Set 0 to skip an item. Remove the limit for unlimited gathering.";
+    "Limits cover gathering, catches and loose items. Ground stacks must fit in full.";
+const HELP: &str = "Set 0 to skip an item. Remove the limit for unlimited pickups.";
 const SEARCH: &str = "Search by item name or ID";
 const INVALID: &str = "Enter a whole number from 0 to 999,999,999.";
 

@@ -86,14 +86,19 @@ a separate target of 50 Camel Crickets. Counts include every stack in the
 configured bag. Lowering a limit never removes items.
 
 - Set **0** to skip an item. Use **Remove limit** for unlimited gathering.
-- Limits cover gathering nodes and live catches. F9, gathering by hand,
-  loose ground items, carcasses and body loot keep their usual behavior.
-  These sources can take you over a limit.
+- Limits cover automatic gathering, live catches and **Ground items**.
+  F9, picking up by hand, skinning and body searches can exceed a limit.
+- A loose stack stays on the ground unless the whole stack fits. For
+  example, with 23 Peonies and a limit of 25, auto-loot can take a stack
+  of two. A stack of three stays intact. If a fresh pickup would give
+  you extra items from **Ground item yield**, only the bonus is reduced.
+  Dropped inventory stacks never get that bonus.
 - A rock can yield several grades of stone. If any possible grade has
   reached its limit, auto gather leaves the rock alone.
 - Normal bag space and ownership checks still apply. A dash in the bag
   column means the count is unavailable. Limited pickups wait for a valid
-  reading.
+  reading. With limits saved, auto-loot leaves unidentified loose items
+  on the ground. You can still pick them up by hand.
 
 The plugin saves the rules in `bin64/DesertTooling.limits` when you apply
 an edit. They apply across saves. To reset just these rules, close the game

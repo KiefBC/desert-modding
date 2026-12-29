@@ -23,7 +23,8 @@ need separate checks.
    `desert-harvest/src/looter/native.rs`. On builds without type names,
    the player and logout routines must agree on the client. Coordinates
    can work while pickup, catch or skinning checks fail independently.
-   Check the gathering grant and catch count sites for Item Limits.
+   Check the gathering grant, catch count, ground stack reader and
+   loose item grant for Item Limits.
    For Nearby NPCs, check both the Trust reader and the change event.
 3. Check the gathering header, output lists and all generated tables.
    Review the [mission layout](dispatch.md#mission-layout) and test

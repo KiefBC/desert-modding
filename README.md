@@ -8,7 +8,8 @@ off and all multipliers start at 1×.
 
 [Item Limits](crates/desert-tooling/README.md#item-limits-experimental)
 lets you set a bag target for each plant, resource or catch. Auto gather
-takes only what fits the target and resumes when you use some.
+resumes when you use some. A loose stack stays on the ground unless
+the whole stack fits under the limit.
 
 The experimental [Nearby NPCs](crates/desert-tooling/README.md#nearby-npcs-experimental)
 tab lets you adjust Trust for nearby people, pets and special mounts.

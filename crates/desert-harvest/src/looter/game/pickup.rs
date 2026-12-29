@@ -278,7 +278,9 @@ pub(crate) fn nearest_gather(
     let bag = sc.tabs.as_ref().and_then(|tabs| actors::bag_tab(tabs, cfg.bag_tab));
     if let Some((candidate, action)) = selection::nearest(
         nearby(m, sc, range), cfg, available, skip,
-        |action| limits.accepts(action, bag), |a| details(m, sc, a), report,
+        |a, action| sc.entries.get(a.slot).is_some_and(|&(_, eid, actor)| {
+            eid == a.eid && limits.accepts(action, actor, eid, bag)
+        }), |a| details(m, sc, a), report,
     ) {
         if let Some(t) = target(m, sc, candidate, action) { return Ok(t); }
         unreadable += 1;

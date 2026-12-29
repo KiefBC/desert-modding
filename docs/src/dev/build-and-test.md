@@ -37,7 +37,8 @@ The replay runs in an isolated Windows process. It checks the bytes of 23
 recorded pickup requests against `crates/desert-harvest/tests/fixtures/pickups-27311695.tsv`.
 Simulated scenes cover inventory changes, catches, retries, ownership,
 item notifications and world changes. Item Limits tests include split stacks,
-a full bag, late inventory updates, mixed stone grades and manual pickups.
+a full bag, late inventory updates, mixed stone grades, oversized Peony
+discards, fresh ground bonuses and manual pickups.
 A synthetic guard exercises the Trust
 reader, dry run, signed event payload, actor replacement, movement, concurrent
 score changes and readback. Two Brown Dogs share a character key and switch
