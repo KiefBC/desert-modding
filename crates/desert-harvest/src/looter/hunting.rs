@@ -315,6 +315,10 @@ pub fn install(module: &MainModule, anchors: &game::Anchors) -> bool {
 mod tests {
     use super::*;
 
+    // Both tests observe the process-wide ring. Filling it during the
+    // no-op check would advance SEEN_NEXT between its two reads.
+    static RING_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The bytes the hook checks before patching have to be the head of the
     /// signature that found the function, or it is vetting one thing and
     /// patching another - the same property `desert_core::creature`'s catch
@@ -354,8 +358,7 @@ mod tests {
     /// game puts refused stacks back on a full bag.
     #[test]
     fn a_remembered_component_is_refused_until_it_falls_out_of_the_ring() {
-        // A distinctive base, so this test cannot collide with another's
-        // entries in the shared ring.
+        let _guard = RING_TEST.lock().unwrap();
         let base = 0x7E57_0000_0000;
         assert!(!already_multiplied(base + 0x10), "first sight");
         remember(base + 0x10);
@@ -381,6 +384,7 @@ mod tests {
     /// through the same function with the same mask.
     #[test]
     fn a_grant_that_multiplied_nothing_spends_no_slot() {
+        let _guard = RING_TEST.lock().unwrap();
         let base = 0x7E58_0000_0000;
         let before = SEEN_NEXT.load(Ordering::Relaxed);
         // What `on_grant` does with `Scaled::default()`: nothing changed, so
