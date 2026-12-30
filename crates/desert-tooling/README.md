@@ -1,6 +1,6 @@
 # Desert Tooling
 
-**Version 0.19.3** for Crimson Desert Enhanced, Steam build **27471360**.
+**Version 0.20.0** for Crimson Desert Enhanced, Steam build **27471360**.
 See the [changelog](CHANGELOG.md) for the changes tested on this build.
 
 Use **Harvest** to choose what to pick up and how much you get.

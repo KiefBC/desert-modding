@@ -5,11 +5,11 @@ changes for players. The Steam build identifies the game it was tested on.
 
 | Crate | Version | Release tag |
 | --- | --- | --- |
-| `desert-tooling` | 0.19.3 | `desert-tooling-v0.19.3` |
-| `desert-harvest` | 0.12.2 | Internal |
-| `desert-overlay` | 0.3.0 | Internal |
+| `desert-tooling` | 0.20.0 | `desert-tooling-v0.20.0` |
+| `desert-harvest` | 0.13.0 | Internal |
+| `desert-overlay` | 0.4.0 | Internal |
 | `desert-dispatch` | 0.7.1 | Internal |
-| `desert-core` | 0.16.3 | Internal |
+| `desert-core` | 0.17.0 | Internal |
 
 These versions come from the crate manifests. The startup log prints the
 plugin, Harvest, Overlay and Dispatch versions. A tag in this table can
@@ -54,8 +54,8 @@ player interface, complete documentation and no known issues.
    matching the manifest.
 
    ```sh
-   git tag desert-tooling-v0.19.3
-   git push origin desert-tooling-v0.19.3
+   git tag desert-tooling-v0.20.0
+   git push origin desert-tooling-v0.20.0
    ```
 
 The release workflow checks that the tagged commit belongs to `main` and

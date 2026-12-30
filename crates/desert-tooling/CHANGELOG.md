@@ -9,6 +9,29 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
+## [0.20.0] - 2026-12-30
+
+Steam build **27471360**. To upgrade, close the game and replace only
+`DesertTooling.asi`. Keep your existing INI and any saved item limits.
+
+- **Nearby NPCs** lets you adjust Trust for people and pets. Set the
+  search radius from 1 to 25 metres. Special mounts still need in-game
+  testing. Move a slider and select **Apply**. **Trust changes can
+  persist in your save after removing the mod.** Make a separate save
+  before editing.
+- **Item Limits** lets you set bag limits for 263 items. Automatic
+  gathering and catches take only what you still need and resume when
+  you use some. Set a limit of zero to skip an item. Rules are saved
+  across game saves in `DesertTooling.limits`.
+- Auto-loot leaves loose stacks intact if taking the whole stack would
+  exceed your limit. With a limit of 25 Peonies, you can gather 25 from
+  plants while a dropped stack of 358 stays on the ground. You can still
+  pick it up by hand. Manual pickups, skinning and body loot can exceed
+  your limits.
+
+Press **Insert** to open both new tabs in the standard ImGui menu.
+Desert UI remains an optional preview for source builds.
+
 ## [0.19.3] - 2026-12-18
 
 Steam build **27471360**. You can keep your existing `DesertTooling.ini`.
