@@ -14,14 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW,
 };
 
-#[cfg(feature = "dx11")]
-pub mod dx11;
-#[cfg(feature = "dx12")]
 pub mod dx12;
-#[cfg(feature = "dx9")]
-pub mod dx9;
-#[cfg(feature = "opengl3")]
-pub mod opengl3;
 
 /// A utility function to retrieve the top level [`HWND`] belonging to this
 /// process.
@@ -54,20 +47,7 @@ pub fn find_process_hwnd() -> Option<HWND> {
 /// Destroys the window and unregisters the class on drop.
 pub struct DummyHwnd(HWND, WNDCLASSEXW);
 
-#[cfg(any(feature = "dx9", feature = "dx11"))]
-impl Default for DummyHwnd {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl DummyHwnd {
-    /// Construct the dummy [`HWND`].
-    #[cfg(any(feature = "dx9", feature = "dx11"))]
-    pub fn new() -> Self {
-        Self::try_new().expect("dummy window")
-    }
-
     /// Create a temporary window, propagating registration and creation errors.
     pub fn try_new() -> windows::core::Result<Self> {
         // The window procedure for the class just calls `DefWindowProcW`.

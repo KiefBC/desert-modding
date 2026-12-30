@@ -71,11 +71,8 @@ jobs:
       - name: Tests compile for Windows
         run: nix develop --command cargo test --no-run
 
-      # The only check that libstdc++-6.dll stayed out of DesertTooling.asi.
-      # It is the CXXSTDLIB="" / -fno-threadsafe-statics pair in
-      # .cargo/config.toml that keeps it out, and nothing else would notice if
-      # that regressed: the symptom is an .asi the game silently refuses to
-      # load. The archive below packages the same release DLL.
+      # Check the release DLL before packaging it. A missing runtime DLL can
+      # prevent the game from loading the plugin without a useful error.
       - name: Imports are system DLLs only
         run: nix develop --command just check-imports
 

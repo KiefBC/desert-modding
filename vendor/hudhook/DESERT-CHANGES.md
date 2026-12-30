@@ -1,6 +1,6 @@
 # Changes against hudhook 0.9.2
 
-The root Cargo manifest selects this fork for the DX12 menu. Preserve the
+The overlay depends directly on this DX12 fork. Preserve the
 following behavior when updating [hudhook](https://github.com/veeenu/hudhook).
 
 ## Swap-chain lifetime
@@ -35,9 +35,9 @@ game exits during startup with ReShade.
 
 ## Display scaling and HDR
 
-`src/renderer/pipeline.rs` keeps ImGui's framebuffer scale at 1.0.
-The overlay scales fonts and spacing itself. Applying Windows scaling
-again clips the menu.
+`src/renderer/pipeline.rs` passes the physical back-buffer dimensions to
+Desert UI. The overlay scales the panel once. Applying Windows scaling
+again in the renderer clips the menu.
 
 The DX12 hook records successful `SetColorSpace1` calls by numeric
 swap-chain identity and format. Holding a COM reference here would prevent
@@ -54,23 +54,17 @@ with HDR and Windows display scaling enabled.
 DX12 now returns setup failures through the builder and application result.
 A failed hook batch removes its own inactive targets. Activation failures
 attempt to disable the batch while keeping any in-flight trampolines alive.
-The other backends implement the updated constructor signature.
-
-Window input passes UTF-16 units to ImGui and clears the pending surrogate
-on focus loss. Failed window registration, subclassing, missing COM outputs
+Failed window registration, subclassing, missing COM outputs
 and missing diagnostic blobs propagate as errors. The shader error logger
 borrows COM-owned memory. The DXGI logger checks the copied message range.
 
 ## Desert UI backend
 
-The optional `imgui` feature selects the original UI path. The workspace
-enables it through `legacy-imgui` by default. A DX12-only build without
-that feature uses `DesertRenderLoop` and the workspace's `desert-render`
-geometry. The builder retains its original hook names. Other graphics
-backends require the ImGui feature.
+This fork only builds the DX12 backend. `Dx12Hooks` drives the host's
+`DesertRenderLoop` and consumes `desert_render::Frame` directly.
 
-The window subclass and queue are shared. In Desert UI builds the present
-thread forwards scalar window messages to the host, passes the back-buffer
+The window subclass queues input. The present thread forwards messages
+to the host, passes the back-buffer
 size to the frame callback and updates message capture after the callback.
 The first texture on each new device is the only atlas. A failed upload
 aborts pipeline setup before installing the subclass. CPU-clipped vertex

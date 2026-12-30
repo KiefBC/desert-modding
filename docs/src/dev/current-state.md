@@ -12,9 +12,11 @@ Dispatch fix in Desert Tooling 0.19.3. The session log confirmed the changes.
 These counts show which records the plugin changed. Checking an actual
 payout requires comparing inventory before and after the action.
 
-The release uses ImGui. The [experimental menu](overlay.md) logged a
-startup resize failure (`0x80070057`) in a separate test and accepted
-input after the game replaced the swap chain.
+Starting with 0.21.0, [Desert UI](overlay.md) is the only menu. In earlier
+sessions, a startup resize returned `0x80070057`, then the game replaced
+the swap chain and the menu accepted input. The same error also occurred
+with the overlay disabled. Check whether the game recovers and the menu
+opens before attributing a startup failure to the overlay.
 
 ## Nearby NPCs
 

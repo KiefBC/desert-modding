@@ -5,9 +5,9 @@ changes for players. The Steam build identifies the game it was tested on.
 
 | Crate | Version | Release tag |
 | --- | --- | --- |
-| `desert-tooling` | 0.20.0 | `desert-tooling-v0.20.0` |
+| `desert-tooling` | 0.21.0 | `desert-tooling-v0.21.0` |
 | `desert-harvest` | 0.13.0 | Internal |
-| `desert-overlay` | 0.4.0 | Internal |
+| `desert-overlay` | 0.5.0 | Internal |
 | `desert-dispatch` | 0.7.1 | Internal |
 | `desert-core` | 0.17.0 | Internal |
 
@@ -47,16 +47,17 @@ player interface, complete documentation and no known issues.
    previous release. Run `just sync-versions` and review the changes.
 4. Run `just ci`, `just verify` and `just dist`. The last command verifies
    `dist/DesertTooling-<version>.zip` and `dist/SHA256SUMS`. It compares the
-   packaged ASI, INI, player guide, changelog and license with the built DLL
-   and source files. Use `just verify-dist` to repeat the check on the same zip.
+   packaged ASI, INI, player guide, changelog, project license, library
+   notices and both font licenses with the built DLL and source files.
+   Use `just verify-dist` to repeat the check on the same zip.
 5. Test the packaged plugin in game. Check startup, the changed features
    and the session log. Record what was verified.
 6. Merge into `main`. From the merged commit, create and push the tag
    matching the manifest.
 
    ```sh
-   git tag desert-tooling-v0.20.0
-   git push origin desert-tooling-v0.20.0
+   git tag desert-tooling-v0.21.0
+   git push origin desert-tooling-v0.21.0
    ```
 
 Release tags run the same Windows library tests, isolated pickup and Trust

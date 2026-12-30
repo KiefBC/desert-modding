@@ -21,13 +21,7 @@ tools_bin := "crates/tools/target/" + native + "/release"
 
 # Every DLL DesertTooling.asi is allowed to import. All of these ship WITH
 # Windows, so an .asi that imports only these loads in bin64 with nothing
-# installed beside it. The list exists because desert-overlay links imgui,
-# which is C++: by default the mingw `cc` crate links libstdc++-6.dll, which
-# bin64 does not have, and the plugin would fail to load with an unhelpful
-# error. Everything is linked into the one plugin now, so every entry below is
-# an import of DesertTooling.asi. See the [env] block in .cargo/config.toml for
-# how libstdc++ is avoided; `just check-imports` is what proves it stayed
-# avoided.
+# installed beside it. Check the actual import table on each release build.
 #
 #   kernel32 msvcrt ntdll bcryptprimitives userenv ws2_32
 #                                  Rust's own std
@@ -97,7 +91,6 @@ test-game: verify-fixtures
 # Clippy on both targets; any warning fails.
 clippy:
     {{nix}} cargo clippy --release --all-targets -- -D warnings
-    {{nix}} cargo clippy --release -p desert-tooling --no-default-features --all-targets -- -D warnings
     {{nix}} cargo clippy --release --all-targets --target {{native}} -- -D warnings
 
 # Check the plugin and host tools lockfiles against the RustSec advisory database.
@@ -127,10 +120,6 @@ docs:
 # Serve the book with live reload on http://127.0.0.1:3000.
 docs-serve:
     {{nix}} mdbook serve docs -n 127.0.0.1 -p 3000
-
-# Rasterise assets/logo.svg into crates/desert-overlay/src/logo.rgba (the menu's header logo).
-logo: tools
-    {{tools_bin}}/logo-to-rgba
 
 # Re-check every byte signature against the game exe (each must hit once).
 sigscan: tools
@@ -217,14 +206,15 @@ gen-quest-items *args: tools
 preview *args:
     {{nix}} cargo run --release -p desert-preview --target {{native}} -- "$@"
 
-# Build the experimental ImGui-free plugin separately from the normal release.
-desert-ui:
-    {{nix}} cargo build --release -p desert-tooling --no-default-features --target-dir target/desert-ui
-    cp target/desert-ui/x86_64-pc-windows-gnu/release/desert_tooling.dll target/desert-ui/DesertTooling.asi
+# Keep the existing staging path for local testers. This is the release DLL.
+desert-ui: build
+    mkdir -p target/desert-ui
+    cp "{{built}}/desert_tooling.dll" target/desert-ui/DesertTooling.asi
     cp crates/desert-ui/fonts/*-OFL.txt LICENSE target/desert-ui/
     cp vendor/hudhook/LICENSE target/desert-ui/hudhook-LICENSE
+    cp vendor/hudhook/vendor/minhook/LICENSE.txt target/desert-ui/MinHook-LICENSE.txt
 
 # Test the preview, Windows overlay and DX12 software rendering.
 test-desert-ui:
-    {{nix}} cargo test --locked -p desert-preview -p desert-render --target {{native}}
-    {{nix}} cargo test --locked -p desert-overlay -p hudhook --no-default-features --lib
+    {{nix}} cargo test --locked -p desert-preview -p desert-render -p desert-ui --target {{native}}
+    {{nix}} cargo test --locked -p desert-overlay -p hudhook --lib

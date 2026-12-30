@@ -97,9 +97,7 @@ fn emit(text: &str) {
     }
 }
 
-/// The plugin build, from the repo root so the root workspace's
-/// `.cargo/config.toml` - the one that selects the Windows target and keeps
-/// libstdc++ out - is the config that applies.
+/// Build from the repository root so Cargo selects the Windows target.
 fn build_plugin(root: &Path) -> Result<()> {
     let status = Command::new("cargo")
         // Host-side tools tests set a Linux target. Use the plugin workspace's target.
@@ -116,12 +114,11 @@ fn build_plugin(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The shipped plugin. Fixed order: the plugin, its ini, the two docs, then
-/// the licence. That is the whole install - one .asi and one .ini, both
-/// dropped straight into bin64. The licence rides along because the zip, not
-/// the repository, is what most people ever see of this project.
+/// Keep the plugin, INI, guides and notices in a fixed order at the zip root.
+/// The fonts are embedded in the plugin. Only their licences ship separately.
 fn expected_entries(root: &Path) -> Vec<Entry> {
     let crate_dir = paths::crate_dir_in(root, "desert-tooling");
+    let fonts = paths::crate_dir_in(root, "desert-ui").join("fonts");
     let name = "DesertTooling";
     let built = root.join("target/x86_64-pc-windows-gnu/release/desert_tooling.dll");
     vec![
@@ -144,6 +141,22 @@ fn expected_entries(root: &Path) -> Vec<Entry> {
         Entry {
             name: "LICENSE".into(),
             source: root.join("LICENSE"),
+        },
+        Entry {
+            name: "hudhook-LICENSE".into(),
+            source: root.join("vendor/hudhook/LICENSE"),
+        },
+        Entry {
+            name: "MinHook-LICENSE.txt".into(),
+            source: root.join("vendor/hudhook/vendor/minhook/LICENSE.txt"),
+        },
+        Entry {
+            name: "CormorantGaramond-OFL.txt".into(),
+            source: fonts.join("CormorantGaramond-OFL.txt"),
+        },
+        Entry {
+            name: "Karla-OFL.txt".into(),
+            source: fonts.join("Karla-OFL.txt"),
         },
     ]
 }

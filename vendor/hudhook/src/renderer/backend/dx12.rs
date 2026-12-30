@@ -4,18 +4,8 @@ use std::ffi::c_void;
 use std::mem::{offset_of, ManuallyDrop};
 use std::{mem, ptr, slice};
 
-#[cfg(not(feature = "imgui"))]
-use desert_render::{Frame as DrawData, Vertex as DrawVert};
-#[cfg(not(feature = "imgui"))]
-use crate::TextureId;
-#[cfg(not(feature = "imgui"))]
-type DrawIdx = u16;
-#[cfg(feature = "imgui")]
-use imgui::internal::RawWrapper;
-#[cfg(feature = "imgui")]
-use imgui::{BackendFlags, Context, DrawCmd, DrawData, DrawIdx, DrawVert, TextureId};
-use tracing::error;
-use windows::core::{s, w, Error, Interface, Result, HRESULT};
+use desert_render::{Frame, Vertex};
+use windows::core::{s, w, Interface, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::Fxc::*;
 use windows::Win32::Graphics::Direct3D::*;
@@ -30,7 +20,7 @@ use crate::RenderContext;
 struct FrameContext {
     command_allocator: ID3D12CommandAllocator,
     fence_value: u64,
-    vertex_buffer: Buffer<DrawVert>,
+    vertex_buffer: Buffer<Vertex>,
     index_buffer: Buffer<u16>,
 }
 
@@ -64,7 +54,7 @@ pub struct D3D12RenderEngine {
     rtv_heap: ID3D12DescriptorHeap,
     rtv_heap_start: D3D12_CPU_DESCRIPTOR_HANDLE,
     rtv_format: DXGI_FORMAT,
-    texture_heap: TextureHeap,
+    atlas: AtlasTexture,
 
     root_signature: ID3D12RootSignature,
     pipeline_state: ID3D12PipelineState,
@@ -111,7 +101,6 @@ impl D3D12RenderEngine {
 
     pub fn new(
         command_queue: &ID3D12CommandQueue,
-        #[cfg(feature = "imgui")] ctx: &mut Context,
         rtv_format: DXGI_FORMAT,
     ) -> Result<Self> {
         let device: ID3D12Device = util::try_out_ptr(|v| unsafe { command_queue.GetDevice(v) })?;
@@ -136,20 +125,13 @@ impl D3D12RenderEngine {
             command_list.SetName(w!("hudhook Render Engine Command List"))?;
         }
 
-        let (rtv_heap, texture_heap) = unsafe { create_heaps(&device, node_mask) }?;
+        let (rtv_heap, atlas) = unsafe { create_heaps(&device, node_mask) }?;
         let rtv_heap_start = unsafe { rtv_heap.GetCPUDescriptorHandleForHeapStart() };
 
         let (root_signature, pipeline_state) =
             unsafe { create_shader_program(&device, rtv_format, node_mask) }?;
 
         let fence = Fence::new(&device)?;
-
-        #[cfg(feature = "imgui")]
-        {
-            ctx.set_ini_filename(None);
-            ctx.io_mut().backend_flags |= BackendFlags::RENDERER_HAS_VTX_OFFSET;
-            ctx.set_renderer_name(String::from(concat!("hudhook-dx12@", env!("CARGO_PKG_VERSION"))));
-        }
 
         Ok(Self {
             device,
@@ -158,7 +140,7 @@ impl D3D12RenderEngine {
             rtv_heap,
             rtv_heap_start,
             rtv_format,
-            texture_heap,
+            atlas,
             root_signature,
             pipeline_state,
             projection_buffer: Default::default(),
@@ -171,29 +153,32 @@ impl D3D12RenderEngine {
 }
 
 impl RenderContext for D3D12RenderEngine {
-    fn load_texture(&mut self, data: &[u8], width: u32, height: u32) -> Result<TextureId> {
-        unsafe {
-            let texture_id = self.texture_heap.create_texture(width, height)?;
-            self.texture_heap.upload_texture(texture_id, data, width, height)?;
-            Ok(texture_id)
+    fn load_atlas(&mut self, data: &[u8], width: u32, height: u32) -> Result<()> {
+        // Only one atlas can be bound in a single Desert UI draw. Validate
+        // the exact RGBA byte count before either upload path reads the slice.
+        let valid = 1..=D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+        if !valid.contains(&width)
+            || !valid.contains(&height)
+            || data.len() != width as usize * height as usize * 4
+        {
+            return Err(E_INVALIDARG.into());
         }
-    }
-
-    fn replace_texture(
-        &mut self,
-        texture_id: TextureId,
-        data: &[u8],
-        width: u32,
-        height: u32,
-    ) -> Result<()> {
-        unsafe { self.texture_heap.upload_texture(texture_id, data, width, height) }
+        if self.atlas.resource.is_some() {
+            return Err(E_UNEXPECTED.into());
+        }
+        // SAFETY: the dimensions above bound the row pitch and total upload
+        // size to 1 GiB. No draw can reference the new descriptor yet.
+        unsafe { self.atlas.upload(data, width, height) }
     }
 }
 
 impl RenderEngine for D3D12RenderEngine {
     type RenderTarget = ID3D12Resource;
 
-    fn render(&mut self, draw_data: &DrawData, render_target: Self::RenderTarget) -> Result<()> {
+    fn render(&mut self, frame: &Frame, render_target: Self::RenderTarget) -> Result<()> {
+        if self.atlas.resource.is_none() {
+            return Err(E_FAIL.into());
+        }
         unsafe {
             let fc = &self.frame_contexts[self.frame_index];
 
@@ -228,9 +213,9 @@ impl RenderEngine for D3D12RenderEngine {
 
             self.command_list.ResourceBarrier(&present_to_rtv_barriers);
             self.command_list.OMSetRenderTargets(1, Some(&self.rtv_heap_start), false, None);
-            self.command_list.SetDescriptorHeaps(&[Some(self.texture_heap.srv_heap.clone())]);
+            self.command_list.SetDescriptorHeaps(&[Some(self.atlas.srv_heap.clone())]);
 
-            self.render_draw_data(draw_data)?;
+            self.render_frame(frame)?;
 
             self.command_list.ResourceBarrier(&rtv_to_present_barriers);
             self.command_list.Close()?;
@@ -246,15 +231,6 @@ impl RenderEngine for D3D12RenderEngine {
             rtv_to_present_barriers.into_iter().for_each(util::drop_barrier);
         }
 
-        Ok(())
-    }
-
-    #[cfg(feature = "imgui")]
-    fn setup_fonts(&mut self, ctx: &mut Context) -> Result<()> {
-        let fonts = ctx.fonts();
-        let fonts_texture = fonts.build_rgba32_texture();
-        fonts.tex_id =
-            self.load_texture(fonts_texture.data, fonts_texture.width, fonts_texture.height)?;
         Ok(())
     }
 
@@ -281,102 +257,10 @@ impl Drop for D3D12RenderEngine {
 }
 
 impl D3D12RenderEngine {
-    #[cfg(feature = "imgui")]
-    unsafe fn render_draw_data(&mut self, draw_data: &DrawData) -> Result<()> {
-        if draw_data.total_vtx_count == 0 {
-            return Ok(());
-        }
-
-        let fc = &mut self.frame_contexts[self.frame_index];
-
-        fc.vertex_buffer.clear();
-        fc.index_buffer.clear();
-
-        draw_data
-            .draw_lists()
-            .map(|draw_list| {
-                (draw_list.vtx_buffer().iter().copied(), draw_list.idx_buffer().iter().copied())
-            })
-            .for_each(|(vertices, indices)| {
-                fc.vertex_buffer.extend(vertices);
-                fc.index_buffer.extend(indices);
-            });
-
-        fc.vertex_buffer.upload(&self.device, self.node_mask)?;
-        fc.index_buffer.upload(&self.device, self.node_mask)?;
-
-        self.projection_buffer = {
-            let [l, t, r, b] = [
-                draw_data.display_pos[0],
-                draw_data.display_pos[1],
-                draw_data.display_pos[0] + draw_data.display_size[0],
-                draw_data.display_pos[1] + draw_data.display_size[1],
-            ];
-
-            [[2. / (r - l), 0., 0., 0.], [0., 2. / (t - b), 0., 0.], [0., 0., 0.5, 0.], [
-                (r + l) / (l - r),
-                (t + b) / (b - t),
-                0.5,
-                1.0,
-            ]]
-        };
-
-        self.setup_render_state(draw_data);
-
-        let mut vtx_offset = 0usize;
-        let mut idx_offset = 0usize;
-
-        for cl in draw_data.draw_lists() {
-            for cmd in cl.commands() {
-                match cmd {
-                    DrawCmd::Elements { count, cmd_params } => {
-                        let [cx, cy, cw, ch] = cmd_params.clip_rect;
-                        let [x, y] = draw_data.display_pos;
-                        let r = RECT {
-                            left: (cx - x) as i32,
-                            top: (cy - y) as i32,
-                            right: (cw - x) as i32,
-                            bottom: (ch - y) as i32,
-                        };
-
-                        if r.right > r.left && r.bottom > r.top {
-                            let tex_handle =
-                                self.texture_heap.textures[cmd_params.texture_id.id()].gpu_desc;
-                            self.command_list.SetGraphicsRootDescriptorTable(1, tex_handle);
-                            self.command_list.RSSetScissorRects(&[r]);
-                            self.command_list.DrawIndexedInstanced(
-                                count as _,
-                                1,
-                                (cmd_params.idx_offset + idx_offset) as _,
-                                (cmd_params.vtx_offset + vtx_offset) as _,
-                                0,
-                            );
-                        }
-                    },
-                    DrawCmd::ResetRenderState => {
-                        // Q: looking at the commands recorded in here, it
-                        // doesn't seem like this should have any effect
-                        // whatsoever. What am I doing wrong?
-                        self.setup_render_state(draw_data);
-                    },
-                    DrawCmd::RawCallback { callback, raw_cmd } => callback(cl.raw(), raw_cmd),
-                }
-            }
-            idx_offset += cl.idx_buffer().len();
-            vtx_offset += cl.vtx_buffer().len();
-        }
-
-        Ok(())
-    }
-
     // All Desert UI geometry has already been clipped on the CPU. One atlas
     // is uploaded per device, so the entire menu takes one draw.
-    #[cfg(not(feature = "imgui"))]
-    unsafe fn render_draw_data(&mut self, frame: &DrawData) -> Result<()> {
+    unsafe fn render_frame(&mut self, frame: &Frame) -> Result<()> {
         let [w, h] = frame.size;
-        let Some(atlas) = self.texture_heap.textures.first() else {
-            return Err(E_FAIL.into());
-        };
         let fc = &mut self.frame_contexts[self.frame_index];
         fc.vertex_buffer.clear();
         fc.index_buffer.clear();
@@ -389,7 +273,10 @@ impl D3D12RenderEngine {
             [0., 0., 0.5, 0.], [-1., 1., 0.5, 1.],
         ];
         self.setup_render_state(frame);
-        self.command_list.SetGraphicsRootDescriptorTable(1, atlas.gpu_desc);
+        self.command_list.SetGraphicsRootDescriptorTable(
+            1,
+            self.atlas.srv_heap.GetGPUDescriptorHandleForHeapStart(),
+        );
         self.command_list.RSSetScissorRects(&[RECT {
             left: 0, top: 0, right: w as i32, bottom: h as i32,
         }]);
@@ -397,14 +284,8 @@ impl D3D12RenderEngine {
         Ok(())
     }
 
-    unsafe fn setup_render_state(&self, draw_data: &DrawData) {
-        #[cfg(feature = "imgui")]
-        let [width, height] = [
-            draw_data.display_size[0] * draw_data.framebuffer_scale[0],
-            draw_data.display_size[1] * draw_data.framebuffer_scale[1],
-        ];
-        #[cfg(not(feature = "imgui"))]
-        let [width, height] = draw_data.size;
+    unsafe fn setup_render_state(&self, frame: &Frame) {
+        let [width, height] = frame.size;
         let fc = &self.frame_contexts[self.frame_index];
 
         self.command_list.RSSetViewports(&[D3D12_VIEWPORT {
@@ -420,19 +301,15 @@ impl D3D12RenderEngine {
             0,
             Some(&[D3D12_VERTEX_BUFFER_VIEW {
                 BufferLocation: fc.vertex_buffer.resource.GetGPUVirtualAddress(),
-                SizeInBytes: (fc.vertex_buffer.data.len() * mem::size_of::<DrawVert>()) as _,
-                StrideInBytes: mem::size_of::<DrawVert>() as _,
+                SizeInBytes: (fc.vertex_buffer.data.len() * mem::size_of::<Vertex>()) as _,
+                StrideInBytes: mem::size_of::<Vertex>() as _,
             }]),
         );
 
         self.command_list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
             BufferLocation: fc.index_buffer.resource.GetGPUVirtualAddress(),
-            SizeInBytes: (fc.index_buffer.data.len() * mem::size_of::<DrawIdx>()) as _,
-            Format: if mem::size_of::<DrawIdx>() == 2 {
-                DXGI_FORMAT_R16_UINT
-            } else {
-                DXGI_FORMAT_R32_UINT
-            },
+            SizeInBytes: (fc.index_buffer.data.len() * mem::size_of::<u16>()) as _,
+            Format: DXGI_FORMAT_R16_UINT,
         }));
         self.command_list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         self.command_list.SetPipelineState(&self.pipeline_state);
@@ -460,7 +337,7 @@ impl D3D12RenderEngine {
 unsafe fn create_heaps(
     device: &ID3D12Device,
     node_mask: u32,
-) -> Result<(ID3D12DescriptorHeap, TextureHeap)> {
+) -> Result<(ID3D12DescriptorHeap, AtlasTexture)> {
     let rtv_heap: ID3D12DescriptorHeap =
         device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
             Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
@@ -472,14 +349,14 @@ unsafe fn create_heaps(
     let srv_heap: ID3D12DescriptorHeap =
         device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
             Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            NumDescriptors: 8,
+            NumDescriptors: 1,
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
             NodeMask: node_mask,
         })?;
 
-    let texture_heap = TextureHeap::new(device, srv_heap, node_mask)?;
+    let atlas = AtlasTexture::new(device, srv_heap, node_mask)?;
 
-    Ok((rtv_heap, texture_heap))
+    Ok((rtv_heap, atlas))
 }
 
 unsafe fn create_shader_program(
@@ -597,7 +474,7 @@ unsafe fn create_shader_program(
       return output;
     }"#;
 
-    // imgui hands us sRGB-encoded, non-linear colours, which is what an SDR
+    // Desert UI supplies sRGB-encoded, non-linear colours, which is what an SDR
     // swap chain wants and what an HDR one does not: written unchanged into an
     // HDR10 (PQ) or scRGB back buffer they come out blown out and
     // oversaturated. `mode` 0 is the passthrough hudhook has always done, so
@@ -708,7 +585,7 @@ unsafe fn create_shader_program(
             SemanticIndex: 0,
             Format: DXGI_FORMAT_R32G32_FLOAT,
             InputSlot: 0,
-            AlignedByteOffset: offset_of!(DrawVert, pos) as u32,
+            AlignedByteOffset: offset_of!(Vertex, pos) as u32,
             InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
             InstanceDataStepRate: 0,
         },
@@ -717,7 +594,7 @@ unsafe fn create_shader_program(
             SemanticIndex: 0,
             Format: DXGI_FORMAT_R32G32_FLOAT,
             InputSlot: 0,
-            AlignedByteOffset: offset_of!(DrawVert, uv) as u32,
+            AlignedByteOffset: offset_of!(Vertex, uv) as u32,
             InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
             InstanceDataStepRate: 0,
         },
@@ -726,7 +603,7 @@ unsafe fn create_shader_program(
             SemanticIndex: 0,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
             InputSlot: 0,
-            AlignedByteOffset: offset_of!(DrawVert, col) as u32,
+            AlignedByteOffset: offset_of!(Vertex, col) as u32,
             InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
             InstanceDataStepRate: 0,
         },
@@ -887,20 +764,12 @@ impl<T> Buffer<T> {
     }
 }
 
-#[derive(Debug)]
-#[allow(unused)]
-struct Texture {
-    resource: ID3D12Resource,
-    gpu_desc: D3D12_GPU_DESCRIPTOR_HANDLE,
-    width: u32,
-    height: u32,
-}
-
-struct TextureHeap {
+// Each pipeline owns exactly one shader-visible descriptor. Keep its texture
+// alive through all submitted frames and drop it with the device resources.
+struct AtlasTexture {
     device: ID3D12Device,
     srv_heap: ID3D12DescriptorHeap,
-    srv_staging_heap: ID3D12DescriptorHeap,
-    textures: Vec<Texture>,
+    resource: Option<ID3D12Resource>,
     command_queue: ID3D12CommandQueue,
     command_allocator: ID3D12CommandAllocator,
     command_list: ID3D12GraphicsCommandList,
@@ -908,7 +777,7 @@ struct TextureHeap {
     node_mask: u32,
 }
 
-impl TextureHeap {
+impl AtlasTexture {
     fn new(device: &ID3D12Device, srv_heap: ID3D12DescriptorHeap, node_mask: u32) -> Result<Self> {
         let command_queue = unsafe {
             device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
@@ -937,22 +806,12 @@ impl TextureHeap {
             command_list.SetName(w!("hudhook Render Engine Command List"))?;
         }
 
-        let srv_staging_heap: ID3D12DescriptorHeap = unsafe {
-            device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                NumDescriptors: 8,
-                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
-                NodeMask: node_mask,
-            })
-        }?;
-
         let fence = Fence::new(device)?;
 
         Ok(Self {
             device: device.clone(),
             srv_heap,
-            srv_staging_heap,
-            textures: Vec::new(),
+            resource: None,
             command_queue,
             command_allocator,
             command_list,
@@ -961,72 +820,7 @@ impl TextureHeap {
         })
     }
 
-    unsafe fn resize_heap(&mut self) -> Result<()> {
-        let mut desc = self.srv_heap.GetDesc();
-        let mut desc_staging = self.srv_staging_heap.GetDesc();
-        let old_num_descriptors = desc.NumDescriptors;
-
-        if old_num_descriptors <= self.textures.len() as _ {
-            desc.NumDescriptors *= 2;
-            desc_staging.NumDescriptors = desc.NumDescriptors;
-
-            let srv_heap: ID3D12DescriptorHeap = self.device.CreateDescriptorHeap(&desc)?;
-            let srv_staging_heap: ID3D12DescriptorHeap =
-                self.device.CreateDescriptorHeap(&desc_staging)?;
-            self.device.CopyDescriptorsSimple(
-                old_num_descriptors,
-                srv_staging_heap.GetCPUDescriptorHandleForHeapStart(),
-                self.srv_staging_heap.GetCPUDescriptorHandleForHeapStart(),
-                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            );
-            self.device.CopyDescriptorsSimple(
-                old_num_descriptors,
-                srv_heap.GetCPUDescriptorHandleForHeapStart(),
-                srv_staging_heap.GetCPUDescriptorHandleForHeapStart(),
-                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            );
-            self.srv_heap = srv_heap;
-            self.srv_staging_heap = srv_staging_heap;
-
-            // Adjust texture GPU pointers.
-            let gpu_heap_start = self.srv_heap.GetGPUDescriptorHandleForHeapStart();
-            let heap_inc_size = self
-                .device
-                .GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-
-            self.textures.iter_mut().enumerate().for_each(|(texture_index, texture)| {
-                texture.gpu_desc = D3D12_GPU_DESCRIPTOR_HANDLE {
-                    ptr: gpu_heap_start.ptr + (texture_index as u32 * heap_inc_size) as u64,
-                };
-            })
-        }
-
-        Ok(())
-    }
-
-    unsafe fn create_texture(&mut self, width: u32, height: u32) -> Result<TextureId> {
-        self.resize_heap()?;
-
-        let cpu_heap_stg_start = self.srv_staging_heap.GetCPUDescriptorHandleForHeapStart();
-        let cpu_heap_start = self.srv_heap.GetCPUDescriptorHandleForHeapStart();
-        let gpu_heap_start = self.srv_heap.GetGPUDescriptorHandleForHeapStart();
-        let heap_inc_size =
-            self.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-
-        let texture_index = self.textures.len() as u32;
-
-        let cpu_desc_stg = D3D12_CPU_DESCRIPTOR_HANDLE {
-            ptr: cpu_heap_stg_start.ptr + (texture_index * heap_inc_size) as usize,
-        };
-
-        let cpu_desc = D3D12_CPU_DESCRIPTOR_HANDLE {
-            ptr: cpu_heap_start.ptr + (texture_index * heap_inc_size) as usize,
-        };
-
-        let gpu_desc = D3D12_GPU_DESCRIPTOR_HANDLE {
-            ptr: gpu_heap_start.ptr + (texture_index * heap_inc_size) as u64,
-        };
-
+    unsafe fn upload(&mut self, data: &[u8], width: u32, height: u32) -> Result<()> {
         let texture: ID3D12Resource = util::try_out_ptr(|v| unsafe {
             self.device.CreateCommittedResource(
                 &D3D12_HEAP_PROPERTIES {
@@ -1070,37 +864,8 @@ impl TextureHeap {
                     },
                 },
             }),
-            cpu_desc_stg,
+            self.srv_heap.GetCPUDescriptorHandleForHeapStart(),
         );
-
-        self.device.CopyDescriptorsSimple(
-            1,
-            cpu_desc,
-            cpu_desc_stg,
-            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-        );
-
-        let id = TextureId::from(self.textures.len());
-        self.textures.push(Texture { resource: texture.clone(), gpu_desc, width, height });
-
-        Ok(id)
-    }
-
-    unsafe fn upload_texture(
-        &mut self,
-        texture_id: TextureId,
-        data: &[u8],
-        width: u32,
-        height: u32,
-    ) -> Result<()> {
-        let texture = &self.textures[texture_id.id()];
-        if texture.width != width || texture.height != height {
-            error!(
-                "image size {width}x{height} do not match expected {}x{}",
-                texture.width, texture.height
-            );
-            return Err(Error::from_hresult(HRESULT(-1)));
-        }
 
         let upload_row_size = width * 4;
         let align = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
@@ -1152,13 +917,13 @@ impl TextureHeap {
         self.command_list.Reset(&self.command_allocator, None)?;
 
         let dst_location = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: ManuallyDrop::new(Some(texture.resource.clone())),
+            pResource: ManuallyDrop::new(Some(texture.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
         };
 
         let src_location = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: ManuallyDrop::new(Some(upload_buffer.clone())),
+            pResource: ManuallyDrop::new(Some(upload_buffer)),
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
                 PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
@@ -1176,7 +941,7 @@ impl TextureHeap {
 
         self.command_list.CopyTextureRegion(&dst_location, 0, 0, 0, &src_location, None);
         let barriers = [util::create_barrier(
-            &texture.resource,
+            &texture,
             D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
         )];
@@ -1190,12 +955,11 @@ impl TextureHeap {
 
         barriers.into_iter().for_each(util::drop_barrier);
 
-        // Apparently, leaking the upload buffer into the location is necessary.
-        // Uncommenting the following line consistently leads to a crash, which
-        // points to a double-free, but I don't know why: upload_buffer should
-        // stay alive with a positive refcount until the end of this block.
-        // let _ = ManuallyDrop::into_inner(src_location.pResource);
-        let _ = ManuallyDrop::into_inner(dst_location.pResource);
+        // The fence has completed. Release the copy locations' references,
+        // keeping only the shader resource for the lifetime of this pipeline.
+        drop(ManuallyDrop::into_inner(src_location.pResource));
+        drop(ManuallyDrop::into_inner(dst_location.pResource));
+        self.resource = Some(texture);
 
         Ok(())
     }
@@ -1251,6 +1015,6 @@ mod tests {
     }
 }
 
-#[cfg(all(test, not(feature = "imgui")))]
+#[cfg(test)]
 #[path = "warp_test.rs"]
 mod warp_test;

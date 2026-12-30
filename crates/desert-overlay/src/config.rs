@@ -12,9 +12,8 @@
 //! of their headers, so reading is scoped to [`INI_SECTION`] through
 //! [`ini::lines_in_section`].
 //!
-//! These settings are read **once**, at startup: changing the menu key, the
-//! font or the master switch from inside the menu it draws makes no sense, and
-//! the graphics hook is installed long before a later edit could be noticed.
+//! The menu reads the accent from the live model. All other settings take
+//! effect on the next launch.
 
 use desert_core::ini::{self, Line};
 use desert_core::schema::{Field, Kind, Section, Tab};
@@ -46,20 +45,15 @@ pub struct Config {
     /// UI scale. `0.0` = automatic from the Windows display scaling (125% =>
     /// 1.25); otherwise a fixed factor in `SCALE_MIN..=SCALE_MAX`.
     pub scale: f32,
-    /// Menu font height in pixels at [`Config::scale`] `1.0`, in
-    /// `FONT_SIZE_MIN..=FONT_SIZE_MAX`. What actually reaches the rasteriser
-    /// is `font_size * scale`.
+    /// Scale the entire panel relative to [`DEFAULT_FONT_SIZE`].
     pub font_size: f32,
-    /// The `Font` value exactly as the ini spelled it. [`Config::font_choice`]
-    /// turns it into a [`FontChoice`]; empty means imgui's built-in font.
-    pub font: String,
     /// Paper white in nits: how bright plain white is drawn on an HDR
     /// swapchain. Ignored entirely in SDR. In `HDR_MIN..=HDR_MAX`.
     pub hdr_brightness: f32,
     /// Which colour space the menu's pixels are encoded for.
     /// [`ColorSpace::Auto`] follows what the swapchain says.
     pub color_space: ColorSpace,
-    /// The colour theme, by its `name` in [`crate::themes::ALL`]. Always a
+    /// The colour theme, by its `name` in [`crate::theme::ALL`]. Always a
     /// name that exists: an unknown one is replaced by the default with a
     /// warning at parse time.
     pub theme: &'static crate::theme::Theme,
@@ -78,92 +72,10 @@ pub const HDR_MAX: f32 = 1000.0;
 /// overlay uses (`HdrOverlayBrightness=203`).
 pub const DEFAULT_HDR_BRIGHTNESS: f32 = 203.0;
 
-/// Smallest and largest `FontSize` accepted from the ini, in pixels. Under 8
-/// nothing is legible at any scale; over 72 a single line of the menu is
-/// taller than a 4K screen can usefully spare.
+/// The existing INI range and baseline for Desert UI scaling.
 pub const FONT_SIZE_MIN: f32 = 8.0;
 pub const FONT_SIZE_MAX: f32 = 72.0;
-
-/// `FontSize` when the ini names none. imgui's own font is 13 px and was the
-/// whole reason the menu was hard to read on a 4K display.
 pub const DEFAULT_FONT_SIZE: f32 = 20.0;
-
-/// `Font` when the ini names none: Segoe UI, which every supported Windows
-/// ships in its Fonts directory.
-pub const DEFAULT_FONT: &str = "segoeui.ttf";
-
-/// What a `Font` value asks for, once the optional `:N` face suffix has been
-/// split off.
-///
-/// Only string work happens here so it is unit-tested natively on Linux; the
-/// Windows half of the overlay is the only thing that looks a name up in the
-/// Fonts directory or opens a file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FontChoice {
-    /// An empty `Font` value: draw with imgui's built-in bitmap font.
-    BuiltIn,
-    /// A bare file name (`segoeui.ttf`), to be resolved against the Windows
-    /// Fonts directory.
-    Name {
-        /// The file name, with no directory part and no `:N` suffix.
-        file: String,
-        /// Face index inside a `.ttc` collection; 0 for a plain `.ttf`.
-        face: u32,
-    },
-    /// A value carrying a directory separator (`C:\fonts\mine.ttf`), opened as
-    /// it stands.
-    Path {
-        /// The path, with the `:N` suffix removed.
-        path: String,
-        /// Face index inside a `.ttc` collection.
-        face: u32,
-    },
-}
-
-impl FontChoice {
-    /// Split a `Font` value into a target and a face index.
-    ///
-    /// The `:N` suffix is only taken as a face index when everything after the
-    /// **last** colon is decimal digits, which is what keeps a drive letter in
-    /// `C:\Windows\Fonts\cambria.ttc` from being mistaken for one.
-    pub fn parse(value: &str) -> FontChoice {
-        let value = value.trim();
-        let (target, face) = split_face(value);
-        let target = target.trim();
-        if target.is_empty() {
-            return FontChoice::BuiltIn;
-        }
-        if target.contains('\\') || target.contains('/') {
-            FontChoice::Path { path: target.to_string(), face }
-        } else {
-            FontChoice::Name { file: target.to_string(), face }
-        }
-    }
-
-    /// The face index this choice selects, 0 for the built-in font.
-    pub fn face(&self) -> u32 {
-        match self {
-            FontChoice::BuiltIn => 0,
-            FontChoice::Name { face, .. } | FontChoice::Path { face, .. } => *face,
-        }
-    }
-}
-
-/// `("cambria.ttc:1")` => `("cambria.ttc", 1)`, `("C:\\f.ttf")` =>
-/// `("C:\\f.ttf", 0)`.
-fn split_face(value: &str) -> (&str, u32) {
-    let Some((head, tail)) = value.rsplit_once(':') else {
-        return (value, 0);
-    };
-    if head.is_empty() || tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
-        return (value, 0);
-    }
-    match tail.parse::<u32>() {
-        Ok(n) => (head, n),
-        // Digits that do not fit a u32 are not a face index anybody meant.
-        Err(_) => (value, 0),
-    }
-}
 
 /// The `ColorSpace` key: what the menu's pixels are encoded for.
 ///
@@ -216,30 +128,11 @@ impl Default for Config {
             show_on_start: false,
             scale: 0.0,
             font_size: DEFAULT_FONT_SIZE,
-            font: DEFAULT_FONT.to_string(),
             hdr_brightness: DEFAULT_HDR_BRIGHTNESS,
             color_space: ColorSpace::Auto,
-            theme: default_theme(),
+            theme: &crate::theme::DEFAULT,
         }
     }
-}
-
-impl Config {
-    /// The `Font` value as a resolved intent. Cheap, and called once.
-    pub fn font_choice(&self) -> FontChoice {
-        FontChoice::parse(&self.font)
-    }
-}
-
-/// The theme the ini gets when it names none, and the one the menu's picker
-/// falls back to for a name no theme has: both ends need the same answer, or the
-/// picker would show a theme the window is not painted in.
-pub fn default_theme() -> &'static crate::theme::Theme {
-    // DEFAULT is checked against ALL by the theme tests, and ALL is never
-    // empty, so the fallbacks here can only fire on a broken build.
-    crate::theme::Theme::by_name(crate::themes::DEFAULT)
-        .or_else(|| crate::themes::ALL.first().copied())
-        .unwrap_or(&crate::themes::classic::THEME)
 }
 
 /// Parse ini text. Unknown keys and bad values are reported back so they can
@@ -275,11 +168,9 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                     cfg.font_size
                 )),
             },
-            // Every value is legal here: an empty one asks for the built-in
-            // font and anything else is a file name or a path, which only the
-            // Windows side can succeed or fail at opening. It says so in the
-            // log when it fails, and falls back to the built-in font.
-            "font" => cfg.font = v.trim().to_string(),
+            // Older INIs may still specify a Windows font. Leave the line
+            // intact on disk. Desert UI always uses its embedded fonts.
+            "font" => {}
             "hdrbrightness" => match v.trim().parse::<f32>() {
                 Ok(f) if (HDR_MIN..=HDR_MAX).contains(&f) => cfg.hdr_brightness = f,
                 _ => warnings.push(format!(
@@ -298,7 +189,7 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                 Some(t) => cfg.theme = t,
                 None => warnings.push(format!(
                     "Theme: unknown value {v:?} ({}), keeping {}",
-                    crate::themes::ALL.iter().map(|t| t.name).collect::<Vec<_>>().join(", "),
+                    crate::theme::ALL.iter().map(|t| t.name).collect::<Vec<_>>().join(", "),
                     cfg.theme.name
                 )),
             },
@@ -368,13 +259,6 @@ fn under(heading: &str, mut field: Field) -> Field {
 /// the menu key on Settings, `Debug` on Debug - so this section gets no tab of
 /// its own. That is not a special case in the renderer: it falls out of "a
 /// section with no fields left on [`Tab::Section`] has no page to draw".
-///
-/// `Font` is deliberately **not** here. Its value is a file name, an absolute
-/// path or an empty string, optionally suffixed `:N` for a `.ttc` face, and
-/// [`Kind`] has no way to say that; a combo of guessed file names would show
-/// the wrong value for a hand-written path and overwrite it on the next edit.
-/// It stays a hand-edited key that [`parse`] still reads and that the overlay's
-/// rewriter leaves alone.
 pub fn schema() -> Section {
     let d = Config::default();
     Section {
@@ -458,9 +342,7 @@ pub fn schema() -> Section {
                         max: FONT_SIZE_MAX,
                         format: Some("%.0f px".to_string()),
                     },
-                    "Height of the menu's text in pixels before Scale is applied. The font is \
-                     rasterised at that size rather than blown up, so raising this makes the text \
-                     sharper, not blockier.",
+                    "Scales the whole panel, including text. 20 uses the default size before Scale.",
                 ),
             ),
             on(
@@ -471,8 +353,7 @@ pub fn schema() -> Section {
                         "Theme",
                         "Theme",
                         Kind::Choice { default: d.theme.name.to_string(), options: theme_names() },
-                        "The menu's colour theme. Changes the look live; this key is what makes it \
-                         stick.",
+                        "Changes the accent colour live.",
                     ),
                 ),
             ),
@@ -528,7 +409,7 @@ const COLOR_SPACES: [&str; 4] = ["auto", "sdr", "hdr10", "scrgb"];
 
 /// Every theme's ini name, for the picker.
 fn theme_names() -> Vec<String> {
-    crate::themes::ALL.iter().map(|t| t.name.to_string()).collect()
+    crate::theme::ALL.iter().map(|t| t.name.to_string()).collect()
 }
 
 /// The key name a virtual-key code is written as, which is what the schema's
@@ -563,15 +444,14 @@ mod tests {
         assert_eq!(c.hdr_brightness, 203.0);
         assert_eq!(c.color_space, ColorSpace::Auto);
         assert_eq!(c.font_size, 20.0);
-        assert_eq!(c.font, "segoeui.ttf");
-        assert_eq!(c.font_choice(), FontChoice::Name { file: "segoeui.ttf".into(), face: 0 });
+        assert_eq!(c.theme, &crate::theme::DEFAULT);
     }
 
     #[test]
     fn parses_every_key() {
         let (c, w) = parse(
             "; c\n[Overlay]\nEnabled=0\nDebug=1\nKeyMenu=F4\nShowOnStart=yes\nScale=1.5\n\
-             FontSize=28\nFont=georgia.ttf\nHdrBrightness=400\nColorSpace=hdr10\n",
+             FontSize=28\nTheme=Steel\nHdrBrightness=400\nColorSpace=hdr10\n",
         );
         assert!(!c.enabled);
         assert!(c.debug);
@@ -581,7 +461,7 @@ mod tests {
         assert_eq!(c.hdr_brightness, 400.0);
         assert_eq!(c.color_space, ColorSpace::Hdr10);
         assert_eq!(c.font_size, 28.0);
-        assert_eq!(c.font, "georgia.ttf");
+        assert_eq!(c.theme.name, "steel");
         assert!(w.is_empty(), "{w:?}");
     }
 
@@ -600,55 +480,15 @@ mod tests {
     }
 
     #[test]
-    fn font_takes_a_name_a_path_or_nothing() {
-        for (text, want) in [
-            ("segoeui.ttf", FontChoice::Name { file: "segoeui.ttf".into(), face: 0 }),
-            ("  georgia.ttf  ", FontChoice::Name { file: "georgia.ttf".into(), face: 0 }),
-            ("", FontChoice::BuiltIn),
-            ("   ", FontChoice::BuiltIn),
-            (
-                "C:\\Windows\\Fonts\\constan.ttf",
-                FontChoice::Path { path: "C:\\Windows\\Fonts\\constan.ttf".into(), face: 0 },
-            ),
-            ("/usr/share/fonts/x.ttf", FontChoice::Path { path: "/usr/share/fonts/x.ttf".into(), face: 0 }),
-        ] {
-            let (c, w) = in_section(&format!("Font={text}\n"));
-            assert_eq!(c.font_choice(), want, "{text:?}");
-            assert!(w.is_empty(), "{text:?}: {w:?}");
-        }
-    }
+    fn existing_font_paths_are_ignored_and_preserved_when_settings_change() {
+        let ini = "[Overlay]\r\nFont=C:\\Fonts\\old.ttc:2\r\nTheme=classic\r\n";
+        let (cfg, warnings) = parse(ini);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(cfg.theme.name, "classic");
+        assert_eq!(cfg.font_size, DEFAULT_FONT_SIZE);
 
-    #[test]
-    fn a_trailing_colon_number_is_a_ttc_face_index() {
-        assert_eq!(
-            FontChoice::parse("cambria.ttc:0"),
-            FontChoice::Name { file: "cambria.ttc".into(), face: 0 }
-        );
-        assert_eq!(
-            FontChoice::parse("cambria.ttc:1"),
-            FontChoice::Name { file: "cambria.ttc".into(), face: 1 }
-        );
-        assert_eq!(FontChoice::parse("cambria.ttc:1").face(), 1);
-        // A drive letter is not a face index, and neither is a non-numeric
-        // suffix: both stay part of the name.
-        assert_eq!(
-            FontChoice::parse("C:\\Windows\\Fonts\\cambria.ttc"),
-            FontChoice::Path { path: "C:\\Windows\\Fonts\\cambria.ttc".into(), face: 0 }
-        );
-        assert_eq!(
-            FontChoice::parse("C:\\Windows\\Fonts\\cambria.ttc:2"),
-            FontChoice::Path { path: "C:\\Windows\\Fonts\\cambria.ttc".into(), face: 2 }
-        );
-        assert_eq!(
-            FontChoice::parse("weird:name.ttf"),
-            FontChoice::Name { file: "weird:name.ttf".into(), face: 0 }
-        );
-        assert_eq!(
-            FontChoice::parse("huge.ttc:99999999999999999999"),
-            FontChoice::Name { file: "huge.ttc:99999999999999999999".into(), face: 0 }
-        );
-        assert_eq!(FontChoice::parse(":3"), FontChoice::Name { file: ":3".into(), face: 0 });
-        assert_eq!(FontChoice::BuiltIn.face(), 0);
+        let saved = crate::rewrite::rewrite(ini, INI_SECTION, &[("Theme", "steel".into())]);
+        assert_eq!(saved, ini.replace("classic", "steel"));
     }
 
     #[test]
@@ -750,7 +590,7 @@ mod tests {
         assert_eq!(s.ini, "DesertTooling.ini");
         assert_eq!(s.ini_section, "Overlay");
         assert_eq!(s.module, None, "one .asi: there is no module to be missing");
-        assert!(s.field("Font").is_none(), "Font is free text; no Kind can express it");
+        assert!(s.field("Font").is_none(), "Desert UI uses embedded fonts");
     }
 
     /// Every field of this section is on one of the menu's shared tabs, which is

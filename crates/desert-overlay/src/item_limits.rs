@@ -1,5 +1,4 @@
-//! Per-item bag limits. Both frontends use the same picker, draft and explicit
-//! save action. The preview owns its sample rules and never touches the store.
+//! Per-item bag limits. The offline preview keeps its sample rules in memory.
 use desert_core::{limit_items::ITEMS, limits};
 use desert_ui::{
     Face::{Body, Small},
@@ -335,96 +334,6 @@ impl Panel {
             self.save(true, preview);
         } else if ui.button(Rect(585., 442., 132., 43.), "Apply", true) || ui.input.enter {
             self.save(false, preview);
-        }
-    }
-
-    #[cfg(all(windows, feature = "legacy-imgui"))]
-    pub(crate) fn draw_imgui(&mut self, ui: &imgui::Ui) {
-        let view = self.snapshot(false);
-        ui.text_wrapped(SCOPE);
-        ui.text_wrapped(HELP);
-        ui.set_next_item_width(ui.content_region_avail()[0] * 0.56);
-        if ui.input_text("##Search", &mut self.query).hint(SEARCH).build() {
-            self.page = 0;
-        }
-        ui.same_line();
-        if ui.checkbox("Saved limits only", &mut self.saved_only) {
-            self.page = 0;
-        }
-        let items = self.matches(&view);
-        let mut step = 0;
-        if items.len() > PER_PAGE {
-            if ui.button("Previous") {
-                step = -1;
-            }
-            ui.same_line();
-            if ui.button("Next") {
-                step = 1;
-            }
-            ui.same_line();
-        }
-        ui.text_disabled(self.range(items.len(), step));
-        if view.counts.is_none() {
-            ui.text_disabled("Bag counts unavailable");
-        }
-        let mut open = false;
-        for item in items.iter().skip(self.page * PER_PAGE).take(PER_PAGE) {
-            let _id = ui.push_id_usize(item.key as usize);
-            ui.separator();
-            ui.text_wrapped(item.name);
-            if ui.button(if view.rules.contains_key(&item.key) { "Edit" } else { "Set limit" }) {
-                self.edit(item, &view);
-                open = true;
-            }
-            ui.same_line();
-            ui.text(format!("In bag  {}      Limit  {}", view.bag(item.key), view.cap(item.key)));
-        }
-        if open {
-            ui.open_popup("Bag limit");
-        }
-        let Some(_popup) = ui.modal_popup_config("Bag limit").always_auto_resize(true).begin_popup()
-        else {
-            return;
-        };
-        let Some(draft) = &mut self.draft else {
-            ui.close_current_popup();
-            return;
-        };
-        let key = draft.item.key;
-        ui.text(format!("{}    #{key}", draft.item.name));
-        ui.text(format!("In bag  {}      Limit  {}", view.bag(key), view.cap(key)));
-        if draft.select_all {
-            ui.set_keyboard_focus_here();
-            draft.select_all = false;
-        }
-        let enter = ui
-            .input_text("Bag limit", &mut draft.text)
-            .chars_decimal(true)
-            .auto_select_all(true)
-            .enter_returns_true(true)
-            .build();
-        if ui.is_item_edited() {
-            draft.error = None;
-        }
-        ui.text_disabled(HELP);
-        if let Some(message) = draft.message() {
-            ui.text_wrapped(message);
-        } else {
-            ui.text(draft.effect(&view));
-            ui.text_disabled("Limits are saved in DesertTooling.limits.");
-        }
-        let cancel = ui.button("Cancel");
-        ui.same_line();
-        let remove = view.rules.contains_key(&key) && ui.button("Remove limit");
-        ui.same_line();
-        let apply = ui.button("Apply");
-        if cancel || ui.is_key_pressed(imgui::Key::Escape) {
-            self.draft = None;
-        } else if remove || apply || enter {
-            self.save(remove, false);
-        }
-        if self.draft.is_none() {
-            ui.close_current_popup();
         }
     }
 }

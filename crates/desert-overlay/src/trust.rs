@@ -1,5 +1,4 @@
-//! Session-only Trust controls. Both frontends keep a single draft bound
-//! to the actor and the score that the player actually saw.
+//! Session-only Trust controls. Bind each draft to the actor and score the player saw.
 use desert_core::trust::{self, Row, Score, View, DEFAULT_RADIUS, MAX_RADIUS};
 use desert_ui::{
     Face::{Body, Small},
@@ -231,54 +230,6 @@ impl Panel {
             }
         }
         ui.clip = clip;
-    }
-
-    #[cfg(all(windows, feature = "legacy-imgui"))]
-    pub(crate) fn draw_imgui(&mut self, ui: &imgui::Ui) {
-        let mut radius = i32::from(self.radius);
-        ui.set_next_item_width(ui.content_region_avail()[0] * 0.55);
-        if ui.slider_config("Radius", 1, i32::from(MAX_RADIUS)).display_format("%d m").build(&mut radius) {
-            self.set_radius(radius.clamp(1, MAX_RADIUS.into()) as u8);
-        }
-        let view = self.snapshot(false);
-        let count = view.rows.len();
-        ui.same_line();
-        ui.text_disabled(self.range(count));
-        ui.text_wrapped(&view.message);
-        if count > PER_PAGE {
-            if ui.button("Previous") {
-                self.change_page(-1, count);
-            }
-            ui.same_line();
-            if ui.button("Next") {
-                self.change_page(1, count);
-            }
-        }
-        for (i, &row) in view.rows.iter().enumerate().skip(self.page * PER_PAGE).take(PER_PAGE) {
-            let _id = ui.push_id_usize(row.id as usize);
-            ui.separator();
-            ui.text_wrapped(format!("{}    {:.1} m    #{:08X}", row.name, row.distance, row.eid));
-            let Some(score) = row.score else {
-                ui.text_disabled("Trust unavailable");
-                continue;
-            };
-            ui.text(format!("{}    ({} to {})", current(score), score.min, score.max));
-            let mut value = self.proposed(row.id, score);
-            let _ro = ui.begin_disabled(!view.editable);
-            ui.set_next_item_width(ui.content_region_avail()[0] * 0.52);
-            if ui.slider("##Trust", score.min, score.max, &mut value) {
-                self.stage(i, row, score, value);
-            }
-            let _disabled = ui.begin_disabled(!score.allows(value));
-            ui.same_line();
-            if ui.button("Reset") {
-                self.draft = None;
-            }
-            ui.same_line();
-            if ui.button("Apply") {
-                self.apply(row, false);
-            }
-        }
     }
 }
 

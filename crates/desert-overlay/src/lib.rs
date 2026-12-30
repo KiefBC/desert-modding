@@ -1,6 +1,6 @@
 //! Desert Overlay - the in-game settings menu of Desert Tooling.
 //!
-//! It draws a Dear ImGui window inside the game's own DirectX 12 frame (via
+//! It draws Desert UI inside the game's own DirectX 12 frame (via
 //! the `hudhook` crate) and uses it to edit `DesertTooling.ini` while the game
 //! runs. Each subsystem re-reads its own section of that file about once a
 //! second, so a checkbox ticked here takes effect in a second or so without a
@@ -13,7 +13,7 @@
 //! Each subsystem declares its settings as a
 //! [`desert_core::schema::Section`] in its own `config.rs`, and `desert-tooling`
 //! hands all of them to [`start`] at startup: [`dynmodel`] holds one model per
-//! section, [`store`] watches and writes the one file, and [`ui`] draws
+//! section, [`store`] watches and writes the one file, and [`menu`] draws
 //! whatever the sections describe - one tab per section, plus the two shared
 //! tabs (`Settings`, `Debug`) that collect whichever fields a section marked for
 //! them ([`desert_core::schema::Tab`]). A new subsystem appears in the menu by
@@ -48,35 +48,23 @@ pub use desert_core::hotkey;
 /// declared here.
 pub const LOG_TAG: &str = "overlay";
 
-// The pure half: the overlay's own settings, the schema-driven model, the
-// comment-preserving rewrite, the file store and the embedded logo bytes. All
-// of it links and unit-tests natively on Linux, which is where every rule
-// about what the overlay writes is actually verified.
+// Menu layout, settings and editing are shared with the Linux preview.
 pub mod config;
 pub mod dynmodel;
 mod item_limits;
-pub mod logo;
 pub mod menu;
 pub mod rewrite;
 pub mod store;
 pub mod theme;
-pub mod themes;
 mod trust;
 
-// The Windows half: the hudhook render loop, the tracing bridge and the two
-// user32 hooks that keep the game from pinning the mouse pointer while the
-// menu is open. hudhook and imgui do not build for x86_64-unknown-linux-gnu
-// (imgui-sys compiles the Dear ImGui C++ sources for the target), so all three
-// stay behind the cfg.
+// Only the Windows host installs DX12 and cursor hooks.
 #[cfg(windows)]
 pub mod cursor;
 #[cfg(windows)]
+mod native;
+#[cfg(windows)]
 pub mod trace;
-#[cfg(all(windows, feature = "legacy-imgui"))]
-pub mod ui;
-#[cfg(all(windows, not(feature = "legacy-imgui")))]
-#[path = "native.rs"]
-pub mod ui;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -100,23 +88,22 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// creates itself, so it does not need the game's swapchain to exist yet.
 #[cfg(windows)]
 pub fn start(hmodule: *mut core::ffi::c_void, sections: Vec<desert_core::schema::Section>) {
-    use hudhook::hooks::dx12::ImguiDx12Hooks;
+    use hudhook::hooks::dx12::Dx12Hooks;
     use hudhook::Hudhook;
 
-    use crate::ui::Overlay;
+    use crate::native::Overlay;
 
     let ini_path = log::exe_dir().join(config::INI_NAME);
     let cfg = load_config(&ini_path);
     crate::log!(
         "[ini] Enabled={} Debug={} KeyMenu=0x{:02X} ShowOnStart={} Scale={} FontSize={} \
-         Font={} HdrBrightness={} ColorSpace={} Theme={}",
+         HdrBrightness={} ColorSpace={} Theme={}",
         cfg.enabled as u8,
         cfg.debug as u8,
         cfg.key_menu,
         cfg.show_on_start as u8,
         cfg.scale,
         cfg.font_size,
-        cfg.font,
         cfg.hdr_brightness,
         cfg.color_space.as_str(),
         cfg.theme.name
@@ -133,9 +120,6 @@ pub fn start(hmodule: *mut core::ffi::c_void, sections: Vec<desert_core::schema:
     }
 
     let debug = cfg.debug;
-    #[cfg(feature = "legacy-imgui")]
-    let overlay = Overlay::new(cfg, sections);
-    #[cfg(not(feature = "legacy-imgui"))]
     let overlay = match Overlay::new(cfg, sections) {
         Ok(overlay) => overlay,
         Err(reason) => {
@@ -147,7 +131,7 @@ pub fn start(hmodule: *mut core::ffi::c_void, sections: Vec<desert_core::schema:
     let hmodule = hudhook::windows::Win32::Foundation::HINSTANCE(hmodule);
 
     let t0 = std::time::Instant::now();
-    match Hudhook::builder().with::<ImguiDx12Hooks>(overlay).with_hmodule(hmodule).build().apply() {
+    match Hudhook::builder().with::<Dx12Hooks>(overlay).with_hmodule(hmodule).build().apply() {
         Ok(()) => {
             crate::log!(
                 "[hudhook] DX12 hooks applied in {:.0} ms; press the menu key in game",

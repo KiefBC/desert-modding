@@ -31,9 +31,7 @@
 //! The menu's own arithmetic lives here too, at the bottom: which of a
 //! section's fields belong on which tab, whether a section gets a tab of its
 //! own, whether its `Enabled` is off, and what the footer says about the file.
-//! None of it draws anything, which is the point - [`crate::ui`] is
-//! `#[cfg(windows)]` and cannot run on Linux, so every rule about what the menu
-//! shows is decided by a plain function that is unit-tested natively.
+//! The Windows overlay and Linux preview both draw these models via [`crate::menu`].
 
 use std::path::Path;
 use std::time::Instant;
@@ -210,8 +208,7 @@ impl SectionEntry {
         &self.store.model.section.title
     }
 
-    /// The `[Section]` header this entry owns in the ini. Also the imgui id
-    /// that keeps two sections' identically named widgets apart.
+    /// The `[Section]` header this entry owns in the ini.
     pub fn ini_section(&self) -> &str {
         &self.store.model.section.ini_section
     }
@@ -319,18 +316,6 @@ pub fn option_index(options: &[String], text: &str) -> usize {
 pub fn key_index(text: &str) -> usize {
     let t = text.trim();
     ini::key_names().iter().position(|n| n.eq_ignore_ascii_case(t)).unwrap_or(0)
-}
-
-/// An `i64` from the schema as the `i32` imgui's integer widgets take.
-/// Saturating rather than wrapping: a bound that does not fit becomes the
-/// widest bound that does, and the value is still checked against the schema's
-/// own range by [`Kind::normalize`] before it is written.
-pub fn i32_of(v: i64) -> i32 {
-    match i32::try_from(v) {
-        Ok(n) => n,
-        Err(_) if v < 0 => i32::MIN,
-        Err(_) => i32::MAX,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -765,13 +750,6 @@ mod tests {
         assert_eq!(as_float(&Kind::Float { default: 2.0, min: 0.0, max: 3.0, format: None }, ""), 2.0);
         assert_eq!(option_index(&[], "x"), 0);
         assert_eq!(key_index("not a key"), 0);
-    }
-
-    #[test]
-    fn i32_of_saturates_instead_of_wrapping() {
-        assert_eq!(i32_of(42), 42);
-        assert_eq!(i32_of(i64::MAX), i32::MAX);
-        assert_eq!(i32_of(i64::MIN), i32::MIN);
     }
 
     // -----------------------------------------------------------------------

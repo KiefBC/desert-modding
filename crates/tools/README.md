@@ -56,7 +56,6 @@ running one. Change its inputs or rules to correct the output.
 | `just gen-dropsets` | `dropset_table.rs` for dispatch rewards and exclusive pouch and breakable rows |
 | `just gen-quest-items` | `quest_items.rs` and Harvest's `looter/ground_items.rs`. Use `--check` to compare without writing. |
 | `"$tools/gen-trust" --check` | Compare the Nearby NPCs roster with the tables in `CD_TABLES` (default `analysis/tables`). |
-| `just logo` | Overlay `logo.rgba` from `assets/logo.svg`. The rasterizer supports the logo's pixel-art paths. |
 
 The Rust tables live in `crates/desert-core/src/` except for `ground_items.rs`
 and `trust/names.rs` under `crates/desert-harvest/src/looter/`.
@@ -118,7 +117,7 @@ function count and substitutes stubs for oversized functions.
   entry and matching Steam build references.
 - `just dist` builds the plugin, verifies the zip and writes `SHA256SUMS`.
   `just verify-dist` runs `dist --verify` to check an existing zip and its
-  checksum without replacing either file. It checks the five root entries,
+  checksum without replacing either file. It checks all nine root entries,
   their order, headers, modes and timestamps, then compares each decompressed
   file with the built DLL or its source. If you set `DIST_EPOCH` when
   packaging, use the same value when verifying.

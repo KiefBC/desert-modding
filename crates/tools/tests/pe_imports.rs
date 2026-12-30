@@ -43,7 +43,7 @@ fn the_shipped_plugin_imports_system_dlls_only() {
     // The regression this whole check exists for.
     assert!(
         !imports.iter().any(|n| n.contains("libstdc++")),
-        "libstdc++ is back in the import table; see the [env] block in .cargo/config.toml"
+        "unexpected C++ runtime in the plugin import table"
     );
     assert!(imports.iter().any(|n| n == "kernel32"));
 }

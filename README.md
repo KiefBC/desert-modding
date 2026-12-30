@@ -44,7 +44,8 @@ Otherwise the rates multiply together.
 
 ![Desert UI’s Harvest page with auto-loot presets, gathering toggles and the ground item yield slider](assets/desert-ui-harvest.png)
 
-*Preview of the new Desert UI. The current release uses the [ImGui menu](assets/readme_image.webp).*
+*Desert UI is the in-game menu starting with 0.21.0. The 0.20.0 download
+has the previous menu.*
 
 ## Build and test
 
@@ -63,9 +64,8 @@ the plugin into `bin64`. Set `CD_BIN64` to change the destination.
 - [Build and test](docs/src/dev/build-and-test.md) covers Windows pickup and Trust replay,
   checks against the installed game and packaging.
 - [Workspace](docs/src/dev/workspace.md) maps the crates and explains the runtime rules.
-- [Overlay](docs/src/dev/overlay.md) covers the experimental Rust menu.
+- [Overlay](docs/src/dev/overlay.md) covers Desert UI and its DX12 renderer.
   Run `just preview` on X11 or `just preview target/harvest.png` without a display.
-  `just desert-ui` builds it separately.
 - [Versioning and releases](VERSIONING.md) lists the crate versions and release steps.
 
 [MIT license](LICENSE)

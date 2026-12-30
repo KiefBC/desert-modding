@@ -1,6 +1,6 @@
 [package]
 name = "desert-tooling"
-version = "0.20.0"
+version = "0.21.0"
 description = "Desert Tooling - Crimson Desert auto-loot, gathering yields and in-game menu (ASI plugin)"
 edition.workspace = true
 license.workspace = true
@@ -13,15 +13,11 @@ name = "desert_tooling"
 # The shipped cdylib, installed as DesertTooling.asi.
 crate-type = ["cdylib"]
 
-[features]
-default = ["legacy-imgui"]
-legacy-imgui = ["desert-overlay/legacy-imgui"]
-
 [dependencies]
 desert-core.workspace = true
 desert-dispatch = { path = "../desert-dispatch" }
 desert-harvest = { path = "../desert-harvest" }
-desert-overlay = { path = "../desert-overlay", default-features = false }
+desert-overlay = { path = "../desert-overlay" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

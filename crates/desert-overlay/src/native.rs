@@ -84,7 +84,7 @@ impl DesertRenderLoop for Overlay {
         hudhook::output::set_paper_white_nits(self.cfg.hdr_brightness);
         hudhook::output::set_color_space_override(Self::color_space_override(self.cfg.color_space));
         let [w, h] = self.atlas.size();
-        engine.load_texture(self.atlas.pixels(), w, h)?;
+        engine.load_atlas(self.atlas.pixels(), w, h)?;
         crate::log!("[menu] Desert UI DX12 atlas ready, scale {:.2}", self.scale);
         Ok(())
     }
@@ -193,6 +193,42 @@ impl DesertRenderLoop for Overlay {
             MessageFilter::InputAll
         } else {
             MessageFilter::empty()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hudhook::windows::Win32::Foundation::E_FAIL;
+
+    #[derive(Default)]
+    struct TestDevice {
+        reject_upload: bool,
+        uploads: usize,
+    }
+
+    impl RenderContext for TestDevice {
+        fn load_atlas(&mut self, data: &[u8], width: u32, height: u32) -> WinResult<()> {
+            self.uploads += 1;
+            assert_eq!(data.len(), width as usize * height as usize * 4);
+            assert!(data.iter().any(|&byte| byte != 0));
+            if self.reject_upload {
+                return Err(E_FAIL.into());
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn desert_ui_initializes_each_device_with_its_embedded_atlas() {
+        let mut overlay = Overlay::new(Config::default(), Vec::new()).unwrap();
+        let mut unavailable = TestDevice { reject_upload: true, ..TestDevice::default() };
+        assert_eq!(overlay.initialize(&mut unavailable).unwrap_err().code(), E_FAIL);
+        for _ in 0..2 {
+            let mut device = TestDevice::default();
+            overlay.initialize(&mut device).unwrap();
+            assert_eq!(device.uploads, 1);
         }
     }
 }

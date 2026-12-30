@@ -1,7 +1,7 @@
 # Workspace and rules
 
 Only `DesertTooling.asi` ships. The root Cargo workspace builds the Windows
-plugin, shared libraries, a diagnostic DLL and the experimental menu.
+plugin, shared libraries, a diagnostic DLL and the Linux menu preview.
 
 | Under `crates/` | Responsibility |
 | --- | --- |
@@ -10,7 +10,7 @@ plugin, shared libraries, a diagnostic DLL and the experimental menu.
 | `desert-harvest` | [Pickups](looter.md), [gathering yields and catches](gatherer.md) on one worker |
 | `desert-dispatch` | [Missions, rewards and shared drop tables](dispatch.md) |
 | `desert-overlay` | [Menu](overlay.md), input and settings persistence |
-| `desert-ui`, `desert-render`, `desert-preview` | Experimental controls, drawing and Linux preview |
+| `desert-ui`, `desert-render`, `desert-preview` | Desert UI controls, drawing and Linux preview |
 | `desert-pazdump` | Developer diagnostic with its own DLL entry point. Keep it out of releases. |
 | `tools` | Separate Linux Cargo workspace for [offline tools](../repo/tools/index.md) |
 
@@ -33,7 +33,7 @@ plugin, shared libraries, a diagnostic DLL and the experimental menu.
 ## Adding a setting
 
 Update the owning crate's parser, defaults and schema together. The schema
-drives both menus and the startup INI. Update the commented release template
+drives Desert UI and the startup INI. Update the commented release template
 in `crates/desert-tooling/DesertTooling.ini` and run `just test-native`.
 The tests check that every schema key is present and each parser reads
 its own defaults without warnings.

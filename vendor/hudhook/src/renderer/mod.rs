@@ -1,16 +1,9 @@
 //! The [`hudhook`](crate) overlay rendering engine.
 mod backend;
-#[cfg(feature = "imgui")]
-mod input;
-#[cfg(feature = "imgui")]
-mod keys;
 pub(crate) mod msg_filter;
 mod pipeline;
 
-#[cfg(feature = "imgui")]
-use imgui::{Context, DrawData};
-#[cfg(not(feature = "imgui"))]
-use desert_render::Frame as DrawData;
+use desert_render::Frame;
 use windows::core::Result;
 
 use crate::RenderContext;
@@ -18,20 +11,11 @@ use crate::RenderContext;
 pub(crate) trait RenderEngine: RenderContext {
     type RenderTarget;
 
-    fn render(&mut self, draw_data: &DrawData, render_target: Self::RenderTarget) -> Result<()>;
-    #[cfg(feature = "imgui")]
-    fn setup_fonts(&mut self, ctx: &mut Context) -> Result<()>;
+    fn render(&mut self, frame: &Frame, render_target: Self::RenderTarget) -> Result<()>;
 
     fn wait_idle(&mut self) -> Result<()> {
         Ok(())
     }
 }
-#[cfg(feature = "dx11")]
-pub(crate) use backend::dx11::D3D11RenderEngine;
-#[cfg(feature = "dx12")]
 pub(crate) use backend::dx12::D3D12RenderEngine;
-#[cfg(feature = "dx9")]
-pub(crate) use backend::dx9::D3D9RenderEngine;
-#[cfg(feature = "opengl3")]
-pub(crate) use backend::opengl3::OpenGl3RenderEngine;
 pub(crate) use pipeline::Pipeline;

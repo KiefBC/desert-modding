@@ -31,8 +31,8 @@ and leaves the INI alone. The running-game check depends on `tasklist.exe`.
 
 GitHub CI runs the native tests and host tools, compiles the Windows tests,
 checks DLL imports and verifies the release zip on Linux. A Windows runner
-executes the library tests for `desert-core`, `desert-dispatch` and
-`desert-harvest`, the isolated pickup and Trust replay, and the Desert UI
+executes the library tests for `desert-core`, `desert-dispatch`,
+`desert-harvest` and `desert-overlay`, the isolated pickup and Trust replay, and the Desert UI
 DX12 WARP readback test. These Windows checks also run before publishing
 a release. Checks that need game files or a loaded save run locally.
 
@@ -80,4 +80,4 @@ These checks leave the generated files untouched. A new game build needs
 - `just dist` builds and verifies the [release archive](../repo/VERSIONING.md)
   in `dist/`. Use `just verify-dist` to repeat the check without rebuilding
   the plugin or replacing the archive. See [Overlay](overlay.md) for the
-  separate experimental build.
+  offline preview and DX12 checks.
