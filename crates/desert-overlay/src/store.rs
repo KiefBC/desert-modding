@@ -128,9 +128,17 @@ impl<M: IniModel> Store<M> {
     /// missing file is not an error: the model stays at the plugin's defaults
     /// and the file is created on the first edit.
     pub fn new(dir: &Path, model: M, now: Instant) -> Self {
+        let mut s = Self::in_memory(model, now);
+        s.path = dir.join(&s.name);
+        s.accept(&desert_core::ini::read_stable(&s.path));
+        s
+    }
+
+    /// A detached store for the preview. No filesystem path is assigned.
+    pub fn in_memory(model: M, now: Instant) -> Self {
         let name = model.file_name().to_string();
-        let mut s = Store {
-            path: dir.join(&name),
+        Store {
+            path: PathBuf::new(),
             name,
             baseline: Self::values(&model),
             model,
@@ -140,9 +148,7 @@ impl<M: IniModel> Store<M> {
             last_flush: now,
             last_poll: now,
             status: None,
-        };
-        s.accept(&desert_core::ini::read_stable(&s.path));
-        s
+        }
     }
 
     fn values(model: &M) -> std::collections::HashMap<String, String> {
@@ -178,7 +184,7 @@ impl<M: IniModel> Store<M> {
 
     /// Reuse the same file observation for adjacent sections in this frame.
     pub fn poll_shared(&mut self, now: Instant, file: &mut FilePoll) -> bool {
-        if now.duration_since(self.last_poll) < POLL_INTERVAL {
+        if self.path.as_os_str().is_empty() || now.duration_since(self.last_poll) < POLL_INTERVAL {
             return false;
         }
         self.last_poll = now;
@@ -235,7 +241,7 @@ impl<M: IniModel> Store<M> {
     /// `is_any_item_active`), which is what makes the end of a slider drag
     /// land immediately instead of up to [`FLUSH_INTERVAL`] later.
     pub fn flush(&mut self, now: Instant, released: bool) -> Option<Flushed> {
-        if !self.dirty {
+        if self.path.as_os_str().is_empty() || !self.dirty {
             return None;
         }
         // Normally: write when the widget is let go, or every FLUSH_INTERVAL

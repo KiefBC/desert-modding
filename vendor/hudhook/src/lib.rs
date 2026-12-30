@@ -117,8 +117,41 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
+#[cfg(feature = "imgui")]
 pub use imgui;
+#[cfg(feature = "imgui")]
 use imgui::{Context, Io, TextureId, Ui};
+
+#[cfg(not(feature = "imgui"))]
+/// A descriptor index owned by the current DX12 pipeline.
+#[derive(Clone, Copy)]
+pub struct TextureId(usize);
+#[cfg(not(feature = "imgui"))]
+impl From<usize> for TextureId {
+    fn from(index: usize) -> Self { Self(index) }
+}
+#[cfg(not(feature = "imgui"))]
+impl TextureId {
+    fn id(self) -> usize { self.0 }
+}
+
+/// A single-atlas renderer. The hooks and window subclass are shared with
+/// the legacy frontend. No ImGui context or C++ code is used in this build.
+#[cfg(not(feature = "imgui"))]
+pub trait DesertRenderLoop {
+    /// Recreate device resources before installing the window subclass.
+    fn initialize(&mut self, engine: &mut dyn RenderContext) -> windows::core::Result<()>;
+    /// Process queued window messages on the present thread.
+    fn message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM);
+    /// An empty frame skips GPU work.
+    fn render(&mut self, hwnd: HWND, size: [f32; 2]) -> &desert_render::Frame;
+    /// Select which messages to hold back from the application.
+    fn message_filter(&self) -> MessageFilter;
+}
+
+// Preserve the existing hook builder bounds in both builds.
+#[cfg(not(feature = "imgui"))]
+use DesertRenderLoop as ImguiRenderLoop;
 use once_cell::sync::OnceCell;
 pub use tracing;
 use tracing::{error, trace, warn};
@@ -267,6 +300,7 @@ unsafe fn perform_eject() {
 }
 
 /// Implement your `imgui` rendering logic via this trait.
+#[cfg(feature = "imgui")]
 pub trait ImguiRenderLoop {
     /// Called once at the first occurrence of the hook. Implement this to
     /// initialize your data.

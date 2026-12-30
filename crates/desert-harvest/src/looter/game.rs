@@ -2,7 +2,8 @@
 //! read-only survey. Nothing here touches game state.
 
 mod pickup;
-pub use pickup::{nearest_gather, GatherTarget, NoTarget};
+pub(crate) use pickup::nearest_gather;
+pub use pickup::{GatherTarget, NoTarget};
 
 use desert_core::creature;
 
@@ -260,7 +261,7 @@ pub fn resolve(m: &crate::module::ScanImage) -> Anchors {
     a
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct World {
     /// On stripped builds re-resolve the parent before reading its manager field.
     pub client_slot: Option<usize>,

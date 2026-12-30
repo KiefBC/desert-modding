@@ -1,7 +1,8 @@
-//! Read the game's local, single-row pickup transaction on its own thread.
-//! Nothing here touches the bag, the scene actor, or the later HUD notice.
+//! Read the loose stack before sending. Only the game's disposable,
+//! single-row transaction copy may receive a yield bonus.
 use std::sync::atomic::{AtomicU32, Ordering};
-use crate::looter::{game, native, payload, tables};
+use super::Stack;
+use crate::looter::{game, item_limits, native, payload, tables};
 use crate::{hook, module::ScanImage, safe, trampoline};
 
 static RATE: AtomicU32 = AtomicU32::new(1);
@@ -11,12 +12,25 @@ pub(crate) fn publish(cfg: &crate::config::Config) {
     RATE.store(super::multiplier(cfg), Ordering::Relaxed);
 }
 
-fn fresh_item(instance: usize) -> Option<(u16, u32)> {
+fn header(instance: usize) -> Option<(u64, u16, u32)> {
     let mut header = [0u8; 24];
-    if !safe::read_into(instance, &mut header) || header.get(..8)? != u64::MAX.to_le_bytes() {
-        return None;
-    }
-    payload::notice_fields(header.get(8..)?)
+    if !instance.is_multiple_of(8) || !safe::read_into(instance, &mut header) { return None; }
+    let uid = u64::from_le_bytes(header.get(..8)?.try_into().ok()?);
+    let (index, count) = payload::instance_fields(header.get(8..)?)?;
+    Some((uid, index, count))
+}
+
+/// A type-7 actor's gimmick component owns the actual item until pickup.
+/// Its UID can be -1 (fresh) or assigned (including a player's discard).
+pub(crate) fn stack(actor: usize) -> Option<Stack> {
+    if desert_core::creature::type_byte(actor)? != 7 { return None; }
+    let sub = safe::read_ptr(actor + 0x68)?;
+    let component = safe::read_ptr(sub + 0x30)?;
+    if safe::read_ptr(component + 8)? != actor { return None; }
+    let instance = safe::read_ptr(component + 0xc0)?;
+    let (uid, index, count) = header(instance)?;
+    let key = tables::item_key(index).filter(|&k| k != 0)?;
+    Some(Stack { key, index, uid, count })
 }
 
 /// # Safety
@@ -24,7 +38,7 @@ fn fresh_item(instance: usize) -> Option<(u16, u32)> {
 /// exclusively for this call. Tests supply owned buffers of the same shape.
 unsafe fn apply(frame: usize, rate: u32, key_for: impl FnOnce(u16) -> Option<u32>) -> Option<(u32, u32, u32)> {
     // The alternate path returns the original to its caller without granting.
-    if rate <= 1 || safe::read::<u8>(frame.checked_add(0x40)?)? == 0 { return None; }
+    if safe::read::<u8>(frame.checked_add(0x40)?)? == 0 { return None; }
     let row = frame.checked_add(0x140)?;
     if safe::read_ptr(frame.checked_add(0x130)?)? != row
         || safe::read::<u32>(frame.checked_add(0x138)?)? != 1
@@ -36,19 +50,24 @@ unsafe fn apply(frame: usize, rate: u32, key_for: impl FnOnce(u16) -> Option<u32
     let owner = safe::read_ptr(frame.checked_add(0x3c8)?)?;
     let original = safe::read_ptr(owner)?;
     let copy = safe::read_ptr(row.checked_add(0x30)?)?;
-    if copy.abs_diff(original) < 0xc8 || !copy.is_multiple_of(8) { return None; }
-    let (idx, before) = fresh_item(original)?;
-    if fresh_item(copy)? != (idx, before) { return None; }
-    let key = key_for(idx)?;
-    let after = super::scaled(key, before, rate)?;
-    // SAFETY: the callback owns this grant's separate copy for this call.
-    // Its 64-bit count matched the original and only this field is changed.
-    unsafe { safe::write(copy.checked_add(0x10)?, i64::from(after)) }.then_some((key, before, after))
+    if copy.abs_diff(original) < 0xc8 { return None; }
+    let (uid, index, count) = header(original)?;
+    if header(copy)? != (u64::MAX, index, count) { return None; }
+    let key = key_for(index)?;
+    let stack = Stack { key, index, uid, count };
+    let after = item_limits::ground_grant(frame, stack, |room| {
+        let desired = stack.grant(rate, room);
+        if desired == count { return count; }
+        // SAFETY: only this grant's separate deep copy, checked against
+        // the original above. Leave both the bag and world stack alone.
+        if unsafe { safe::write(copy + 0x10, i64::from(desired)) } { desired } else { count }
+    });
+    (after != count).then_some((key, count, after))
 }
 
 /// # Safety
 /// Only the pickup site's trampoline may supply this live frame pointer.
-unsafe extern "system" fn on_pickup(frame: usize) -> u32 {
+pub(crate) unsafe extern "system" fn on_pickup(frame: usize) -> u32 {
     let rate = RATE.load(Ordering::Relaxed);
     // SAFETY: the verified site runs after the copy and before inventory processing.
     if let Some((key, old, new)) = unsafe { apply(frame, rate, tables::item_key) } {
@@ -59,27 +78,33 @@ unsafe extern "system" fn on_pickup(frame: usize) -> u32 {
     0 // count_hook_stub writes r8d, which is dead at this site.
 }
 
-pub(crate) fn install(module: &ScanImage, anchors: &game::Anchors) {
+pub(crate) fn install(module: &ScanImage, anchors: &game::Anchors) -> bool {
     let hit = |name: &str| anchors.get(name)?.checked_sub(module.base);
     let Some(site) = native::ground_site(module.bytes(), hit) else {
         crate::log!("[ground] pickup layout unverified, leaving vanilla");
-        return;
+        return false;
     };
-    let Some(target) = module.base.checked_add(site) else { return };
+    let Some(target) = module.base.checked_add(site) else { return false };
     let mut replay = [0; native::GROUND_REPLAY.len()];
     if !safe::read_into(target, &mut replay) || replay != native::GROUND_REPLAY {
         crate::log!("[ground] pickup code changed, leaving vanilla");
-        return;
+        return false;
     }
-    let Some(resume) = target.checked_add(replay.len()) else { return };
+    let Some(resume) = target.checked_add(replay.len()) else { return false };
     let callback: hook::CountCallback = on_pickup;
     let stub = trampoline::count_hook_stub(callback as usize, resume, &replay, 5); // rbp
     // SAFETY: startup only. The adjacent call has returned, rsp is aligned,
     // no volatile register or flags are live, no branch enters the four
     // position-independent instructions, and the stub replays all four.
     match unsafe { hook::install_raw(target, replay.len(), &stub) } {
-        Ok(_) => crate::log!("[ground] pickup grant +0x{site:X} installed"),
-        Err(e) => crate::log!("[ground] hook refused: {e}"),
+        Ok(_) => {
+            crate::log!("[ground] pickup grant +0x{site:X} installed");
+            native::ground_stack_layout(module.bytes(), hit)
+        }
+        Err(e) => {
+            crate::log!("[ground] hook refused: {e}");
+            false
+        }
     }
 }
 

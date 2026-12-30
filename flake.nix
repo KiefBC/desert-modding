@@ -60,6 +60,11 @@
             pkgs.mdbook
           ];
 
+          # minifb has a small C scaler. Keep the cross compiler out of host builds.
+          CC_x86_64_unknown_linux_gnu = "cc";
+          AR_x86_64_unknown_linux_gnu = "ar";
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libx11 pkgs.libxcursor ];
+
           # Cargo uses this linker for the gnu target. Scoped to this shell, so
           # nothing is hardcoded to a machine-specific path.
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER =

@@ -13,11 +13,15 @@ name = "desert_tooling"
 # The shipped cdylib, installed as DesertTooling.asi.
 crate-type = ["cdylib"]
 
+[features]
+default = ["legacy-imgui"]
+legacy-imgui = ["desert-overlay/legacy-imgui"]
+
 [dependencies]
 desert-core.workspace = true
 desert-dispatch = { path = "../desert-dispatch" }
 desert-harvest = { path = "../desert-harvest" }
-desert-overlay = { path = "../desert-overlay" }
+desert-overlay = { path = "../desert-overlay", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

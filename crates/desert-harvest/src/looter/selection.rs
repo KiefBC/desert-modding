@@ -84,6 +84,7 @@ pub fn nearest(
     cfg: &Config,
     available: Available,
     skip: impl Fn(u32) -> bool,
+    mut accept: impl FnMut(&Nearby, &Action) -> bool,
     mut read: impl FnMut(&Nearby) -> Option<Detail>,
     mut report: impl FnMut(&Nearby, Rejection),
 ) -> Option<(Nearby, Action)> {
@@ -161,7 +162,7 @@ pub fn nearest(
             }
             _ => continue,
         };
-        return Some((*a, action));
+        if accept(a, &action) { return Some((*a, action)); }
     }
     None
 }
@@ -217,7 +218,7 @@ mod tests {
         let armed = actor(2, 1.05, plant_kind(true));
         let other = actor(3, 1.2, Kind::Unarmed);
         let pick = |nodes, blocked| {
-            let (a, action) = nearest(nodes, &cfg, ALL, |id| id == blocked,
+            let (a, action) = nearest(nodes, &cfg, ALL, |id| id == blocked, |_, _| true,
                 |_| Some(Detail::Node(plant())), |_, _| panic!()).unwrap();
             assert!(matches!(action, Action::Gather(_, Family::Foraging)));
             a.eid
@@ -236,7 +237,7 @@ mod tests {
             actor(5, 6.0, Kind::Gather), actor(6, -6.0, Kind::Gather),
         ];
         let mut reads = Vec::new();
-        let (winner, _) = nearest(candidates, &cfg, Available::default(), |_| false, |a| {
+        let (winner, _) = nearest(candidates, &cfg, Available::default(), |_| false, |_, _| true, |a| {
             reads.push(a.eid);
             Some(Detail::Node(plant()))
         }, |_, _| panic!()).unwrap();
@@ -249,7 +250,7 @@ mod tests {
         let cfg = Config { gather_foraging: false, ..Config::default() };
         let mut reasons = Vec::new();
         let result = nearest((1..=4).map(|id| actor(id, id as f32, Kind::Gather)),
-            &cfg, ALL, |_| false, |a| {
+            &cfg, ALL, |_| false, |_, _| true, |a| {
                 let mut node = plant();
                 match a.eid {
                     1 => node.key = Some(WELL_BUCKET_RECORD_KEY),
@@ -272,7 +273,7 @@ mod tests {
         nodes.extend([actor(3, 2.0, Kind::Item), actor(4, 3.0, Kind::Item), actor(5, 4.0, Kind::Item)]);
         for gear in [false, true] {
             let cfg = Config { gather_gear: gear, ..Config::default() };
-            let (target, action) = nearest(nodes.clone(), &cfg, ALL, |_| false, |a| {
+            let (target, action) = nearest(nodes.clone(), &cfg, ALL, |_| false, |_, _| true, |a| {
                 let name = match a.eid {
                     3 => "item_quest",
                     4 => "item_basic_ring",
@@ -294,7 +295,7 @@ mod tests {
             actor(3, 3.0, Kind::Body), actor(4, 4.0, Kind::Carcass),
         ];
         let mut reasons = Vec::new();
-        let (_, action) = nearest(nodes, &cfg, ALL, |_| false, |a| match a.eid {
+        let (_, action) = nearest(nodes, &cfg, ALL, |_| false, |_, _| true, |a| match a.eid {
             2 => Some(Detail::Body(Owner::Id(0))),
             3 => None,
             _ => panic!("unexpected owner read"),
@@ -304,7 +305,7 @@ mod tests {
             Rejection::Ineligible, Rejection::OwnedBody(Owner::Id(0)), Rejection::OwnedBody(Owner::Unreadable),
         ]);
         let cfg = Config { gather_friendly_bodies: true, ..cfg };
-        let (_, action) = nearest(vec![actor(1, 1.0, Kind::FriendlyBody)], &cfg, ALL, |_| false,
+        let (_, action) = nearest(vec![actor(1, 1.0, Kind::FriendlyBody)], &cfg, ALL, |_| false, |_, _| true,
             |_| Some(Detail::Body(Owner::Unowned)), |_, _| panic!()).unwrap();
         assert!(matches!(action, Action::Skin(Corpse::FriendlyBody)));
     }
@@ -314,7 +315,7 @@ mod tests {
         let cfg = Config { gather_fish: false, gather_bugs: false, ..Config::default() };
         let nodes = (1..=4).map(|id| actor(id, id as f32, Kind::Catchable));
         let mut reasons = Vec::new();
-        let (_, action) = nearest(nodes, &cfg, ALL, |_| false, |a| {
+        let (_, action) = nearest(nodes, &cfg, ALL, |_| false, |_, _| true, |a| {
             let class = match a.eid {
                 1 => Catchable::Unknown(0xfa),
                 2 => Catchable::Known(CatchClass::Bug),

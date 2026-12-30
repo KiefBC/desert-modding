@@ -14,7 +14,12 @@ name = "desert_overlay"
 # `start(hmodule, sections)`.
 crate-type = ["rlib"]
 
+[features]
+default = ["legacy-imgui"]
+legacy-imgui = ["dep:imgui", "hudhook/imgui"]
+
 [dependencies]
+desert-ui = { path = "../desert-ui" }
 desert-core.workspace = true
 
 # hudhook and imgui are declared here rather than in [workspace.dependencies]
@@ -30,5 +35,5 @@ desert-core.workspace = true
 # use of them in src/ is behind #[cfg(windows)].
 [target.'cfg(windows)'.dependencies]
 hudhook = { version = "0.9.2", default-features = false, features = ["dx12"] }
-imgui = "0.12"
+imgui = { version = "0.12", optional = true }
 windows-sys.workspace = true

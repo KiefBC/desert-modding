@@ -1,0 +1,16 @@
+[package]
+name = "desert-preview"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+desert-ui = { path = "../desert-ui" }
+desert-overlay = { path = "../desert-overlay", default-features = false }
+desert-harvest = { path = "../desert-harvest" }
+desert-dispatch = { path = "../desert-dispatch" }
+minifb = { version = "0.28", default-features = false, features = ["x11"] }
+png = "0.18"

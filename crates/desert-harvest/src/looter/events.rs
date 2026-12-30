@@ -31,6 +31,7 @@ pub use crate::looter::payload::{
     PICKUP_PAYLOAD_SIZE, SKIN_DESCRIPTOR, SKIN_ID_EXPECTED, SKIN_PAYLOAD_SIZE,
 };
 use crate::looter::payload::{catch_payload, decode_received, hex, pickup_payload, skin_payload, PickupMode, RecvReject};
+use super::payload::{TRUST_DESCRIPTOR, TRUST_PAYLOAD_SIZE};
 use crate::looter::recorder::record_action;
 /// Re-exported so `events::RECORD_CAP` keeps resolving; the constant itself
 /// moved to [`crate::looter::recorder`] when the cap policy did.
@@ -180,6 +181,7 @@ pub fn find_descriptor(m: &MainModule, api: &EventApi, name: &str) -> Result<Des
             PICKUP_DESCRIPTOR => (ids.pickup, PICKUP_PAYLOAD_SIZE),
             CATCH_DESCRIPTOR => (ids.catch, CATCH_PAYLOAD_SIZE),
             SKIN_DESCRIPTOR => (ids.skin, SKIN_PAYLOAD_SIZE),
+            TRUST_DESCRIPTOR => (ids.trust, TRUST_PAYLOAD_SIZE),
             _ => return Err(format!("no verified native builder for {name}")),
         };
         let id = id.ok_or_else(|| format!("missing or ambiguous builder for {name}"))?;
@@ -195,6 +197,9 @@ pub fn find_descriptor(m: &MainModule, api: &EventApi, name: &str) -> Result<Des
             return Err(format!("{name} id={id} unexpected payload={payload_size} dispatch={dispatch}"));
         }
         return Ok(Descriptor { id, ptr, payload_size, dispatch, name: name.to_owned() });
+    }
+    if name == TRUST_DESCRIPTOR {
+        return Err("Trust requires a verified native builder".into());
     }
     let mut seen = 0u32;
     for id in 1..=MAX_DESCRIPTOR_ID {
@@ -224,6 +229,7 @@ pub fn find_descriptor(m: &MainModule, api: &EventApi, name: &str) -> Result<Des
 pub struct PickupRequest {
     pub debug: bool,
     pub bag: actors::BagCheck,
+    pub(super) limit: Option<super::item_limits::Plan>,
     pub target_eid: u32,
     /// Stable gimmick key for yield learning across table reordering.
     pub record_key: Option<u32>,
@@ -829,6 +835,8 @@ pub unsafe extern "system" fn on_sweep(this: usize, item: usize, _r8: usize, _r9
         GAME_TID.store(tid, Ordering::Relaxed);
         crate::log!("[hook] first sweep callback on tid {tid}: this=0x{this:X} item=0x{item:X}");
     }
+    // SAFETY: this is the game thread that owns the event queue.
+    unsafe { super::trust::on_sweep(MODULE.get()) };
     if !PENDING_FLAG.load(Ordering::Acquire) {
         return;
     }
@@ -863,8 +871,10 @@ pub unsafe extern "system" fn on_sweep(this: usize, item: usize, _r8: usize, _r9
                 SENT.fetch_add(1, Ordering::Relaxed);
                 let _ = ack.try_send(Ack::Sent(sent));
                 arm_recv_dump();
+                // A trimmed grant is not evidence of the node's normal yield.
+                let learn = r.mode == PickupMode::Gather && !r.limit.as_ref().is_some_and(|p| p.limited());
                 *LAST_SENT.lock().unwrap_or_else(|e| e.into_inner()) = r.record_key
-                    .filter(|&key| key != 0 && r.mode == PickupMode::Gather)
+                    .filter(|&key| key != 0 && learn)
                     .map(|key| (key, sent));
                 let what = match r.mode {
                     PickupMode::Catch => "PushCharacterToInventory",
@@ -993,6 +1003,53 @@ unsafe fn send_pickup(
             }
         }
     }
+    let header = Header { player_eid: r.player_eid, route: r.route, flag: r.flag, debug: r.debug };
+    let bytes: &[u8] = match r.mode {
+        PickupMode::Catch => &catch_payload(desc.id, r.target_eid),
+        PickupMode::Skin => &skin_payload(desc.id, r.target_eid),
+        PickupMode::Gather | PickupMode::Item =>
+            &pickup_payload(desc.id, r.target_eid, r.mode).ok_or("invalid pickup mode")?,
+    };
+    let validate = || {
+        if !r.bag.current(player) {
+            return Err("inventory changed since selection".into());
+        }
+        if GENERATION.load(Ordering::Acquire) != generation { return Err("pickup cancelled".into()); }
+        // The grant can run on another thread before enqueue returns.
+        if let Some(plan) = &r.limit {
+            let ground = (r.mode == PickupMode::Item).then_some(target);
+            plan.arm(r.target_eid, r.bag.tab, ground)?;
+        } else if matches!(r.mode, PickupMode::Catch | PickupMode::Gather | PickupMode::Item) {
+            super::item_limits::disarm(r.target_eid);
+        }
+        Ok(())
+    };
+    // SAFETY: send_pickup runs only from the game-thread sweep.
+    let result = unsafe { enqueue_event(api, desc, header, bytes, validate) };
+    if result.is_err() && r.limit.as_ref().is_some_and(|p| p.limited()) {
+        super::item_limits::disarm(r.target_eid);
+    }
+    result
+}
+
+pub(super) struct Header {
+    pub player_eid: u32,
+    pub route: u32,
+    pub flag: u8,
+    pub debug: bool,
+}
+
+/// # Safety
+/// Only from the game-thread sweep, with the resolved API, a verified
+/// descriptor and its matching payload. Revalidate the target before allocation.
+pub(super) unsafe fn enqueue_event(
+    api: &EventApi, desc: &Descriptor, header: Header, bytes: &[u8],
+    validate: impl FnOnce() -> Result<(), String>,
+) -> Result<(usize, Instant), String> {
+    let size = bytes.len();
+    if usize::from(desc.payload_size) != size {
+        return Err("event payload size changed".into());
+    }
     let queue = safe::read_ptr(api.queue_slot).ok_or("queue global is null/unreadable")?;
     if !safe::readable(queue, 0x40) {
         return Err(format!("queue object 0x{queue:X} unreadable"));
@@ -1001,10 +1058,11 @@ unsafe fn send_pickup(
         return Err("descriptor object vanished".into());
     }
     // Always validate the route, even when the diagnostic trace is off.
-    match route_entry(queue, r.route)? {
-        Some(e) if r.debug => crate::log!("[event] route 0x{:X} -> entry 0x{e:X}", r.route),
-        None if r.route != 0 => crate::log!("[event] route 0x{:X} has a NULL entry: the game will reject this event", r.route),
-        None if r.debug => crate::log!("[event] route 0: enqueue skips the route lookup"),
+    match route_entry(queue, header.route)? {
+        Some(e) if header.debug => crate::log!("[event] route 0x{:X} -> entry 0x{e:X}", header.route),
+        None if header.route != 0 && desc.name == TRUST_DESCRIPTOR => return Err("Trust route unavailable".into()),
+        None if header.route != 0 => crate::log!("[event] route 0x{:X} has a NULL entry: the game will reject this event", header.route),
+        None if header.debug => crate::log!("[event] route 0: enqueue skips the route lookup"),
         _ => {}
     }
 
@@ -1021,17 +1079,14 @@ unsafe fn send_pickup(
     // `EnqueueFn` describes.
     let enqueue: EnqueueFn = unsafe { core::mem::transmute(api.enqueue) };
 
-    if !r.bag.current(player) {
-        return Err("inventory changed since selection".into());
-    }
-    if GENERATION.load(Ordering::Acquire) != generation { return Err("pickup cancelled".into()); }
+    validate()?;
     // SAFETY: the game's own static-init guard, argument-less and idempotent.
     // It reads thread-local state at gs:[0x58], so it runs here on the game
     // thread, exactly as the game's event builder calls it.
     unsafe { prepare() };
     // SAFETY: the game's 0x80-byte event allocator, called with the same
     // (null, payload_size) arguments its builder uses. It too consults
-    // gs:[0x58], which is why `send_pickup` is game-thread only.
+    // gs:[0x58], which is why `enqueue_event` is game-thread only.
     let ev = unsafe { alloc(0, desc.payload_size as u32) };
     if ev == 0 || !safe::readable(ev, EVENT_SIZE) {
         return Err(format!("alloc_event returned 0x{ev:X}"));
@@ -1046,40 +1101,26 @@ unsafe fn send_pickup(
         let ok = safe::write::<u32>(ev + 0x30, 1)
             && safe::write::<u32>(ev + 0x40, 0)
             && safe::write::<u64>(ev + 0x48, 0)
-            && safe::write::<u32>(ev + 0x50, r.player_eid)
+            && safe::write::<u32>(ev + 0x50, header.player_eid)
             && safe::write::<u32>(ev + 0x54, 0)
-            && safe::write::<u32>(ev + 0x58, r.route)
+            && safe::write::<u32>(ev + 0x58, header.route)
             && safe::write::<u64>(ev + 0x60, desc.ptr as u64)
             && safe::write::<u16>(ev + 0x68, desc.payload_size)
             && safe::write::<u8>(ev + 0x78, 1);
-        ok
-            && match r.mode {
-                PickupMode::Catch => safe::write_into(buf, &catch_payload(desc.id, r.target_eid)),
-                PickupMode::Skin => safe::write_into(buf, &skin_payload(desc.id, r.target_eid)),
-                PickupMode::Gather | PickupMode::Item => {
-                    match pickup_payload(desc.id, r.target_eid, r.mode) {
-                        Some(p) => safe::write_into(buf, &p),
-                        // Unreachable: `pickup_payload` refuses only `Catch` and
-                        // `Skin`, which the two arms above took. Treated as a
-                        // write failure rather than asserted, because this must
-                        // never panic.
-                        None => false,
-                    }
-                }
-            }
+        ok && safe::write_into(buf, bytes)
     };
     if !ok {
         // The event is the game's memory now; leaking one 0x80-byte object
         // beats calling a destructor we have not verified.
         return Err(format!("writing event fields at 0x{ev:X} failed; event leaked"));
     }
-    if r.debug {
+    if header.debug {
         let mut hdr = [0u8; 0x50];
         // Limit readback to the descriptor size. Catch and skin use shorter buffers.
-        let mut storage = [0u8; PICKUP_PAYLOAD_SIZE];
+        let mut storage = [0u8; TRUST_PAYLOAD_SIZE];
         crate::log!(
             "[event] ev=0x{ev:X} desc=0x{:X} id={} mode={:?} player={:08X} route=0x{:X} flag={} queue=0x{queue:X}",
-            desc.ptr, desc.id, r.mode, r.player_eid, r.route, r.flag
+            desc.ptr, desc.id, desc.name, header.player_eid, header.route, header.flag
         );
         if safe::read_into(ev + 0x30, &mut hdr) {
             crate::log!("[event]   ev+0x30..: {}", hex(&hdr));
@@ -1097,7 +1138,7 @@ unsafe fn send_pickup(
     // the game reads was written through `safe::write` and verified; `queue`
     // and `desc.ptr` were both checked readable at their full sizes. This is
     // the call the game's builder makes at this point, on the game thread.
-    unsafe { enqueue(queue, ev, desc.ptr, r.flag) };
+    unsafe { enqueue(queue, ev, desc.ptr, header.flag) };
     Ok((ev, sent))
 }
 
@@ -1390,7 +1431,7 @@ mod tests {
         module.size = std::mem::size_of_val(&data);
         let mask = 17u32;
         let api = EventApi {
-            native: Some(super::super::native::EventIds { pickup: Some(123), catch: None, skin: None }),
+            native: Some(super::super::native::EventIds { pickup: Some(123), catch: None, skin: None, trust: None }),
             desc_by_id: lookup as *const () as usize, desc_mask: (&raw const mask) as usize,
             prepare: 0, alloc_event: 0, enqueue: 0, queue_slot: 0, steal_check: 0, steal_ctx: 0,
         };
@@ -1439,7 +1480,7 @@ mod tests {
             world: super::super::game::World { client_slot: None, manager_slot: (&raw mut global) as usize, manager: global },
             index: 0, player_actor: player.as_ptr() as usize, target_actor: target.as_ptr() as usize,
             player_eid: 0xA000_0001, target_eid: 12, route: 42, mode: PickupMode::Gather,
-            record_key: None, cat: 0, flag: 0, body: false,
+            limit: None, record_key: None, cat: 0, flag: 0, body: false,
         };
         let ack = request(r.clone()).unwrap();
         assert!(request(r.clone()).is_none());

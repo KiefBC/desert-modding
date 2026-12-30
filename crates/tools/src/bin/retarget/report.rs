@@ -205,13 +205,30 @@ pub fn run(out: &mut impl Write, exe: &Exe, sigs: &Path, names: &Path) -> Result
         if ground.is_none() {
             why.push("unverified ground item grant".to_owned());
         }
+        let stack = native::ground_stack_layout(&exe.image, hit);
+        writeln!(out, "| Ground item limits | `looter/native.rs` | stack reader {stack} |")?;
+        if !stack {
+            why.push("unverified ground item stack reader".to_owned());
+        }
+        let gather = native::gather_grant_site(&exe.image, hit);
+        writeln!(out, "| Gathering item limits | `looter/native.rs` | {} |",
+            gather.map_or_else(|| "unresolved".to_owned(), |rva| format!("+{rva:#x}")))?;
+        if gather.is_none() {
+            why.push("unverified gathering grant".to_owned());
+        }
         let client = native::client_slot(&exe.image, hit);
         let components = c.site_named("gimmickinfo").and_then(|g| g.slot())
             .is_some_and(|slot| native::components(&exe.image, hit, slot as usize));
         let ids = hit("desc_mask+queue").map(|q| native::event_ids(&exe.image, hit, q)).unwrap_or_default();
         writeln!(out, "| Client and components | `looter/native.rs` | slot {}, components {components} |",
             client.map_or_else(|| "unresolved".to_owned(), |rva| format!("+{rva:#x}")))?;
-        writeln!(out, "| Pickup, catch and skin | `looter/native.rs` | {ids:?} |")?;
+        writeln!(out, "| Native event builders | `looter/native.rs` | {ids:?} |")?;
+        let trust = c.site_named("characterinfo").and_then(|g| g.slot())
+            .is_some_and(|slot| native::trust_layout(&exe.image, slot as usize));
+        writeln!(out, "| Nearby NPC Trust | `looter/native.rs` | reader {trust}, event {:?} |", ids.trust)?;
+        if !trust || ids.trust.is_none() {
+            why.push("unverified Trust reader or event builder".to_owned());
+        }
         if client.is_none() || !components {
             why.push("no verified client manager and component layout".to_owned());
         }

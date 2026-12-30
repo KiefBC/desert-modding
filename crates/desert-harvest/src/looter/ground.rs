@@ -6,7 +6,30 @@ use super::ground_items::{STACK_50, STACK_100};
 #[cfg(windows)]
 mod live;
 #[cfg(windows)]
-pub(crate) use live::{install, publish};
+pub(crate) use live::{install, publish, stack};
+#[cfg(all(windows, test))]
+pub(crate) use live::on_pickup;
+
+/// The original world item, independent of its generic carrier. Keep only
+/// values between the worker, sweep and grant. The game moves the item.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stack {
+    pub key: u32,
+    pub index: u16,
+    pub uid: u64,
+    pub count: u32,
+}
+
+#[cfg(any(windows, test))]
+impl Stack {
+    /// A pickup consumes the whole object. Only bonus units on fresh loot
+    /// may be trimmed. Never multiply or truncate a discarded stack.
+    pub fn grant(self, rate: u32, room: u32) -> u32 {
+        if self.uid != u64::MAX { return self.count; }
+        scaled(self.key, self.count, rate).unwrap_or(self.count).min(room).max(self.count)
+    }
+}
 
 /// Both automatic and manual pickups use this setting. GatherItems only
 /// controls whether the looter initiates a pickup.
@@ -32,6 +55,17 @@ pub fn scaled(key: u32, count: u32, rate: u32) -> Option<u32> {
 mod tests {
     use super::*;
     use crate::config::{parse, schema};
+
+    #[test]
+    fn trim_only_the_bonus_on_fresh_loot() {
+        let stack = Stack { key: 757006, index: 1298, uid: u64::MAX, count: 3 };
+        assert_eq!(stack.grant(10, 25), 25);
+        assert_eq!(stack.grant(10, u32::MAX), 30);
+        assert_eq!(stack.grant(1, 25), 3);
+        assert_eq!(stack.grant(10, 3), 3);
+        assert_eq!(stack.grant(10, 1), 3, "never destroy original units");
+        assert_eq!(Stack { uid: 1234, ..stack }.grant(10, 25), 3);
+    }
 
     #[test]
     fn ground_slider_is_independent_and_defaults_to_vanilla() {

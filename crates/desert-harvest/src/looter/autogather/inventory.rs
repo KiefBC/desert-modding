@@ -109,6 +109,7 @@ impl Inventory {
         target: &game::GatherTarget,
         cfg: &Config,
         why: &str,
+        limit: Option<&super::Plan>,
     ) -> Option<actors::BagCheck> {
         let Some(tabs) = sc.tabs.as_ref() else {
             if !self.bag_full_reported {
@@ -149,6 +150,7 @@ impl Inventory {
             let slots = actors::tab_slots(&bag).ok_or("bag slots unreadable")?;
             let mut notes: Vec<String> = Vec::new();
             for (item, count) in yields {
+                let count = limit.map_or(count, |plan| plan.clip(item, count));
                 let idx = self.item_index(m, item).ok_or_else(|| format!("item {item} not in the item table"))?;
                 let stack = slots
                     .iter()

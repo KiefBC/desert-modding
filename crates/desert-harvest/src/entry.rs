@@ -167,7 +167,7 @@ pub fn start(module: crate::module::ScanImage) {
         crate::log!("[hook] no yield hook installed; the multipliers are off and the game's yields are untouched");
     }
 
-    // Auto-loot: the signature walk, then its five hooks, installed right
+    // Auto-loot: the signature walk, then its hooks, installed right
     // away for the same reason as the two above.
     let t0 = std::time::Instant::now();
     let anchors = game::resolve(&module);
@@ -191,7 +191,8 @@ pub fn start(module: crate::module::ScanImage) {
     // The Hunting multiplier's hook, installed regardless of what the key is
     // set to: the callback reads the live value on every grant.
     hunting::install(&module, &anchors);
-    ground::install(&module, &anchors);
+    let ground = ground::install(&module, &anchors);
+    crate::looter::item_limits::install(&module, &anchors, catching, ground);
     // The item-log filter's gate, the same way: in regardless of
     // `LootLogMinTier`, which the callback reads live; 0 is the vanilla log.
     // Its quest map is built later, by `itemlog::tick` in the loop below.
@@ -206,6 +207,7 @@ pub fn start(module: crate::module::ScanImage) {
     };
     let api_ok = can_send && resolve_event_api(&module, &anchors);
     let cache_header = crate::looter::entry::yield_header(module.bytes());
+    let mut trust = crate::looter::trust::Worker::new(&module, hooked && api_ok);
     let module = module.into_module();
     events::set_module(module.clone());
     if cfg.enabled() {
@@ -214,6 +216,8 @@ pub fn start(module: crate::module::ScanImage) {
         beep();
     }
 
+    desert_core::limits::init(&log::exe_dir());
+    let mut menu_bag = crate::looter::item_limits::MenuBag::default();
     let mut auto = Gatherer::new(&cfg.looter);
     if let Some(header) = &cache_header { load_yields(header); }
     // Give the game its loading phase before we start walking heap pointers.
@@ -354,6 +358,8 @@ pub fn start(module: crate::module::ScanImage) {
             }
         }
         publish_position(world.as_ref());
+        menu_bag.tick(world.as_ref(), cfg.looter.bag_tab);
+        trust.tick(&module, world.as_ref(), cfg.gatherer.dry_run, cfg.debug());
         if let Some(inbox) = &inbox { inbox.drain(); }
         if !cfg.enabled() {
             std::thread::sleep(std::time::Duration::from_millis(30));

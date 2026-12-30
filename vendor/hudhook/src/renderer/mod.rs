@@ -1,11 +1,16 @@
 //! The [`hudhook`](crate) overlay rendering engine.
 mod backend;
+#[cfg(feature = "imgui")]
 mod input;
+#[cfg(feature = "imgui")]
 mod keys;
 pub(crate) mod msg_filter;
 mod pipeline;
 
+#[cfg(feature = "imgui")]
 use imgui::{Context, DrawData};
+#[cfg(not(feature = "imgui"))]
+use desert_render::Frame as DrawData;
 use windows::core::Result;
 
 use crate::RenderContext;
@@ -14,6 +19,7 @@ pub(crate) trait RenderEngine: RenderContext {
     type RenderTarget;
 
     fn render(&mut self, draw_data: &DrawData, render_target: Self::RenderTarget) -> Result<()>;
+    #[cfg(feature = "imgui")]
     fn setup_fonts(&mut self, ctx: &mut Context) -> Result<()>;
 
     fn wait_idle(&mut self) -> Result<()> {

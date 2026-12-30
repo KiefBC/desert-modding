@@ -1,7 +1,11 @@
 //! Generate `crates/desert-core/src/species_table.rs`: every creature species
 //! by how it is caught.
 //!
-//! Usage: `gen-species [--tables DIR] [--out FILE] [--build ID]`
+//! Usage: `gen-species [--tables DIR] [--out FILE] [--build ID] [--item-limits [--check]]`
+//!
+//! With `--item-limits`, use the same validated bag catches and their
+//! convertItemInfo keys together with gather node outputs to generate
+//! Harvest's item limit catalogue in place of the species classifications.
 //!
 //! Reads `characterinfo`, `interactioninfo`, `tribeinfo` and
 //! `charactergroupinfo`, plus the key sets of `knowledgeinfo`, `iteminfo`,
@@ -55,6 +59,8 @@
 
 #[path = "gen-species/decode.rs"]
 mod decode;
+#[path = "gen-species/limit_items.rs"]
+mod limit_items;
 #[path = "gen-species/render.rs"]
 mod render;
 
@@ -130,13 +136,19 @@ struct Cli {
     /// the parent of $CD_BIN64]
     #[arg(long, value_name = "DIR")]
     tables: Option<PathBuf>,
-    /// Where to write [default: <repo>/crates/desert-core/src/species_table.rs]
+    /// Where to write [default: species_table.rs or limit_items/data.rs in desert-core/src]
     #[arg(long, value_name = "FILE")]
     out: Option<PathBuf>,
     /// The game build named in the header [default: the appmanifest's, else
     /// the calibrated build]
     #[arg(long, value_name = "ID")]
     build: Option<String>,
+    /// Generate the item limit catalogue from bag catches and gather nodes.
+    #[arg(long)]
+    item_limits: bool,
+    /// Compare the item limit catalogue without writing any files.
+    #[arg(long, requires = "item_limits", conflicts_with = "out")]
+    check: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,8 +316,8 @@ fn refuse(what: &str, fails: &[String], total: usize) -> Result<()> {
 
 fn run(cli: &Cli) -> Result<()> {
     let root = paths::repo_root()?;
-    let out_path =
-        cli.out.clone().unwrap_or_else(|| paths::crate_dir_in(&root, "desert-core").join("src").join("species_table.rs"));
+    let target = if cli.item_limits { "limit_items/data.rs" } else { "species_table.rs" };
+    let out_path = cli.out.clone().unwrap_or_else(|| paths::crate_dir_in(&root, "desert-core").join("src").join(target));
     let build = cli.build.clone().or_else(paths::build_id).unwrap_or_else(|| paths::CALIBRATED_BUILD.to_string());
     let src = match &cli.tables {
         Some(d) => Source::Dir(d.clone()),
@@ -448,6 +460,7 @@ fn run(cli: &Cli) -> Result<()> {
 
     // The rule.
     let mut rows: Vec<Species> = Vec::new();
+    let mut catches = BTreeMap::new();
     // (ally group, isEnableFriendly's class, the class now) -> records.
     let mut body_moves: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -456,6 +469,9 @@ fn run(cli: &Cli) -> Result<()> {
             bail!("{CHARACTER}: the name {} occurs more than once; the table is by name", c.name);
         }
         if c.interactions.contains(&insect_catch) && c.convert_item != 0 {
+            if catches.insert(c.key, c.convert_item).is_some() {
+                bail!("duplicate bag catch key {}", c.key);
+            }
             let path = chain(c.tribe)?;
             let Some(&group) = path.get(GROUP_LEVEL) else {
                 bail!(
@@ -494,6 +510,10 @@ fn run(cli: &Cli) -> Result<()> {
         .collect();
     if !wrong.is_empty() {
         bail!("spot checks fail; nothing written:\n  {}", wrong.join("\n  "));
+    }
+
+    if cli.item_limits {
+        return limit_items::generate(&root, &out_path, &src, &catches, &refs.items, cli.check);
     }
 
     let count = |c: Class| rows.iter().filter(|r| r.class == c).count();

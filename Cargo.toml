@@ -23,6 +23,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/desert-render",
+    "crates/desert-ui",
+    "crates/desert-preview",
     "crates/desert-core",
     "crates/desert-harvest",
     "crates/desert-overlay",

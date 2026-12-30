@@ -6,6 +6,7 @@ use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 
+#[cfg(feature = "imgui")]
 use imgui::Context;
 use once_cell::sync::OnceCell;
 use parking_lot::Mutex;
@@ -774,8 +775,12 @@ unsafe fn init_pipeline() -> Result<Mutex<Pipeline<D3D12RenderEngine>>> {
     let active_context =
         create_active_context(&swap_chain, &command_queue, &swap_chain_desc, rtv_format)?;
 
+    #[cfg(feature = "imgui")]
     let mut ctx = Context::create();
+    #[cfg(feature = "imgui")]
     let engine = D3D12RenderEngine::new(&command_queue, &mut ctx, rtv_format)?;
+    #[cfg(not(feature = "imgui"))]
+    let (ctx, engine) = ([0.0; 2], D3D12RenderEngine::new(&command_queue, rtv_format)?);
 
     let Some(render_loop) = RENDER_LOOP.take() else {
         error!("Render loop not yet initialized");

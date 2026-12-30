@@ -23,3 +23,4 @@ analysis/paz-plain
 analysis/pazdump-index.tsv
 analysis/pazdump-failed.tsv
 analysis/strings
+/vendor/hudhook/Cargo.lock

@@ -741,7 +741,8 @@ pub fn gimmick_record_drops(rec: usize) -> Option<Vec<DropOutput>> {
 #[cfg(test)]
 pub(super) fn replay_slots(base: usize) {
     GIMMICK_INFO_SLOT.set(0).unwrap();
-    READABLE_SLOTS.set(vec![0]).unwrap();
+    ITEM_INFO_SLOT.set(32).unwrap();
+    READABLE_SLOTS.set(vec![0, 32]).unwrap();
     CHARACTER_SLOT_ADDR.set(base + 8).unwrap();
     ITEM_SLOT_ADDR.set(base + 32).unwrap();
 }

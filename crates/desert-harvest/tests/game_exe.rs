@@ -197,6 +197,20 @@ fn actor_manager_and_native_builders_are_unique() {
         assert_eq!(native::ground_site(&img, hit), None);
         img[at] ^= 1;
     }
+    assert!(native::ground_stack_layout(&img, hit));
+    for at in [0x2f05afc, 0x2f05b96, 0x2f05cfe, 0x2f05d84, 0x2f05d94, 0x2f05fd5,
+               0x2f05ff9, 0x2f06010, 0x2f06301, 0x2f06311] {
+        img[at] ^= 1;
+        assert!(!native::ground_stack_layout(&img, hit), "{at:#x}");
+        img[at] ^= 1;
+    }
+    assert_eq!(native::gather_grant_site(&img, hit), Some(0x2f07555));
+    for at in [0x2f0600c, 0x2f0712a, 0x2f07212, 0x2f07555, 0x2f0759c,
+        0x1d686a9, 0x277e225, 0x277e233, 0x2efff6c, 0x2623014] {
+        img[at] ^= 1;
+        assert_eq!(native::gather_grant_site(&img, hit), None);
+        img[at] ^= 1;
+    }
     let slot = native::client_slot(&img, hit).unwrap();
     assert_eq!(slot, 0x70aa5b0);
     assert!(h.sections.iter().any(|s| s.is_data()
@@ -205,7 +219,17 @@ fn actor_manager_and_native_builders_are_unique() {
     assert!(!native::components(&img, hit, 0x70ab190));
     let queue = hits["desc_mask+queue_site"];
     let ids = native::event_ids(&img, hit, queue);
-    assert_eq!(ids, native::EventIds { pickup: Some(2062), catch: Some(2052), skin: Some(2026) });
+    assert_eq!(ids, native::EventIds { pickup: Some(2062), catch: Some(2052), skin: Some(2026), trust: Some(2073) });
+    assert!(native::trust_layout(&img, 0x70ab110));
+    assert!(!native::trust_layout(&img, 0x70ab118));
+    img[0x21a804d] ^= 1;
+    assert!(!native::trust_layout(&img, 0x70ab110));
+    img[0x21a804d] ^= 1;
+    for offset in [0x2f265f1, 0xe654d3c] {
+        img[offset] ^= 1;
+        assert_eq!(native::event_ids(&img, hit, queue), native::EventIds { trust: None, ..ids });
+        img[offset] ^= 1;
+    }
     // Simulate a different client global and a changed enqueue destination.
     img[hits["client_player"] + 3] ^= 8;
     assert_eq!(native::client_slot(&img, hit), None);
