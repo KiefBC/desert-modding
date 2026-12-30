@@ -116,6 +116,11 @@ function count and substitutes stubs for oversized functions.
 - `just sync-versions` updates version text from Cargo manifests.
   `just check-versions` checks it without writing. Both require a changelog
   entry and matching Steam build references.
-- `just dist` packages the plugin and writes checksums. The release workflow
-  uses `release-notes` for the tagged changelog entry and `nexus-target`
-  for the upload settings in `crates/tools/nexus-targets.json`.
+- `just dist` builds the plugin, verifies the zip and writes `SHA256SUMS`.
+  `just verify-dist` runs `dist --verify` to check an existing zip and its
+  checksum without replacing either file. It checks the five root entries,
+  their order, headers, modes and timestamps, then compares each decompressed
+  file with the built DLL or its source. If you set `DIST_EPOCH` when
+  packaging, use the same value when verifying.
+- The release workflow uses `release-notes` for the tagged changelog entry
+  and `nexus-target` for the upload settings in `crates/tools/nexus-targets.json`.

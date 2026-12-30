@@ -150,9 +150,13 @@ evidence *flags: tools
     {{tools_bin}}/evidence {{flags}}
 
 # dist runs Cargo for Windows, so it still needs the dev shell's mingw linker.
-# Build the ASI release zip and SHA256SUMS. The plugin name is optional.
+# Build and validate the ASI release zip and SHA256SUMS. The plugin name is optional.
 dist package="desert-tooling": tools
     {{nix}} {{tools_bin}}/dist {{quote(package)}}
+
+# Check an existing zip and SHA256SUMS against the built DLL and sources.
+verify-dist: tools
+    {{tools_bin}}/dist --verify
 
 # Copy the built plugin into the game's bin64 as DesertTooling.asi. Refuses while the game runs.
 install: build
@@ -222,6 +226,5 @@ desert-ui:
 
 # Test the preview, Windows overlay and DX12 software rendering.
 test-desert-ui:
-    {{nix}} cargo test -p desert-preview -p desert-render --target {{native}}
-    {{nix}} cargo test -p desert-overlay --no-default-features
-    {{nix}} cargo test --manifest-path vendor/hudhook/Cargo.toml --target-dir target/warp --lib --no-default-features --features dx12
+    {{nix}} cargo test --locked -p desert-preview -p desert-render --target {{native}}
+    {{nix}} cargo test --locked -p desert-overlay -p hudhook --no-default-features --lib

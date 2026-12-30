@@ -45,9 +45,10 @@ player interface, complete documentation and no known issues.
    Include the Steam build and any upgrade instructions. Only this entry
    becomes release notes, so summarize any untagged versions since the
    previous release. Run `just sync-versions` and review the changes.
-4. Run `just ci`, `just verify` and `just dist`. Check
-   `dist/DesertTooling-<version>.zip` and `dist/SHA256SUMS`. The zip contains
-   the ASI, INI, player guide, changelog and license at its root.
+4. Run `just ci`, `just verify` and `just dist`. The last command verifies
+   `dist/DesertTooling-<version>.zip` and `dist/SHA256SUMS`. It compares the
+   packaged ASI, INI, player guide, changelog and license with the built DLL
+   and source files. Use `just verify-dist` to repeat the check on the same zip.
 5. Test the packaged plugin in game. Check startup, the changed features
    and the session log. Record what was verified.
 6. Merge into `main`. From the merged commit, create and push the tag
@@ -58,9 +59,11 @@ player interface, complete documentation and no known issues.
    git push origin desert-tooling-v0.20.0
    ```
 
-The release workflow checks that the tagged commit belongs to `main` and
-the version matches. It runs checks, builds and verifies the archive,
-then publishes the zip and checksums on GitHub.
+Release tags run the same Windows library tests, isolated pickup and Trust
+replay, and DX12 WARP rendering test as pull requests. Once those pass, the
+release job checks that the tag matches the version and points to a commit
+on `main`. It runs the Linux checks, checks DLL imports, verifies the package
+and checksums, then publishes the assets on GitHub.
 
 The Nexus job verifies the same download and uploads it using
 `NEXUS_API_KEY` and the file GroupID in `crates/tools/nexus-targets.json`.

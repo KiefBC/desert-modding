@@ -1,0 +1,51 @@
+name: windows-verify
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Windows verification
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Windows library tests
+        run: >-
+          cargo test --locked --target x86_64-pc-windows-msvc
+          -p desert-core -p desert-dispatch -p desert-harvest --lib
+
+      # Cargo can exit successfully with zero matches. Check the pass count
+      # for each named test so a rename or a feature change fails the job.
+      - name: Replay recorded pickups and Trust changes in isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --target x86_64-pc-windows-msvc -p desert-harvest --lib -- \
+            --ignored --exact looter::autogather::replay::gameplay --nocapture |
+            grep -F 'test result: ok. 1 passed;'
+
+      # Selecting the overlay brings in hudhook with DX12 and no ImGui.
+      # Both packages use the root Cargo.lock, including on a clean checkout.
+      - name: Desert UI WARP offscreen DX12 readback test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --target x86_64-pc-windows-msvc \
+            -p desert-overlay -p hudhook --no-default-features --lib -- \
+            --exact renderer::backend::dx12::warp_test::desert_ui_warp_round_trip --nocapture |
+            grep -F 'test result: ok. 1 passed;'

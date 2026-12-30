@@ -1,11 +1,11 @@
-//! Packaging tests rebuild dist/ and are opt-in. Invalid names must fail
-//! before touching any existing archives.
+//! Tests that rebuild the real dist/ are opt-in. Verification uses temporary
+//! packages so CI can exercise rejection paths without the game or a DLL build.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-/// Every test here spends the same `dist/`, and `cargo test` runs them on
+/// The build tests share `dist/`, and `cargo test` runs them on
 /// threads. Without this they wipe each other's output halfway through and
 /// fail in ways that look like non-determinism in the tool - which is the one
 /// property most of them exist to measure. Poisoning is ignored deliberately:
@@ -212,4 +212,206 @@ fn the_plugin_zip_is_flat_and_carries_the_whole_install() {
         dist_listing().unwrap(),
         [path.file_name().unwrap().to_string_lossy().as_ref(), "SHA256SUMS"]
     );
+}
+
+#[path = "common/synth_pe.rs"]
+mod synth_pe;
+
+mod verify {
+    use super::synth_pe::SynthPe;
+    use desert_tools::sha256::hex_digest;
+    use std::fs;
+    use std::io::Write;
+    use std::process::Command;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, DateTime, ZipWriter};
+
+    // Independent of the packager's entry list. An accidental change to the
+    // install layout must fail a normal PR check, even when both sides agree.
+    const ARCHIVE: &str = "dist/DesertTooling-1.2.3.zip";
+    const DLL: &str = "target/x86_64-pc-windows-gnu/release/desert_tooling.dll";
+
+    struct Package {
+        root: tempfile::TempDir,
+        members: Vec<(&'static str, Vec<u8>)>,
+        options: SimpleFileOptions,
+    }
+
+    impl Package {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let base = root.path();
+            // Use the usual working-directory discovery, isolated from the checkout.
+            for marker in ["justfile", "flake.nix"] {
+                fs::write(base.join(marker), "").unwrap();
+            }
+            fs::create_dir(base.join("dist")).unwrap();
+            fs::create_dir_all(base.join(DLL).parent().unwrap()).unwrap();
+            let source = base.join("crates/desert-tooling");
+            fs::create_dir_all(&source).unwrap();
+            fs::write(
+                source.join("Cargo.toml"),
+                "[package]\nversion = \"1.2.3\"\n",
+            )
+            .unwrap();
+
+            let mut dll = SynthPe::default().build();
+            dll[0x80 + 23] |= 0x20; // IMAGE_FILE_DLL in the fixture's COFF header
+            fs::write(base.join(DLL), &dll).unwrap();
+            let mut members = vec![("DesertTooling.asi", dll)];
+            for name in ["DesertTooling.ini", "README.md", "CHANGELOG.md", "LICENSE"] {
+                let dir = if name == "LICENSE" { base } else { &source };
+                let bytes = format!("contents of {name}\n").into_bytes();
+                fs::write(dir.join(name), &bytes).unwrap();
+                members.push((name, bytes));
+            }
+            let options = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .last_modified_time(DateTime::from_date_and_time(2020, 1, 1, 0, 0, 0).unwrap())
+                .unix_permissions(0o644);
+            Self {
+                root,
+                members,
+                options,
+            }
+        }
+
+        fn zip(&self) -> Vec<u8> {
+            let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for (name, bytes) in &self.members {
+                writer.start_file(*name, self.options).unwrap();
+                writer.write_all(bytes).unwrap();
+            }
+            writer.finish().unwrap().into_inner()
+        }
+
+        // Even malformed packages get matching checksums. Each test has to
+        // reach the check it is intended to cover.
+        fn save(&self, bytes: &[u8]) {
+            fs::write(self.root.path().join(ARCHIVE), bytes).unwrap();
+            let sums = format!("{}  DesertTooling-1.2.3.zip\n", hex_digest(bytes));
+            fs::write(self.root.path().join("dist/SHA256SUMS"), sums).unwrap();
+        }
+
+        fn check(&self, expected_error: Option<&str>) {
+            let output = Command::new(env!("CARGO_BIN_EXE_dist"))
+                .current_dir(self.root.path())
+                .arg("--verify")
+                .env_remove("DIST_EPOCH")
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&output.stderr);
+            if let Some(reason) = expected_error {
+                assert_eq!(output.status.code(), Some(1), "{err}");
+                assert!(err.contains(reason), "expected {reason:?} in {err:?}");
+            } else {
+                assert!(output.status.success(), "{err}");
+            }
+        }
+
+        fn reject(&self, reason: &str) {
+            self.save(&self.zip());
+            self.check(Some(reason));
+        }
+    }
+
+    #[test]
+    fn checks_the_existing_zip_and_sums_without_rewriting_them() {
+        let p = Package::new();
+        let bytes = p.zip();
+        p.save(&bytes);
+        p.check(None);
+        let sums = p.root.path().join("dist/SHA256SUMS");
+        for bad in [
+            "",
+            "wrong checksum\n",
+            &format!("{}  wrong.zip\n", hex_digest(&bytes)),
+        ] {
+            fs::write(&sums, bad).unwrap();
+            p.check(Some("SHA256SUMS"));
+            assert_eq!(fs::read_to_string(&sums).unwrap(), bad);
+        }
+        assert_eq!(fs::read(p.root.path().join(ARCHIVE)).unwrap(), bytes);
+    }
+
+    #[test]
+    fn requires_the_flat_install_in_order() {
+        let mut p = Package::new();
+        p.members.swap(0, 1);
+        p.reject("entry 0");
+        p.members.swap(0, 1);
+        p.members[0].0 = "bin64/DesertTooling.asi";
+        p.reject("entry 0");
+        p.members[0].0 = "DesertTooling.asi";
+        p.members.push(("stray.asi", vec![1]));
+        p.reject("6 files");
+        p.members.truncate(4);
+        p.reject("4 files");
+    }
+
+    #[test]
+    fn rejects_disagreeing_headers_and_duplicates() {
+        let mut p = Package::new();
+        let mut bytes = p.zip();
+        let pos = bytes.windows(7).position(|s| s == b"LICENSE").unwrap();
+        bytes[pos] = b'X'; // local header only
+        p.save(&bytes);
+        p.check(Some("inconsistent ZIP headers"));
+
+        // ZipWriter prevents duplicate names. Rename an extra entry in both headers.
+        p.members.push(("LICENSX", vec![1]));
+        let mut bytes = p.zip();
+        while let Some(pos) = bytes.windows(7).position(|s| s == b"LICENSX") {
+            bytes[pos + 6] = b'E';
+        }
+        p.save(&bytes);
+        p.check(Some("inconsistent ZIP headers"));
+    }
+
+    #[test]
+    fn rejects_truncation_and_bad_compressed_data() {
+        let p = Package::new();
+        let mut bytes = p.zip();
+        p.save(&bytes[..bytes.len() - 20]);
+        p.check(Some("cannot open"));
+        let offset = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
+            .unwrap()
+            .by_index(0)
+            .unwrap()
+            .data_start()
+            .unwrap();
+        bytes[offset as usize] ^= 0xff;
+        p.save(&bytes);
+        p.check(Some("cannot decompress or verify"));
+    }
+
+    #[test]
+    fn compares_every_payload_even_when_the_size_matches() {
+        let mut p = Package::new();
+        for i in 0..p.members.len() {
+            p.members[i].1[0] ^= 1;
+            p.reject(&format!("{} does not match", p.members[i].0));
+            p.members[i].1[0] ^= 1;
+        }
+    }
+
+    #[test]
+    fn rejects_an_executable_even_if_it_matches_the_build_output() {
+        let mut p = Package::new();
+        p.members[0].1 = SynthPe::default().build();
+        fs::write(p.root.path().join(DLL), &p.members[0].1).unwrap();
+        p.reject("Windows x64 DLL");
+    }
+
+    #[test]
+    fn checks_reproducible_metadata() {
+        let mut p = Package::new();
+        let opts = p.options;
+        p.options = opts.last_modified_time(DateTime::default());
+        p.reject("timestamp");
+        p.options = opts.unix_permissions(0o755);
+        p.reject("mode 0644");
+        p.options = opts.compression_method(CompressionMethod::Stored);
+        p.reject("Deflate");
+    }
 }

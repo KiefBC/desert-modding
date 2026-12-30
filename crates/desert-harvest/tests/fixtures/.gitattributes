@@ -1,0 +1,3 @@
+# Migration tests match LF bytes and exercise CRLF explicitly.
+pre-merge.ini text eol=lf
+0.15.0.ini text eol=lf
