@@ -113,8 +113,9 @@ function count and substitutes stubs for oversized functions.
 - `just check-imports` checks the plugin's DLL imports against the list in
   `justfile`.
 - `just sync-versions` updates version text from Cargo manifests.
-  `just check-versions` checks it without writing. Both require a changelog
-  entry and matching Steam build references.
+  `just check-versions` checks it without writing. Both require a dated,
+  nonempty changelog entry for the plugin version and matching Steam build
+  references.
 - `just dist` builds the plugin, verifies the zip and writes `SHA256SUMS`.
   `just verify-dist` runs `dist --verify` to check an existing zip and its
   checksum without replacing either file. It checks all nine root entries,

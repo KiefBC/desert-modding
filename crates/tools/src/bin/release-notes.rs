@@ -9,8 +9,8 @@
 //! ```
 //!
 //! The tag must match the version in `crates/desert-tooling/Cargo.toml`.
-//! The workflow checks this before building so the release page and the
-//! plugin log always report the same version.
+//! The workflow runs `--title` before building to check the version and
+//! require a dated, nonempty changelog entry.
 //!
 //! Release notes include the changelog entry and, with `--sums`, the archive checksum.
 //!
@@ -25,7 +25,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use regex::Regex;
 
-use desert_tools::paths;
+use desert_tools::{changelog, paths};
 
 const SEMVER: &str = r"\d+\.\d+\.\d+";
 const PACKAGE: &str = "desert-tooling";
@@ -145,34 +145,21 @@ fn parse_tag(tag: &str) -> String {
     }
 }
 
-/// The body under the first `## ` heading matching `heading`, up to the next `## `.
-fn section(root: &Path, history: &str, heading: &str) -> Result<String> {
-    let path = root.join(history);
+fn section(root: &Path, version: &str) -> Result<String> {
+    let path = root.join(HISTORY);
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("cannot read {}", path.display()))?;
-    // Anchored, like Python's `re.match`: a `## [0.3.0]` heading must start the
-    // line, so a changelog bullet that mentions one does not open a section.
-    let anchored = Regex::new(&format!(r"\A(?:{heading})")).unwrap();
-    let lines: Vec<&str> = text.lines().collect();
-    let Some(start) = lines.iter().position(|line| anchored.is_match(line)) else {
-        fail(&format!(
-            "release-notes: no heading matching {} in {history}",
-            py_repr(heading)
-        ));
-    };
-    let body: Vec<&str> = lines[start + 1..]
-        .iter()
-        .take_while(|line| !line.starts_with("## "))
-        .copied()
-        .collect();
-    let entry = body.join("\n").trim().to_string();
-    if entry.is_empty() {
-        fail(&format!(
-            "release-notes: empty section under {} in {history}",
-            py_repr(heading)
-        ));
+    match changelog::entry(&text, version) {
+        Ok(Some(notes)) => Ok(notes),
+        Ok(None) => {
+            let heading = format!(r"## \[{}\]", py_re_escape(version));
+            fail(&format!(
+                "release-notes: no heading matching {} in {HISTORY}",
+                py_repr(&heading)
+            ))
+        }
+        Err(err) => fail(&format!("release-notes: {HISTORY}: {err}")),
     }
-    Ok(entry)
 }
 
 fn sums_table(sums: &Path) -> Result<String> {
@@ -220,14 +207,13 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    let entry = section(&root, &tagged)?;
     let title = format!("Desert Tooling {tagged}");
     if cli.title {
         println!("{title}");
         return Ok(());
     }
 
-    let heading = format!(r"## \[{}\]", py_re_escape(&tagged));
-    let entry = section(&root, HISTORY, &heading)?;
     if cli.changelog {
         println!("{entry}");
         return Ok(());

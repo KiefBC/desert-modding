@@ -4,6 +4,7 @@
 //! user of some logic keeps it in its own `src/bin/<name>.rs` or its own
 //! `src/<name>/` module, so that the surface everyone depends on stays small.
 
+pub mod changelog;
 pub mod collect_rows;
 pub mod disasm;
 pub mod funcs;

@@ -25,12 +25,9 @@
 //! tagged, no README of their own - so they are in `CRATES` (their numbers
 //! still appear in the docs' tables) but not in `SHIPPING`.
 //!
-//! Finally, one thing is checked but never written, because only a human can
-//! write it: the shipping crate's `CHANGELOG.md` must carry a `## [<version>]`
-//! heading for the version in its `Cargo.toml`. VERSIONING.md step 3 and
-//! CLAUDE.md both say the entry lands in the same commit as the bump; without
-//! this check nothing notices a missing entry until the release workflow
-//! builds the notes, which is after the tag has been pushed.
+//! A version bump needs a dated, nonempty changelog entry in the same commit
+//! (VERSIONING.md step 3). Both modes check it before tagging. Neither mode
+//! guesses a release date or writes release notes.
 //!
 //! The same goes for the game build the plugin is verified on, which three
 //! files state and none of them can be generated from the others:
@@ -46,7 +43,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use regex::{Captures, Regex};
 
-use desert_tools::paths;
+use desert_tools::{changelog, paths};
 
 const CRATES: [&str; 5] = [
     "desert-tooling",
@@ -230,23 +227,21 @@ fn sync_readme(
         .into_owned()
 }
 
-/// Shipping crates whose CHANGELOG has no heading for their own version.
-fn missing_changelog_entries(root: &Path, versions: &[(&str, String)]) -> Result<Vec<String>> {
-    let mut missing = Vec::new();
+fn changelog_errors(root: &Path, versions: &[(&str, String)]) -> Result<Vec<String>> {
+    let mut errors = Vec::new();
     for crate_name in SHIPPING {
         let path = paths::crate_dir_in(root, crate_name).join("CHANGELOG.md");
         let version = version_of(versions, crate_name);
-        let heading = Regex::new(&format!(r"(?m)^## \[{}\]", regex::escape(version))).unwrap();
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read {}", path.display()))?;
-        if !heading.is_match(&text) {
-            missing.push(format!(
-                "{}/{crate_name}/CHANGELOG.md has no `## [{version}]` entry",
-                paths::CRATES_DIR
-            ));
+        let name = format!("{}/{crate_name}/CHANGELOG.md", paths::CRATES_DIR);
+        match changelog::entry(&text, version) {
+            Ok(Some(_)) => {}
+            Ok(None) => errors.push(format!("{name} has no `## [{version}]` entry")),
+            Err(err) => errors.push(format!("{name}: {err}")),
         }
     }
-    Ok(missing)
+    Ok(errors)
 }
 
 /// The `build = "N"` of the `[[mod]]` table whose `key` is `key`, read line by
@@ -350,12 +345,9 @@ fn main() -> Result<()> {
         .collect::<Vec<_>>()
         .join(", ");
 
-    // Reported whether or not we are in --check mode: a missing entry cannot be
-    // written for you, so `just sync-versions` must not exit 0 pretending it is
-    // all done.
-    let missing = missing_changelog_entries(&root, &versions)?;
-    if !missing.is_empty() {
-        for line in &missing {
+    let errors = changelog_errors(&root, &versions)?;
+    if !errors.is_empty() {
+        for line in &errors {
             eprintln!("sync-versions: {line}");
         }
         eprintln!(
@@ -383,10 +375,10 @@ fn main() -> Result<()> {
     }
     if !stale.is_empty() {
         println!("sync-versions: updated {} ({listed})", stale.join(", "));
-    } else if missing.is_empty() && drift.is_empty() {
+    } else if errors.is_empty() && drift.is_empty() {
         println!("sync-versions: already in sync ({listed})");
     }
-    std::process::exit(i32::from(!missing.is_empty() || !drift.is_empty()));
+    std::process::exit(i32::from(!errors.is_empty() || !drift.is_empty()));
 }
 
 #[cfg(test)]

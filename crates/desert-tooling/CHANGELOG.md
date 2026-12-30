@@ -9,7 +9,7 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
-## [0.21.0] - Unreleased
+## [0.21.0] - 2026-12-30
 
 Steam build **27471360**. Close the game and replace only
 `DesertTooling.asi`. Keep your INI and saved item limits.

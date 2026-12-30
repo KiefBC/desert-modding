@@ -182,6 +182,23 @@ fn a_bump_with_no_changelog_entry_fails_in_both_modes() {
 }
 
 #[test]
+fn a_numbered_changelog_entry_needs_a_date_in_both_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let path = dir.path().join("crates/desert-tooling/CHANGELOG.md");
+    let text = "## [0.6.0] - Unreleased\n\n- a change\n\n## [0.5.0] - 2026-09-01\n\n- older\n";
+    std::fs::write(&path, text).unwrap();
+
+    for args in [&["--check"][..], &[][..]] {
+        let out = run(dir.path(), args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let err = stderr(&out);
+        assert!(err.contains("## [0.6.0] - YYYY-MM-DD"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+}
+
+#[test]
 fn a_manifest_with_no_package_version_is_named() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());

@@ -2,9 +2,8 @@
 //!
 //! `.github/workflows/release.yml` pipes this into `gh release create` and into
 //! `$GITHUB_OUTPUT`, so the tests are over stdout and the exit code rather than
-//! over any internal function. The two refusals are the important ones: both
-//! run before anything is built, and a tag is a release - once it is pushed the
-//! only fix is a second tag.
+//! over any internal function. The workflow checks the tag and dated changelog
+//! before it builds the release archive.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -128,9 +127,25 @@ fn a_version_with_no_changelog_heading_is_refused() {
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("no heading matching"), "{}", stderr(&out));
     assert!(stderr(&out).contains("crates/desert-tooling/CHANGELOG.md"));
-    // But the modes that never open the changelog still work, which is what
-    // `--package` is for: `dist` runs before the notes are built.
+    // Only the package name lookup is independent of the notes.
     assert_eq!(run(dir.path(), &["desert-tooling-v0.7.0", "--package"]).status.code(), Some(0));
+}
+
+#[test]
+fn a_numbered_placeholder_cannot_pass_the_tag_check_or_publish_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let path = dir.path().join("crates/desert-tooling/CHANGELOG.md");
+    std::fs::write(path, "## [0.6.0] - Unreleased\n\n- a change\n").unwrap();
+
+    let tag = "desert-tooling-v0.6.0";
+    for args in [&[tag, "--title"][..], &[tag, "--changelog"], &[tag]] {
+        let out = run(dir.path(), args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(out.stdout.is_empty());
+        let err = stderr(&out);
+        assert!(err.contains("## [0.6.0] - YYYY-MM-DD"), "{err}");
+    }
 }
 
 #[test]
@@ -139,7 +154,7 @@ fn an_empty_section_is_refused_too() {
     fixture(dir.path());
     std::fs::write(
         dir.path().join("crates/desert-tooling/CHANGELOG.md"),
-        "# Changelog\n\n## [0.6.0]\n\n## [0.5.0]\n\n- older\n",
+        "# Changelog\n\n## [0.6.0] - 2026-09-13\n\n## [0.5.0] - 2026-09-01\n\n- older\n",
     )
     .unwrap();
     let out = run(dir.path(), &["desert-tooling-v0.6.0"]);
