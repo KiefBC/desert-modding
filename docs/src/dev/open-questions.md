@@ -5,12 +5,13 @@ settings and actual inventory change alongside the relevant log lines.
 
 ## Pickup coverage
 
-- **Loose items.** Set Peony to 25 with Ground items and Foraging on.
-  Drop a stack larger than 25 beside a plant. Check that the plant can
-  refill the bag to 25 while the dropped stack stays in the world. Verify
-  a fitting discard, a fresh pickup with a bonus and an unrelated drop.
-  Compare `[limits]`, `[ground]` and `[recv]` with the bag. The original
-  inventory ID determines whether the [multiplier](looter.md#ground-item-yield) applies.
+- **Loose items.** [Oversized stacks](current-state.md#item-limits) were
+  skipped in game. With Ground item yield at 10× and room for three more,
+  check that a discarded stack of two adds two and a fresh single item
+  adds three. Reset the bag count between tests. Verify that an unrelated
+  drop beside a skipped stack still gets picked up. Compare `[limits]`,
+  `[ground]` and `[recv]` with the bag. The original inventory ID determines
+  whether the [multiplier](looter.md#ground-item-yield) applies.
 - **Gathering records.** Confirm Tumbleweed uses Foraging in a live scene.
   Check `gimmick_wood_firewood_0001` at Logging 3×. It is in the generated
   table. `log_bamboo_1001` is still outside it. Verify the pickup source

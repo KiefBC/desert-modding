@@ -30,8 +30,13 @@ The catalogue on Steam build 27471360 covers 263 distinct items. On
 2026-12-29, White Lavender went from 23 to 30, Pond Loach from 0 to 25
 and Peony from 0 to 25. The previous build then picked up a loose stack
 of 358 Peonies, bringing the total to 383. The Windows replay now checks
-that both the 358 and 383 stacks stay on the ground. Loose item limits
-still need a live test.
+that both the 358 and 383 stacks stay on the ground.
+
+On 2026-12-30, with Ground items and Foraging enabled, auto-loot left
+358 Peonies on the ground at limits of 25 and 50. It also skipped a
+stack of 169 False Hellebore at a limit of 25. Each time the bag held
+zero of that item. In the field, the player set Peony to 15. The mod
+reduced a yield of 61 to 15 and the game reported receiving 15.
 
 ## Where to check
 
