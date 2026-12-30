@@ -2,9 +2,9 @@
 
 # Desert Tooling for Crimson Desert
 
-Auto-loot nearby items, change gathering yields and adjust dispatch missions
-from one in-game menu. Press **Insert** to open it. Automatic gathering starts
-off and all multipliers start at 1×.
+Press **Insert** to open [Desert UI](crates/desert-tooling/README.md#menu-and-hotkeys).
+Use it to auto-loot nearby items, change gathering yields and adjust dispatch
+missions. Automatic gathering starts off and all multipliers start at 1×.
 
 [Item Limits](crates/desert-tooling/README.md#item-limits-experimental)
 lets you set a bag target for each plant, resource or catch. Auto gather
@@ -44,8 +44,7 @@ Otherwise the rates multiply together.
 
 ![Desert UI’s Harvest page with auto-loot presets, gathering toggles and the ground item yield slider](assets/desert-ui-harvest.png)
 
-*Desert UI is the in-game menu starting with 0.21.0. The 0.20.0 download
-has the previous menu.*
+*Harvest in Desert Tooling 0.21.0. Use the sidebar or **Tab** to switch pages.*
 
 ## Build and test
 
