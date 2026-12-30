@@ -1,8 +1,8 @@
 # Runs on every pull request: the checks that don't need the game installed.
 #
-# Linux builds the full Windows test suite. Windows runs the isolated
-# pickup replay using recorded fixtures. The installed exe, extracted
-# tables and final in-game smoke check stay local.
+# Linux cross-compiles the Windows suite and checks the release archive.
+# Windows runs the library tests, the pickup and Trust replay, and WARP.
+# The installed exe, extracted tables and in-game checks stay local.
 name: ci
 
 on:
@@ -19,17 +19,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  replay:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Replay recorded pickups in an isolated Windows process
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --locked --target x86_64-pc-windows-msvc -p desert-harvest --lib -- \
-            --ignored --exact looter::autogather::replay::gameplay --nocapture |
-            grep -F 'test result: ok. 1 passed;'
+  windows:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-verify.yml
 
   ci:
     runs-on: ubuntu-latest
@@ -82,9 +75,14 @@ jobs:
       # It is the CXXSTDLIB="" / -fno-threadsafe-statics pair in
       # .cargo/config.toml that keeps it out, and nothing else would notice if
       # that regressed: the symptom is an .asi the game silently refuses to
-      # load. Builds the release DLL, so it comes last.
+      # load. The archive below packages the same release DLL.
       - name: Imports are system DLLs only
         run: nix develop --command just check-imports
+
+      - name: Build and verify the release archive
+        run: |
+          nix develop --command just dist
+          cd dist && sha256sum --check --strict SHA256SUMS
 
   # Separate job, deliberately: an advisory published against a dependency has
   # nothing to do with the PR under review, and shouldn't redden it. Weekly, so

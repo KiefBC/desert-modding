@@ -27,9 +27,14 @@ and leaves the INI alone. The running-game check depends on `tasklist.exe`.
 | `just tools-check` | Host tools, Clippy and tests | Linux |
 | `just ci` | Clippy, both test targets, host tools, audit, versions and DLL imports | Windows interop and audit database access |
 | `just test-desert-ui` | Preview, rendering, Windows overlay and DX12 readback | Windows interop |
+| `just verify-dist` | Verify the existing zip and `SHA256SUMS` | Linux, built DLL and matching sources |
 
-GitHub CI runs native tests and compiles Windows tests on Linux. A Windows
-runner executes the pickup replay. Checks that need game files run locally.
+GitHub CI runs the native tests and host tools, compiles the Windows tests,
+checks DLL imports and verifies the release zip on Linux. A Windows runner
+executes the library tests for `desert-core`, `desert-dispatch` and
+`desert-harvest`, the isolated pickup and Trust replay, and the Desert UI
+DX12 WARP readback test. These Windows checks also run before publishing
+a release. Checks that need game files or a loaded save run locally.
 
 ## Test without launching Crimson Desert
 
@@ -72,5 +77,7 @@ These checks leave the generated files untouched. A new game build needs
   files. The research sources in `docs/reference-*.md`, `docs/findings/`
   and `docs/archive/` are private. The book uses `jq` from the Nix
   shell to skip those chapters when the local ledger is absent.
-- `just dist` builds the [release archive](../repo/VERSIONING.md) in `dist/`.
-  See [Overlay](overlay.md) for the separate experimental build.
+- `just dist` builds and verifies the [release archive](../repo/VERSIONING.md)
+  in `dist/`. Use `just verify-dist` to repeat the check without rebuilding
+  the plugin or replacing the archive. See [Overlay](overlay.md) for the
+  separate experimental build.

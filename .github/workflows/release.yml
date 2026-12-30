@@ -9,15 +9,21 @@ on:
 
 # Creating the release and uploading its assets needs write, and nothing else does.
 permissions:
-  contents: write
+  contents: read
 
 # One release job per tag at a time; never cancel one that is already uploading.
 concurrency:
   group: release-${{ github.ref }}
 
 jobs:
+  windows:
+    uses: ./.github/workflows/windows-verify.yml
+
   release:
+    needs: windows
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     # Everything the `nexus` job needs to know, computed here where the tools
     # can run (see "Which Nexus file this tag publishes to" below).
     outputs:
@@ -106,8 +112,11 @@ jobs:
       - name: Tests (native)
         run: nix develop --command just test-native
 
-      - name: Build the ASI release
-        run: nix develop --command crates/tools/target/x86_64-unknown-linux-gnu/release/dist
+      - name: Imports are system DLLs only
+        run: nix develop --command just check-imports
+
+      - name: Build and verify the release archive
+        run: nix develop --command just dist
 
       - name: Checksums verify
         run: cd dist && sha256sum --check --strict SHA256SUMS

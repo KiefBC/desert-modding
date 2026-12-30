@@ -95,8 +95,10 @@ swapchain reset path and colour conversion remain in use. A hidden menu
 submits no draw.
 
 The WARP test creates a Windows software device and reads pixels back from
-an offscreen target after cycling the frame allocators. For further in-game
-checks, verify startup and swapchain replacement with
+an offscreen target after cycling the frame allocators. Windows CI runs it on
+PRs, `main` and release tags through the workspace's locked DX12-only
+`hudhook` feature set, and `just test-desert-ui` runs it locally. For further
+in-game checks, verify startup and swapchain replacement with
 ReShade, HDR brightness, alignment at 125% display scaling, cursor capture
 during play and in menus, alt-tab, resolution changes, and INI reload after
 closing a slider drag. Check that gameplay input resumes when the menu closes.

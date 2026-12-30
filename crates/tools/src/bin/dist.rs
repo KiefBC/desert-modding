@@ -1,4 +1,4 @@
-//! Build a flat Desert Tooling zip and SHA256SUMS in the repository's dist/.
+//! Build or verify a flat Desert Tooling zip and SHA256SUMS in the repository's dist/.
 //! Validate the optional package argument and build the DLL before replacing
 //! the previous output. The archive uses fixed entry order, modes and times.
 
@@ -6,10 +6,10 @@
 mod archive;
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use clap::Parser;
 
 use desert_tools::paths;
@@ -18,10 +18,14 @@ use desert_tools::sha256::hex_digest;
 use archive::Entry;
 
 #[derive(Parser)]
-#[command(about = "Build the Desert Tooling ASI release zip and SHA256SUMS.")]
+#[command(about = "Build or verify the Desert Tooling ASI release zip and SHA256SUMS.")]
 struct Cli {
     /// Optional release tag prefix for compatibility with existing build commands.
     package: Option<String>,
+
+    /// Check the existing archive and SHA256SUMS without rebuilding or writing files.
+    #[arg(long)]
+    verify: bool,
 }
 
 fn main() {
@@ -42,25 +46,38 @@ fn run() -> Result<()> {
     }
     let root = paths::repo_root()?;
     let stamp = archive::stamp()?;
-    emit("==> cargo build --release\n");
-    build_plugin(&root)?;
-
     let dist = root.join("dist");
-    if dist.exists() {
-        std::fs::remove_dir_all(&dist)
-            .with_context(|| format!("cannot wipe {}", dist.display()))?;
-    }
-    std::fs::create_dir_all(&dist)
-        .with_context(|| format!("cannot create {}", dist.display()))?;
+    let manifest = paths::crate_dir_in(&root, "desert-tooling").join("Cargo.toml");
+    let name = format!("DesertTooling-{}.zip", cargo_version(&manifest)?);
+    let zipfile = dist.join(&name);
+    let sums_path = dist.join("SHA256SUMS");
+    let entries = expected_entries(&root);
 
-    let zipfile = package_plugin(&root, &dist, stamp)?;
-    let name = zipfile.file_name().unwrap_or_default().to_string_lossy();
-    let digest = hex_digest(&std::fs::read(&zipfile)?);
-    let sums = format!("{digest}  {name}\n");
-    std::fs::write(dist.join("SHA256SUMS"), &sums).context("cannot write dist/SHA256SUMS")?;
-    emit(&format!("==> {name}\n\n"));
-    emit(&archive::listing(&zipfile)?);
-    emit(&format!("dist/SHA256SUMS:\n{sums}"));
+    if !cli.verify {
+        emit("==> cargo build --release --locked\n");
+        build_plugin(&root)?;
+        if dist.exists() {
+            std::fs::remove_dir_all(&dist)
+                .with_context(|| format!("cannot wipe {}", dist.display()))?;
+        }
+        std::fs::create_dir_all(&dist)
+            .with_context(|| format!("cannot create {}", dist.display()))?;
+        archive::write(&zipfile, &entries, stamp)?;
+    }
+
+    let bytes =
+        std::fs::read(&zipfile).with_context(|| format!("cannot read {}", zipfile.display()))?;
+    let listing = archive::verify_and_list(&name, &bytes, &entries, stamp)?;
+    let sums = format!("{}  {name}\n", hex_digest(&bytes));
+    if !cli.verify {
+        std::fs::write(&sums_path, &sums).context("cannot write dist/SHA256SUMS")?;
+    }
+    ensure!(
+        std::fs::read_to_string(&sums_path).context("cannot read dist/SHA256SUMS")? == sums,
+        "dist/SHA256SUMS must contain only the SHA-256 and filename for {name}"
+    );
+    emit(&listing);
+    emit(&format!("Verified {name} and dist/SHA256SUMS:\n{sums}"));
     Ok(())
 }
 
@@ -87,7 +104,7 @@ fn build_plugin(root: &Path) -> Result<()> {
     let status = Command::new("cargo")
         // Host-side tools tests set a Linux target. Use the plugin workspace's target.
         .env_remove("CARGO_BUILD_TARGET")
-        .args(["build", "--release"])
+        .args(["build", "--release", "--locked"])
         .current_dir(root)
         .status()
         .context("cannot run cargo - is it on PATH?")?;
@@ -103,14 +120,11 @@ fn build_plugin(root: &Path) -> Result<()> {
 /// the licence. That is the whole install - one .asi and one .ini, both
 /// dropped straight into bin64. The licence rides along because the zip, not
 /// the repository, is what most people ever see of this project.
-fn package_plugin(root: &Path, dist: &Path, stamp: zip::DateTime) -> Result<PathBuf> {
+fn expected_entries(root: &Path) -> Vec<Entry> {
     let crate_dir = paths::crate_dir_in(root, "desert-tooling");
     let name = "DesertTooling";
-    // The crate's Cargo.toml version is the single source of truth (VERSIONING.md).
-    let version = cargo_version(&crate_dir.join("Cargo.toml"))?;
-
     let built = root.join("target/x86_64-pc-windows-gnu/release/desert_tooling.dll");
-    let entries = vec![
+    vec![
         Entry {
             name: format!("{name}.asi"),
             source: built,
@@ -131,11 +145,7 @@ fn package_plugin(root: &Path, dist: &Path, stamp: zip::DateTime) -> Result<Path
             name: "LICENSE".into(),
             source: root.join("LICENSE"),
         },
-    ];
-
-    let zipfile = dist.join(format!("{name}-{version}.zip"));
-    archive::write(&zipfile, &entries, stamp)?;
-    Ok(zipfile)
+    ]
 }
 
 /// The first `version = "x.y.z"` in a Cargo.toml, which is the package's own -

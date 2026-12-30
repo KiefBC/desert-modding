@@ -1,4 +1,4 @@
-//! Writing the release zips, and listing one back for a human to read.
+//! Write the release zip, then verify and list its contents.
 //!
 //! Reproducibility is the whole point of this module. Two runs of the same
 //! commit must give byte-identical archives, which means nothing that varies
@@ -15,10 +15,11 @@
 //! release publishes the checksums of the bytes it actually attached, so a
 //! digest changing across the port is not something anyone can observe.
 
-use std::io::Write;
+use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
+use object::{read::pe::PeFile64, Architecture, Object, ObjectKind};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
@@ -130,26 +131,78 @@ fn utc_from_epoch(epoch: i64) -> (u16, u8, u8, u8, u8, u8) {
     )
 }
 
-/// The `unzip -l` table for an archive, as the shell version printed it.
-///
-/// Kept because a person reads it to confirm what went into the archive - the
-/// asi is there, the licence rode along, nothing stale came with them. The
-/// columns are read back out of the finished file rather than from what was
-/// just written, so the listing describes the artefact and not the intent.
-pub fn listing(path: &Path) -> Result<String> {
-    let file = std::fs::File::open(path)
-        .with_context(|| format!("cannot open {}", path.display()))?;
-    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file))
-        .with_context(|| format!("cannot read {} back", path.display()))?;
+/// Read the same bytes used for SHA256SUMS. The zipped ASI must be the DLL
+/// checked by `check-imports`, and the other files must match the source tree.
+pub fn verify_and_list(
+    name: &str,
+    bytes: &[u8],
+    expected: &[Entry],
+    stamp: DateTime,
+) -> Result<String> {
+    let mut zip =
+        zip::ZipArchive::new(Cursor::new(bytes)).with_context(|| format!("cannot open {name}"))?;
+    // A name lookup alone can hide duplicates or a different local header.
+    zip.validate_header_consistency()
+        .with_context(|| format!("{name} has inconsistent ZIP headers"))?;
+    ensure!(
+        zip.len() == expected.len(),
+        "{name} has {} files, expected {}",
+        zip.len(),
+        expected.len()
+    );
 
     let mut out = String::new();
-    out.push_str(&format!("Archive:  {}\n", path.display()));
+    out.push_str(&format!("Archive:  {name}\n"));
     out.push_str("  Length      Date    Time    Name\n");
     out.push_str("---------  ---------- -----   ----\n");
     let mut total = 0u64;
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).with_context(|| format!("entry {i}"))?;
+    for (i, expected) in expected.iter().enumerate() {
+        let mut entry = zip.by_index(i).with_context(|| format!("entry {i}"))?;
+        let actual = entry.name()?.into_owned();
+        ensure!(
+            actual == expected.name && entry.name_raw() == expected.name.as_bytes(),
+            "entry {i} is {actual:?}, expected {:?}",
+            expected.name
+        );
+        ensure!(
+            entry.is_file() && entry.unix_mode() == Some(0o100644),
+            "{actual} must be a regular file with mode 0644"
+        );
+        ensure!(
+            entry.compression() == CompressionMethod::Deflated,
+            "{actual} must use Deflate"
+        );
         let t = entry.last_modified().context("entry has no timestamp")?;
+        ensure!(t == stamp, "{actual} timestamp does not match DIST_EPOCH");
+
+        let source = std::fs::read(&expected.source)
+            .with_context(|| format!("cannot read {}", expected.source.display()))?;
+        ensure!(!source.is_empty(), "{} is empty", expected.source.display());
+        ensure!(
+            entry.size() == source.len() as u64,
+            "{actual} size differs from {}",
+            expected.source.display()
+        );
+        // Read through EOF for CRC verification, capped by the trusted input size.
+        let mut payload = Vec::with_capacity(source.len());
+        entry
+            .by_ref()
+            .take(source.len() as u64 + 1)
+            .read_to_end(&mut payload)
+            .with_context(|| format!("cannot decompress or verify {actual}"))?;
+        ensure!(
+            payload == source,
+            "{actual} does not match {}",
+            expected.source.display()
+        );
+
+        if actual == "DesertTooling.asi" {
+            let image = PeFile64::parse(payload.as_slice()).context("invalid ASI image")?;
+            ensure!(
+                image.architecture() == Architecture::X86_64 && image.kind() == ObjectKind::Dynamic,
+                "{actual} must be a Windows x64 DLL"
+            );
+        }
         out.push_str(&format!(
             "{:>9}  {:02}-{:02}-{:04} {:02}:{:02}   {}\n",
             entry.size(),
@@ -158,7 +211,7 @@ pub fn listing(path: &Path) -> Result<String> {
             t.year(),
             t.hour(),
             t.minute(),
-            entry.name()?
+            actual
         ));
         total += entry.size();
     }
