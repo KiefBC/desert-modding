@@ -88,11 +88,6 @@ configured bag. Lowering a limit never removes items.
 - Set **0** to skip an item. Use **Remove limit** for unlimited gathering.
 - Limits cover automatic gathering, live catches and **Ground items**.
   F9, picking up by hand, skinning and body searches can exceed a limit.
-- A loose stack stays on the ground unless the whole stack fits. For
-  example, with 23 Peonies and a limit of 25, auto-loot can take a stack
-  of two. A stack of three stays intact. If a fresh pickup would give
-  you extra items from **Ground item yield**, only the bonus is reduced.
-  Dropped inventory stacks never get that bonus.
 - A rock can yield several grades of stone. If any possible grade has
   reached its limit, auto gather leaves the rock alone.
 - Normal bag space and ownership checks still apply. A dash in the bag
@@ -103,6 +98,18 @@ configured bag. Lowering a limit never removes items.
 The plugin saves the rules in `bin64/DesertTooling.limits` when you apply
 an edit. They apply across saves. To reset just these rules, close the game
 and move that file out of `bin64`.
+
+### Why did auto-loot skip a stack when I'm below my limit?
+
+The game picks up a loose stack in one piece. Auto-loot leaves it on
+the ground if **the whole stack would put you over your limit**. If you
+have 23 Peonies and your limit is 25, a stack of two fits. A stack of
+three stays intact so you don't lose the extra flower.
+
+You can pick up the stack by hand or raise the limit to fit it. Gathering
+from a plant can still give you exactly the two Peonies you need. On fresh
+loose items, auto-loot can reduce the **Ground item yield** bonus to fit.
+Items you drop from your bag never get that bonus.
 
 ## Harvest
 

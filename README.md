@@ -8,14 +8,19 @@ off and all multipliers start at 1×.
 
 [Item Limits](crates/desert-tooling/README.md#item-limits-experimental)
 lets you set a bag target for each plant, resource or catch. Auto gather
-resumes when you use some. A loose stack stays on the ground unless
-the whole stack fits under the limit.
+stops at that number and resumes when you use some.
 
 The experimental [Nearby NPCs](crates/desert-tooling/README.md#nearby-npcs-experimental)
 tab lets you adjust Trust for nearby people, pets and special mounts.
 Changes can persist in your game save after you remove the plugin.
 
 <br clear="left">
+
+> **Why did auto-loot leave a stack on the ground?** The game picks up a
+> dropped stack in one piece. With a limit of 25 Peonies and none in your
+> bag, auto-loot leaves a stack of 358 intact. You can still gather up to
+> 25 from plants. To take the whole stack regardless of your limit, pick
+> it up by hand.
 
 [Download the latest release](https://github.com/KiefBC/desert-modding/releases/latest) ·
 [Player guide](crates/desert-tooling/README.md) ·
