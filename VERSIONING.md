@@ -34,14 +34,19 @@ player interface, complete documentation and no known issues.
 
 ## Cutting a release
 
+Record player-facing changes under `## [Unreleased]` as you make them.
+When you bump the plugin version, move those notes into the dated entry
+for that version. Both `just check-versions` and the release workflow reject
+a numbered entry with a missing date, an invalid date or no notes.
+
 1. Bump `version` in `crates/desert-tooling/Cargo.toml` and refresh
    `Cargo.lock` with `just build`.
 2. If the game changed, finish the compatibility checks. Keep
    `CALIBRATED_BUILD` in `crates/tools/src/paths.rs`, the Steam build in
    the player guide and the `build` in `baise.toml` together. Update the
    card's date, status and note to match the evidence.
-3. Add a `## [x.y.z] - YYYY-MM-DD` entry to
-   `crates/desert-tooling/CHANGELOG.md` in the same commit as the bump.
+3. Use `## [x.y.z] - YYYY-MM-DD` in `crates/desert-tooling/CHANGELOG.md`
+   in the same commit as the bump.
    Include the Steam build and any upgrade instructions. Only this entry
    becomes release notes, so summarize any untagged versions since the
    previous release. Run `just sync-versions` and review the changes.
