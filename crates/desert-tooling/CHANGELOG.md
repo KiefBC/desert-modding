@@ -9,6 +9,17 @@ Desert Gatherer and Desert Overlay. Their histories are kept below the 0.3.0 ent
 each, because the code did not change when they became subsystems and the reasons behind it are
 still the reasons. Only `## [x.y.z]` headings name a release of *this* package.
 
+## [0.21.0] - Unreleased
+
+Steam build **27471360**. Close the game and replace only
+`DesertTooling.asi`. Keep your INI and saved item limits.
+
+- **Desert UI** is now the only in-game menu. Press **Insert**, then use
+  the sidebar or **Tab** to change pages. Drag the title bar to move it.
+- Your saved theme now chooses the accent colour. The menu uses embedded
+  fonts and ignores any old `Font=` path. `Scale` and `FontSize` still
+  control the size of the panel.
+
 ## [0.20.0] - 2026-12-30
 
 Steam build **27471360**. To upgrade, close the game and replace only

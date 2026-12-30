@@ -1,143 +1,15 @@
-//! # hudhook
+//! DirectX 12 graphics hooks for Desert Tooling.
 //!
-//! This library implements a mechanism for hooking into the
-//! render loop of applications and drawing things on screen via
-//! [`dear imgui`](https://docs.rs/imgui/0.11.0/imgui/).
-//!
-//! Currently, DirectX9, DirectX 11, DirectX 12 and OpenGL 3 are supported.
-//!
-//! For complete, fully fledged examples of usage, check out the following
-//! projects:
-//!
-//! - [`darksoulsiii-practice-tool`](https://github.com/veeenu/darksoulsiii-practice-tool)
-//! - [`eldenring-practice-tool`](https://github.com/veeenu/eldenring-practice-tool)
-//!
-//! It is a good idea to refer to these projects for any doubts about the API
-//! which aren't clarified by this documentation, as this project is directly
-//! derived from them.
-//!
-//! Refer to [this post](https://veeenu.github.io/blog/sekiro-practice-tool-architecture/) for
-//! in-depth information about the architecture of the library.
-//!
-//! A [tutorial book](https://veeenu.github.io/hudhook/) is also available, with end-to-end
-//! examples.
-//!
-//! [`darksoulsiii-practice-tool`]: https://github.com/veeenu/darksoulsiii-practice-tool
-//! [`eldenring-practice-tool`]: https://github.com/veeenu/eldenring-practice-tool
-//!
-//! ## Fair warning
-//!
-//! [`hudhook`](crate) provides essential, crash-safe features for memory
-//! manipulation and UI rendering. It does, alas, contain a hefty amount of FFI
-//! and `unsafe` code which still has to be thoroughly tested, validated and
-//! audited for soundness. It should be OK for small projects such as videogame
-//! mods, but it may crash your application at this stage.
-//!
-//! ## Examples
-//!
-//! ### Hooking the render loop and drawing things with `imgui`
-//!
-//! Compile your crate with both a `cdylib` and an executable target. The
-//! executable will be very minimal and used to inject the DLL into the
-//! target process.
-//!
-//! #### Building the render loop
-//!
-//! Implement the render loop trait for your hook target.
-//!
-//! ##### Example
-//!
-//! Implement the [`ImguiRenderLoop`] trait:
-//!
-//! ```no_run
-//! // lib.rs
-//! use hudhook::*;
-//!
-//! pub struct MyRenderLoop;
-//!
-//! impl ImguiRenderLoop for MyRenderLoop {
-//!     fn render(&mut self, ui: &mut imgui::Ui) {
-//!         ui.window("My first render loop")
-//!             .position([0., 0.], imgui::Condition::FirstUseEver)
-//!             .size([320., 200.], imgui::Condition::FirstUseEver)
-//!             .build(|| {
-//!                 ui.text("Hello, hello!");
-//!             });
-//!     }
-//! }
-//!
-//! {
-//!     // Use this if hooking into a DirectX 9 application.
-//!     use hudhook::hooks::dx9::ImguiDx9Hooks;
-//!     hudhook!(ImguiDx9Hooks, MyRenderLoop);
-//! }
-//!
-//! {
-//!     // Use this if hooking into a DirectX 11 application.
-//!     use hudhook::hooks::dx11::ImguiDx11Hooks;
-//!     hudhook!(ImguiDx11Hooks, MyRenderLoop);
-//! }
-//!
-//! {
-//!     // Use this if hooking into a DirectX 12 application.
-//!     use hudhook::hooks::dx12::ImguiDx12Hooks;
-//!     hudhook!(ImguiDx12Hooks, MyRenderLoop);
-//! }
-//!
-//! {
-//!     // Use this if hooking into a OpenGL 3 application.
-//!     use hudhook::hooks::opengl3::ImguiOpenGl3Hooks;
-//!     hudhook!(ImguiOpenGl3Hooks, MyRenderLoop);
-//! }
-//! ```
-//!
-//! #### Injecting the DLL
-//!
-//! You can use the facilities in [`inject`] in your binaries to inject
-//! the DLL in your target process.
-//!
-//! ```no_run
-//! // main.rs
-//! use hudhook::inject::Process;
-//!
-//! fn main() {
-//!     let mut cur_exe = std::env::current_exe().unwrap();
-//!     cur_exe.push("..");
-//!     cur_exe.push("libmyhook.dll");
-//!
-//!     let cur_dll = cur_exe.canonicalize().unwrap();
-//!
-//!     Process::by_name("MyTargetApplication.exe").unwrap().inject(cur_dll).unwrap();
-//! }
-//! ```
-#![allow(clippy::needless_doctest_main)]
+//! Implement [`DesertRenderLoop`] and pass it to [`HudhookBuilder::with`] with
+//! [`hooks::dx12::Dx12Hooks`]. The host owns the UI and its CPU-side atlas.
+//! The pipeline uploads the atlas whenever the game replaces its device.
 #![allow(static_mut_refs)]
 #![deny(missing_docs)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-#[cfg(feature = "imgui")]
-pub use imgui;
-#[cfg(feature = "imgui")]
-use imgui::{Context, Io, TextureId, Ui};
-
-#[cfg(not(feature = "imgui"))]
-/// A descriptor index owned by the current DX12 pipeline.
-#[derive(Clone, Copy)]
-pub struct TextureId(usize);
-#[cfg(not(feature = "imgui"))]
-impl From<usize> for TextureId {
-    fn from(index: usize) -> Self { Self(index) }
-}
-#[cfg(not(feature = "imgui"))]
-impl TextureId {
-    fn id(self) -> usize { self.0 }
-}
-
-/// A single-atlas renderer. The hooks and window subclass are shared with
-/// the legacy frontend. No ImGui context or C++ code is used in this build.
-#[cfg(not(feature = "imgui"))]
+/// A single-atlas renderer driven by the DX12 present thread.
 pub trait DesertRenderLoop {
     /// Recreate device resources before installing the window subclass.
     fn initialize(&mut self, engine: &mut dyn RenderContext) -> windows::core::Result<()>;
@@ -149,9 +21,6 @@ pub trait DesertRenderLoop {
     fn message_filter(&self) -> MessageFilter;
 }
 
-// Preserve the existing hook builder bounds in both builds.
-#[cfg(not(feature = "imgui"))]
-use DesertRenderLoop as ImguiRenderLoop;
 use once_cell::sync::OnceCell;
 pub use tracing;
 use tracing::{error, trace, warn};
@@ -185,35 +54,10 @@ static CONSOLE_ALLOCATED: AtomicBool = AtomicBool::new(false);
 static EJECT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static HOOK_EJECTION_BARRIER: HookEjectionBarrier = HookEjectionBarrier::new();
 
-/// Texture Loader for ImguiRenderLoop callbacks to load and replace textures
+/// Device resources used by [`DesertRenderLoop::initialize`].
 pub trait RenderContext {
-    /// Load texture and return TextureId to use. Invoke it in your
-    /// [`crate::ImguiRenderLoop::initialize`] method for setting up textures.
-    fn load_texture(&mut self, data: &[u8], width: u32, height: u32) -> Result<TextureId, Error>;
-
-    /// Upload an image to an existing texture, replacing its content. Invoke it
-    /// in your [`crate::ImguiRenderLoop::before_render`] method for
-    /// updating textures.
-    fn replace_texture(
-        &mut self,
-        texture_id: TextureId,
-        data: &[u8],
-        width: u32,
-        height: u32,
-    ) -> Result<(), Error>;
-}
-
-/// Represents a control flow decision before the `wnd_proc` is executed.
-///
-/// See [`crate::ImguiRenderLoop::before_wnd_proc`].
-#[derive(PartialEq, Eq)]
-pub enum BeforeWndProc {
-    /// Execute the `wnd_proc` code, and then run
-    /// [`crate::ImguiRenderLoop::after_wnd_proc`].
-    Continue,
-    /// Skip the `wnd_proc` code, run
-    /// [`crate::ImguiRenderLoop::after_wnd_proc`].
-    Break,
+    /// Upload the single RGBA atlas for this pipeline.
+    fn load_atlas(&mut self, data: &[u8], width: u32, height: u32) -> Result<(), Error>;
 }
 
 /// Allocate a Windows console.
@@ -299,73 +143,14 @@ unsafe fn perform_eject() {
     });
 }
 
-/// Implement your `imgui` rendering logic via this trait.
-#[cfg(feature = "imgui")]
-pub trait ImguiRenderLoop {
-    /// Called once at the first occurrence of the hook. Implement this to
-    /// initialize your data.
-    /// `ctx` is the imgui context, and `render_context` is meant to access
-    /// hudhook renderers' extensions such as texture management.
-    fn initialize<'a>(
-        &'a mut self,
-        _ctx: &mut Context,
-        _render_context: &'a mut dyn RenderContext,
-    ) {
-    }
-
-    /// Called before rendering each frame. Use the provided `ctx` object to
-    /// modify imgui settings before rendering the UI.
-    /// `ctx` is the imgui context, and `render_context` is meant to access
-    /// hudhook renderers' extensions such as texture management.
-    fn before_render<'a>(
-        &'a mut self,
-        _ctx: &mut Context,
-        _render_context: &'a mut dyn RenderContext,
-    ) {
-    }
-
-    /// Called every frame. Use the provided `ui` object to build your UI.
-    fn render(&mut self, ui: &mut Ui);
-
-    /// Called before the window procedure.
-    fn before_wnd_proc(
-        &self,
-        _hwnd: HWND,
-        _umsg: u32,
-        _wparam: WPARAM,
-        _lparam: LPARAM,
-    ) -> BeforeWndProc {
-        BeforeWndProc::Continue
-    }
-
-    /// Called after the window procedure.
-    fn after_wnd_proc(&self, _hwnd: HWND, _umsg: u32, _wparam: WPARAM, _lparam: LPARAM) {}
-
-    /// Returns the types of window message that
-    /// you do not want to propagate to the main window
-    fn message_filter(&self, _io: &Io) -> MessageFilter {
-        MessageFilter::empty()
-    }
-}
-
-/// Generic trait for platform-specific hooks.
-///
-/// Implement this if you are building a custom hook for a non-supported
-/// renderer.
-///
-/// Check out first party implementations for guidance on how to implement the
-/// methods:
-/// - [`ImguiDx9Hooks`](crate::hooks::dx9::ImguiDx9Hooks)
-/// - [`ImguiDx11Hooks`](crate::hooks::dx11::ImguiDx11Hooks)
-/// - [`ImguiDx12Hooks`](crate::hooks::dx12::ImguiDx12Hooks)
-/// - [`ImguiOpenGl3Hooks`](crate::hooks::opengl3::ImguiOpenGl3Hooks)
+/// Graphics hooks implemented by [`hooks::dx12::Dx12Hooks`].
 pub trait Hooks {
     /// Construct a boxed instance of the implementor, storing the provided
     /// render loop where appropriate.
     fn from_render_loop<T>(t: T) -> Result<Box<Self>, MH_STATUS>
     where
         Self: Sized,
-        T: ImguiRenderLoop + Send + Sync + 'static;
+        T: DesertRenderLoop + Send + Sync + 'static;
 
     /// Return the list of hooks to be enabled, in order.
     fn hooks(&self) -> &[MhHook];
@@ -454,45 +239,14 @@ impl Hudhook {
     }
 }
 
-/// Builder object for [`Hudhook`].
-///
-/// Example usage:
-/// ```no_run
-/// use hudhook::hooks::dx12::ImguiDx12Hooks;
-/// use hudhook::hooks::ImguiRenderLoop;
-/// use hudhook::*;
-///
-/// pub struct MyRenderLoop;
-///
-/// impl ImguiRenderLoop for MyRenderLoop {
-///     fn render(&mut self, frame: &mut imgui::Ui) {
-///         // ...
-///     }
-/// }
-///
-/// #[no_mangle]
-/// pub unsafe extern "stdcall" fn DllMain(
-///     hmodule: HINSTANCE,
-///     reason: u32,
-///     _: *mut std::ffi::c_void,
-/// ) {
-///     if reason == DLL_PROCESS_ATTACH {
-///         std::thread::spawn(move || {
-///             let hooks = Hudhook::builder()
-///                 .with::<ImguiDx12Hooks>(MyRenderLoop())
-///                 .with_hmodule(hmodule)
-///                 .build();
-///             hooks.apply();
-///         });
-///     }
-/// }
+/// Builder for [`Hudhook`].
 pub struct HudhookBuilder(Hudhook);
 
 impl HudhookBuilder {
     /// Add a hook object.
     pub fn with<T: Hooks + 'static>(
         mut self,
-        render_loop: impl ImguiRenderLoop + Send + Sync + 'static,
+        render_loop: impl DesertRenderLoop + Send + Sync + 'static,
     ) -> Self {
         if self.0 .1.is_none() {
             match T::from_render_loop(render_loop) {
@@ -515,28 +269,7 @@ impl HudhookBuilder {
     }
 }
 
-/// Entry point generator for the library.
-///
-/// After implementing your [render loop](crate::hooks) of choice, invoke
-/// the macro to generate the `DllMain` function that will serve as entry point
-/// for your hook.
-///
-/// Example usage:
-/// ```no_run
-/// use hudhook::hooks::dx12::ImguiDx12Hooks;
-/// use hudhook::hooks::ImguiRenderLoop;
-/// use hudhook::*;
-///
-/// pub struct MyRenderLoop;
-///
-/// impl ImguiRenderLoop for MyRenderLoop {
-///     fn render(&mut self, frame: &mut imgui::Ui) {
-///         // ...
-///     }
-/// }
-///
-/// hudhook::hudhook!(MyRenderLoop.into_hook::<ImguiDx12Hooks>());
-/// ```
+/// Generate a DLL entry point for a hook and its render loop.
 #[macro_export]
 macro_rules! hudhook {
     ($t:ty, $hooks:expr) => {

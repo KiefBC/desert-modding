@@ -38,10 +38,6 @@ object = { version = "0.37", default-features = false, features = ["read", "std"
 iced-x86 = { version = "1", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 # Header validation must detect duplicate names before reading the release zip.
 zip = { version = "9.1.0", default-features = false, features = ["deflate", "time"] }
-# Already in the tree as zip's deflate backend, so naming it directly costs
-# nothing: it is what lets logo-to-rgba's --png preview be a real compressed
-# PNG rather than a stored-zlib one seventy times the size.
-flate2 = "1"
 # No TLS, deliberately. `evidence` is the only user and it talks to a GhidraMCP
 # server on 127.0.0.1 or the WSL default gateway over plain HTTP - it can never
 # reach an https:// URL. ureq's default features pull rustls and with it ring,

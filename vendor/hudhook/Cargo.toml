@@ -1,17 +1,5 @@
-# Vendored copy of hudhook 0.9.2 (MIT, https://github.com/veeenu/hudhook),
-# patched into this workspace through `[patch.crates-io]` in the root
-# Cargo.toml. DESERT-CHANGES.md lists every change against the released crate.
-#
-# This manifest is the generated (registry) one with the parts this workspace
-# does not build removed: the examples, the integration tests and the
-# dev-dependencies they needed, and the `[profile.test]` block (profiles are
-# only read from a workspace root).
-#
-# The empty `[workspace]` table below is what keeps this package out of the
-# Crimson Desert workspace: it lives under the workspace root directory, so
-# without it cargo would insist on it being a member, and the workspace lints
-# (deny unwrap/expect/panic) would be applied to upstream code that predates
-# them. It is patched in as a plain path dependency instead.
+# DX12 fork of hudhook 0.9.2 (MIT). See DESERT-CHANGES.md.
+# Upstream uses its own lint settings, so keep it a separate workspace.
 [workspace]
 
 [package]
@@ -26,29 +14,15 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "A graphics API hook with dear imgui render loop. Supports DirectX 9, 11, 12, and OpenGL 3."
+description = "DX12 graphics hooks and Desert UI rendering for Desert Tooling."
+publish = false
 homepage = "https://github.com/veeenu/hudhook"
 documentation = "https://veeenu.github.io/hudhook"
 license-file = "LICENSE"
 repository = "https://github.com/veeenu/hudhook"
 
 [features]
-default = [
-    "imgui",
-    "dx9",
-    "dx11",
-    "dx12",
-    "opengl3",
-    "inject",
-]
-dx11 = []
-dx12 = []
-dx9 = []
-imgui-docking = ["imgui/docking"]
-imgui-freetype = ["imgui/freetype"]
-imgui-tables-api = ["imgui/tables-api"]
 inject = []
-opengl3 = ["dep:gl_generator"]
 
 [lib]
 name = "hudhook"
@@ -60,40 +34,29 @@ version = "2.5.0"
 [dependencies.desert-render]
 path = "../../crates/desert-render"
 
-[dependencies.imgui]
-optional = true
-version = "0.12"
-
 [dependencies.once_cell]
 version = "1.18.0"
-default-features = false
 
 [dependencies.parking_lot]
 version = "0.12"
 
 [dependencies.tracing]
 version = "0.1"
-features = ["log"]
-default-features = false
-
-[dependencies.tracing-subscriber]
-version = "0.3"
-features = ["env-filter"]
+features = ["log", "std"]
 default-features = false
 
 [dependencies.windows]
 version = "0.62"
 features = [
+    # Desert UI checks raw mouse registration through the windows re-export.
     "Win32_Devices_HumanInterfaceDevice",
+    "Win32_UI_Input",
     "Win32_Foundation",
-    "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct3D12",
-    "Win32_Graphics_Direct3D9",
     "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
-    "Win32_Graphics_OpenGL",
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Console",
@@ -104,17 +67,8 @@ features = [
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
-    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
-    "Win32_UI_HiDpi",
 ]
-
-[dependencies.windows-numerics]
-version = "0.3"
 
 [build-dependencies.cc]
 version = "1.0.72"
-
-[build-dependencies.gl_generator]
-version = "0.14.0"
-optional = true

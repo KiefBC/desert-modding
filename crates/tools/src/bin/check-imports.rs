@@ -7,14 +7,8 @@
 //! `just check-imports` calls this with the `allowed_imports` list from the
 //! justfile, which is where the allowlist and the reason for every entry live.
 //!
-//! Why this exists: desert-overlay links imgui, which is C++, and everything is
-//! linked into the one shipped plugin, so that is DesertTooling.asi's import
-//! table. By default the `cc` crate links the target's C++ standard library,
-//! and for our mingw target that is libstdc++-6.dll - a DLL the game's bin64
-//! does not have. The .asi then fails to load, and the ASI loader says nothing
-//! useful about why. The `CXXSTDLIB=""` / `-fno-threadsafe-statics` pair in the
-//! `[env]` block of `.cargo/config.toml` is what keeps that dependency out;
-//! this tool is what proves it stayed out, on every `just ci`.
+//! A runtime DLL absent from the game's directory and Windows can cause
+//! the ASI loader to fail silently. Check the actual release import table.
 //!
 //! Every .dll and .asi in the release directory is checked, not just the one
 //! that ships: a stale artefact from an older layout showing up here is worth

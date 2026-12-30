@@ -6,8 +6,6 @@ use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 
-#[cfg(feature = "imgui")]
-use imgui::Context;
 use once_cell::sync::OnceCell;
 use parking_lot::Mutex;
 use tracing::{debug, error, info, trace, warn};
@@ -36,7 +34,7 @@ use super::DummyHwnd;
 use crate::mh::MhHook;
 use crate::output;
 use crate::renderer::{D3D12RenderEngine, Pipeline};
-use crate::{perform_eject, util, Hooks, ImguiRenderLoop, EJECT_REQUESTED, HOOK_EJECTION_BARRIER};
+use crate::{perform_eject, util, Hooks, DesertRenderLoop, EJECT_REQUESTED, HOOK_EJECTION_BARRIER};
 
 type DXGISwapChainPresentType =
     unsafe extern "system" fn(this: IDXGISwapChain, sync_interval: u32, flags: u32) -> HRESULT;
@@ -275,7 +273,7 @@ impl InitState {
 
 static INIT_STATE: InitState = InitState::new();
 static mut PIPELINE: OnceCell<Mutex<Pipeline<D3D12RenderEngine>>> = OnceCell::new();
-static mut RENDER_LOOP: OnceCell<Box<dyn ImguiRenderLoop + Send + Sync>> = OnceCell::new();
+static mut RENDER_LOOP: OnceCell<Box<dyn DesertRenderLoop + Send + Sync>> = OnceCell::new();
 
 // Serialize access to the cells themselves, including initialization and
 // teardown. The inner pipeline mutex cannot protect a concurrent take().
@@ -775,19 +773,14 @@ unsafe fn init_pipeline() -> Result<Mutex<Pipeline<D3D12RenderEngine>>> {
     let active_context =
         create_active_context(&swap_chain, &command_queue, &swap_chain_desc, rtv_format)?;
 
-    #[cfg(feature = "imgui")]
-    let mut ctx = Context::create();
-    #[cfg(feature = "imgui")]
-    let engine = D3D12RenderEngine::new(&command_queue, &mut ctx, rtv_format)?;
-    #[cfg(not(feature = "imgui"))]
-    let (ctx, engine) = ([0.0; 2], D3D12RenderEngine::new(&command_queue, rtv_format)?);
+    let engine = D3D12RenderEngine::new(&command_queue, rtv_format)?;
 
     let Some(render_loop) = RENDER_LOOP.take() else {
         error!("Render loop not yet initialized");
         return Err(Error::from_hresult(HRESULT(-1)));
     };
 
-    let pipeline = Pipeline::new(hwnd, ctx, engine, render_loop).map_err(|(e, render_loop)| {
+    let pipeline = Pipeline::new(hwnd, engine, render_loop).map_err(|(e, render_loop)| {
         RENDER_LOOP.get_or_init(move || render_loop);
         e
     })?;
@@ -885,7 +878,7 @@ fn render(swap_chain: &IDXGISwapChain3) -> Result<()> {
             warn!("Could not update DX12 display size from swap chain: {e:?}");
         }
 
-        pipeline.prepare_render()?;
+        pipeline.process_messages();
 
         if let Err(e) = update_pipeline_display_size_from_swap_chain(&mut pipeline, swap_chain) {
             warn!(
@@ -1318,11 +1311,11 @@ fn get_target_addrs() -> windows::core::Result<(
 }
 
 /// Hooks for DirectX 12.
-pub struct ImguiDx12Hooks([MhHook; 9]);
+pub struct Dx12Hooks([MhHook; 9]);
 
-impl ImguiDx12Hooks {
+impl Dx12Hooks {
     /// Construct a set of [`MhHook`]s that will render UI via the
-    /// provided [`ImguiRenderLoop`].
+    /// provided [`DesertRenderLoop`].
     ///
     /// The following functions are hooked:
     /// - `IDXGIFactory::CreateSwapChain`
@@ -1340,7 +1333,7 @@ impl ImguiDx12Hooks {
     /// yolo
     pub unsafe fn new<T>(t: T) -> std::result::Result<Self, crate::mh::MH_STATUS>
     where
-        T: ImguiRenderLoop + Send + Sync + 'static,
+        T: DesertRenderLoop + Send + Sync + 'static,
     {
         let (
             dxgi_factory_create_swap_chain_addr,
@@ -1474,11 +1467,11 @@ impl ImguiDx12Hooks {
     }
 }
 
-impl Hooks for ImguiDx12Hooks {
+impl Hooks for Dx12Hooks {
     fn from_render_loop<T>(t: T) -> std::result::Result<Box<Self>, crate::mh::MH_STATUS>
     where
         Self: Sized,
-        T: ImguiRenderLoop + Send + Sync + 'static,
+        T: DesertRenderLoop + Send + Sync + 'static,
     {
         unsafe { Self::new(t) }.map(Box::new)
     }

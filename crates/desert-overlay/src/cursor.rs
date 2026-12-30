@@ -7,20 +7,9 @@
 //! come straight out of USER32.dll - they are in the exe's import table - so
 //! there is no game-side flag to switch off and no address to find.
 //!
-//! That is invisible until an overlay wants the pointer. hudhook feeds imgui's
-//! mouse position from two sources at once (`imgui_wnd_proc_impl`, in its
-//! `renderer/input.rs`): raw-input deltas from `WM_INPUT`, which it *adds* to
-//! `io.mouse_pos`, and the absolute coordinates in `WM_MOUSEMOVE`, which it
-//! *assigns*. When the cursor is pinned every `WM_MOUSEMOVE` carries the same
-//! point, so each raw-input delta is undone before it can be drawn and the
-//! pointer sits still on screen. Releasing the clip once when the menu opens
-//! is not enough: the game re-applies it on the very next frame.
-//!
-//! It also explains the workaround that looked like a fix - tapping the
-//! Windows key and clicking back into the game. The round trip costs the game
-//! its focus, and on the way back its mouse input is being swallowed by
-//! [`hudhook::MessageFilter::InputAll`], so it never resumes pinning until the
-//! menu closes and the filter lifts.
+//! Desert UI reads the cursor in client coordinates. A pinned cursor would
+//! leave it stuck in the middle of the menu. Releasing the clip once when the
+//! menu opens is insufficient because the game reapplies it on the next frame.
 //!
 //! ReShade solves exactly this in its `input.cpp`, by hooking `ClipCursor` and
 //! `SetCursorPos` and neutering them while its overlay is blocking mouse
@@ -71,7 +60,7 @@ const USER32_W: &[u16] = &[
     0,
 ];
 
-/// Set by [`ui`](crate::ui) on every change of the menu's visibility. Read by
+/// Set by the Windows host on every change of the menu's visibility. Read by
 /// both detours on game threads, so it is an atomic; nothing is ordered
 /// against it, and a frame's lag either way is invisible.
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);

@@ -6,9 +6,7 @@
 #                   yield multipliers, one subsystem in two halves
 #                   (src/looter/, src/gatherer/) on one thread.
 #   desert-overlay  rlib, the in-game settings menu      -> [Overlay]  [overlay]
-#                   Its hudhook/imgui dependencies are declared in its own
-#                   manifest, not here: one crate uses them, and they only
-#                   build for the Windows target.
+#                   Uses Desert UI, with the vendored DX12 backend on Windows.
 #   desert-dispatch rlib, the dispatch-mission levers    -> [Dispatch] [dispatch]
 #                   Shorter missions, bigger rewards, no skill or headcount
 #                   gate. Hooks FactionNode and dropsetinfo loaders and
@@ -40,7 +38,7 @@ members = [
 # host target for them is crates/tools/.cargo/config.toml's job. Excluding the
 # directory is what stops `cargo build` at the root from pulling them in and
 # trying to cross-compile them.
-exclude = ["crates/tools"]
+exclude = ["crates/tools", "vendor/hudhook"]
 
 [workspace.package]
 edition = "2021"
@@ -56,29 +54,13 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
     "Win32_Security",                  # SECURITY_ATTRIBUTES gates CreateThread
     "Win32_System_Diagnostics_Debug",  # MessageBeep lives here in windows-sys
-    "Win32_System_SystemInformation",  # GetWindowsDirectoryW, for %WINDIR%\Fonts
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_HiDpi",                  # GetDpiForSystem, the overlay's default UI scale
 ] }
 
-# hudhook is built from vendor/hudhook, not from crates.io. Upstream 0.9.2 keeps
-# a strong IDXGISwapChain3 reference in its DX12 initialization state (and its
-# whole pipeline) across IDXGISwapChain::ResizeBuffers and across the game
-# creating a replacement swap chain, and it only notices the change *after* the
-# DXGI call it hooked has already returned. Crimson Desert resizes and then
-# recreates its swap chain a few seconds into the load, so with the released
-# crate ResizeBuffers fails with E_INVALIDARG, the retried
-# CreateSwapChainForHwnd fails with E_ACCESSDENIED (DXGI will not give a window
-# a second swap chain while one is still alive - ours was the reference keeping
-# it alive), and the game exits before the main menu. The vendored copy drops
-# every reference before calling those trampolines and rebuilds on the next
-# Present. vendor/hudhook/DESERT-CHANGES.md lists the changes line by line.
-#
-# It is a `[patch]`, not a path dependency, so the version stays 0.9.2
-# everywhere and going back to the published crate is one deleted section.
-[patch.crates-io]
-hudhook = { path = "vendor/hudhook" }
+# The overlay depends directly on our DX12 fork. Its swap-chain lifecycle
+# and renderer are documented in vendor/hudhook/DESERT-CHANGES.md.
 
 # The never-panic rule, enforced by the compiler instead of by review. Every
 # crate opts in with `[lints] workspace = true`. A panic in the game process is

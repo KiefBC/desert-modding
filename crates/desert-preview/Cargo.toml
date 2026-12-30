@@ -9,7 +9,7 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 desert-ui = { path = "../desert-ui" }
-desert-overlay = { path = "../desert-overlay", default-features = false }
+desert-overlay = { path = "../desert-overlay" }
 desert-harvest = { path = "../desert-harvest" }
 desert-dispatch = { path = "../desert-dispatch" }
 minifb = { version = "0.28", default-features = false, features = ["x11"] }

@@ -47,14 +47,10 @@ pub struct Menu {
 }
 
 pub fn accent(entries: &[SectionEntry]) -> Color {
-    match dynmodel::ini_theme_name(entries, config::INI_SECTION) {
-        Some("steel") => [147, 203, 219, 255],
-        Some("splash") => [241, 133, 109, 255],
-        Some("parchment") => [236, 210, 176, 255],
-        Some("gilded") => [255, 216, 111, 255],
-        Some("classic") => [146, 175, 244, 255],
-        _ => [225, 189, 119, 255],
-    }
+    dynmodel::ini_theme_name(entries, config::INI_SECTION)
+        .and_then(crate::theme::Theme::by_name)
+        .unwrap_or(&crate::theme::DEFAULT)
+        .accent
 }
 
 impl Menu {
@@ -283,7 +279,7 @@ impl Menu {
                     if let Some(value) = self.field(ui, (i, j), field, raw, r) {
                         if value != raw && dynmodel::set_value(section, values, j, &value) {
                             changed = true;
-                            #[cfg(all(windows, not(feature = "legacy-imgui")))]
+                            #[cfg(windows)]
                             if matches!(field.kind, Kind::Bool { .. }) {
                                 crate::log!(
                                     "[menu] toggle [{}] {}={value}",

@@ -1,7 +1,7 @@
 //! Output colour space of the swap chain hudhook draws into, and the knobs a
 //! host uses to steer the conversion.
 //!
-//! imgui hands the renderer sRGB-encoded, non-linear colours. That is exactly
+//! Desert UI supplies sRGB-encoded, non-linear colours. That is exactly
 //! what an SDR swap chain wants, and exactly wrong for an HDR one: written
 //! unchanged into an HDR10 (PQ) or scRGB back buffer they come out blown out
 //! and oversaturated. The DX12 backend therefore converts in the pixel shader,

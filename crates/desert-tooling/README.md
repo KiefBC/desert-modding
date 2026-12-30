@@ -1,7 +1,7 @@
 # Desert Tooling
 
-**Version 0.20.0** for Crimson Desert Enhanced, Steam build **27471360**.
-See the [changelog](CHANGELOG.md) for the changes tested on this build.
+**Version 0.21.0** for Crimson Desert Enhanced, Steam build **27471360**.
+See the [changelog](CHANGELOG.md) for changes and upgrade instructions.
 
 Use **Harvest** to choose what to pick up and how much you get.
 Use **Dispatch** to change mission time, costs, workers and rewards.
@@ -35,6 +35,11 @@ refuses to start alongside them. Re-enter settings from their separate INIs.
 
 ## Menu and hotkeys
 
+Press **Insert** to open Desert UI. Use the sidebar or **Tab** to switch
+pages. Drag the title bar to move the menu. Click a number to type a
+value, press **Enter** to apply it or **Escape** to cancel. With no
+editor open, **Escape** closes the menu.
+
 | Key | Action | INI setting |
 | --- | --- | --- |
 | Insert | Open or close the menu | `KeyMenu` |
@@ -45,8 +50,10 @@ refuses to start alongside them. Re-enter settings from their separate INIs.
 
 Rebind keys on **Settings**. The menu saves settings to `DesertTooling.ini`
 in `bin64`. You can edit it by hand too. Harvest and Dispatch check for
-changes every second. The menu theme changes live. Restart the game for
-other Overlay changes, including the menu key.
+changes every second. **Theme** changes the accent colour immediately.
+Restart the game for other Overlay changes, including the menu key.
+`Scale=0` follows Windows display scaling. `FontSize=20` gives the default
+panel size. Desert UI uses embedded fonts and ignores old `Font=` lines.
 
 ## Nearby NPCs (experimental)
 
@@ -187,6 +194,8 @@ To uninstall, disable the mod in DMM or remove `DesertTooling.asi`.
 
 ## Credits
 
-MIT license. The menu uses [hudhook](https://github.com/veeenu/hudhook),
-[Dear ImGui](https://github.com/ocornut/imgui) and
-[imgui-rs](https://github.com/imgui-rs/imgui-rs).
+Desert Tooling uses the MIT license. Desert UI renders through our DX12
+fork of [hudhook](https://github.com/veeenu/hudhook) and uses
+[MinHook](https://github.com/TsudaKageyu/minhook). The menu embeds
+Karla and Cormorant Garamond. The release ZIP includes both font licences
+and the graphics library notices.

@@ -237,9 +237,8 @@ impl<M: IniModel> Store<M> {
 
     /// Write the model back if it is dirty and it is time.
     ///
-    /// `released` should be true when no widget is being held (imgui's
-    /// `is_any_item_active`), which is what makes the end of a slider drag
-    /// land immediately instead of up to [`FLUSH_INTERVAL`] later.
+    /// Set `released` when a drag ends to save immediately instead of
+    /// waiting for the next [`FLUSH_INTERVAL`].
     pub fn flush(&mut self, now: Instant, released: bool) -> Option<Flushed> {
         if self.path.as_os_str().is_empty() || !self.dirty {
             return None;

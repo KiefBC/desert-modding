@@ -1,4 +1,4 @@
-//! Windows integration shared by the two menu frontends.
+//! Windows integration for the Desert UI render loop.
 use super::Overlay;
 use crate::config::ColorSpace;
 use crate::store::{FilePoll, Flushed};
@@ -8,9 +8,7 @@ const PLUGIN_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Overlay {
     /// The Windows display scaling as a factor (125% = 1.25), clamped to a
-    /// sane range. The game is per-monitor DPI aware, so its back buffer is in
-    /// physical pixels and imgui's default 13 px font is tiny on a 4K screen;
-    /// following the user's own scaling setting is the least surprising size.
+    /// sane range. The game presents in physical pixels.
     pub(super) fn system_scale() -> f32 {
         // SAFETY: GetDpiForSystem takes no arguments, reads only system state
         // and is callable from any thread; it returns 0 on failure.
@@ -36,18 +34,8 @@ impl Overlay {
     /// Release the cursor's confining rectangle on the frame the menu opens.
     ///
     /// The game hides the cursor and calls `ClipCursor` to pin it inside the
-    /// window (and, in camera control, to a single point). imgui gets its
-    /// mouse position from the raw-input deltas hudhook feeds it, but hudhook
-    /// also assigns it the absolute position out of every `WM_MOUSEMOVE`, so
-    /// a pinned cursor snaps the pointer back as fast as the deltas move it.
-    ///
-    /// This call alone would fix nothing - the game re-clips on the next
-    /// frame. It is [`crate::cursor`]'s hook on `ClipCursor` that keeps the
-    /// clip off, and its hook on `SetCursorPos` that keeps the game from
-    /// re-centring the pointer; this releases whatever clip was already in
-    /// force when the menu came up, which the hook has no way to undo. The
-    /// clip is never restored here: the game establishes its own again as soon
-    /// as the menu closes and the hooks stand aside.
+    /// window. This clears the current clip. The hooks in [`crate::cursor`]
+    /// prevent the game from pinning the pointer again until the menu closes.
     pub(super) fn unclip_cursor() {
         // SAFETY: ClipCursor(NULL) is the documented way to release the
         // cursor's confining rectangle. Null is the argument's own "no
@@ -60,7 +48,7 @@ impl Overlay {
     }
 
     /// Whether Windows is currently showing a hardware cursor for this
-    /// process. In the open world the game hides it, and imgui has to draw
+    /// process. In the open world the game hides it, and Desert UI draws
     /// its own; in the game's own menus it is visible, and drawing a second
     /// one on top puts two cursors on screen (seen on the first in-game run).
     pub(super) fn hardware_cursor_visible() -> bool {
@@ -91,7 +79,6 @@ impl Overlay {
         }
     }
 
-    /// One frame's worth of file watching, for both stores.
     /// Is a DLL of this file name loaded in the game process? Asking the
     /// loader is the honest check: a file sitting in bin64 that failed to load
     /// (wrong build, missing loader) is not installed in any useful sense.

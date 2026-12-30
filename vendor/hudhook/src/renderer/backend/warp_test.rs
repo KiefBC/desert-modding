@@ -8,6 +8,13 @@ use windows::Win32::Graphics::Dxgi::{
 
 #[test]
 fn desert_ui_warp_round_trip() -> Result<()> {
+    // Exercise both a padded row and the aligned size of the game's atlas.
+    // Recreate the device in between to catch stale descriptor state.
+    check_atlas(2, 2)?;
+    check_atlas(2048, 1024)
+}
+
+fn check_atlas(width: u32, height: u32) -> Result<()> {
     // SAFETY: COM objects are owned through completion. The 64x64 RGBA image
     // has a 256-byte row pitch. We wait for the copy before mapping it.
     unsafe {
@@ -39,8 +46,15 @@ fn desert_ui_warp_round_trip() -> Result<()> {
                 out,
             )
         })?;
-        engine.load_texture(&[255; 16], 2, 2)?;
-        let mut frame = DrawData::default();
+        // A rejected upload leaves the pipeline ready for a valid one.
+        assert_eq!(engine.load_atlas(&[], 0, 0).unwrap_err().code(), E_INVALIDARG);
+        assert_eq!(engine.load_atlas(&[], u32::MAX, 2).unwrap_err().code(), E_INVALIDARG);
+        assert_eq!(engine.load_atlas(&[255; 15], 2, 2).unwrap_err().code(), E_INVALIDARG);
+        assert_eq!(engine.load_atlas(&[255; 17], 2, 2).unwrap_err().code(), E_INVALIDARG);
+        let pixels = vec![255; (width * height * 4) as usize];
+        engine.load_atlas(&pixels, width, height)?;
+        assert_eq!(engine.load_atlas(&[0; 16], 2, 2).unwrap_err().code(), E_UNEXPECTED);
+        let mut frame = Frame::default();
         frame.begin([64., 64.]);
         let full = Rect(0., 0., 64., 64.);
         let uv = Rect(0.5, 0.5, 0., 0.);

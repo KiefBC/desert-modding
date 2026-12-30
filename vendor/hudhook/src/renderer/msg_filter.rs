@@ -6,22 +6,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 bitflags! {
     /// Bitflag for specifying types of window message to be filtered.
     ///
-    /// Return this on [`ImguiRenderLoop::message_filter`](crate::ImguiRenderLoop::message_filter)
-    /// to filter certain types of window message.
-    ///
-    /// You can use bitwise-or to combine multiple flags.
-    ///
-    /// Example usage:
-    /// ```no_run
-    /// // impl ImguiRenderLoop for ...
-    /// fn message_filter(&self, _io: &Io) -> MessageFilter {
-    ///     if self.visible {
-    ///         MessageFilter::InputAll | MessageFilter::WindowClose
-    ///     } else {
-    ///         MessageFilter::empty()
-    ///     }
-    /// }
-    /// ```
+    /// Combine these flags in [`DesertRenderLoop::message_filter`](crate::DesertRenderLoop::message_filter)
+    /// to control which messages the game receives while the menu is open.
     #[repr(transparent)]
     pub struct MessageFilter: u32 {
         /// Blocks keyboard input event messages.

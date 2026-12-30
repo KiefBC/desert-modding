@@ -27,7 +27,7 @@ jobs:
       - name: Windows library tests
         run: >-
           cargo test --locked --target x86_64-pc-windows-msvc
-          -p desert-core -p desert-dispatch -p desert-harvest --lib
+          -p desert-core -p desert-dispatch -p desert-harvest -p desert-overlay --lib
 
       # Cargo can exit successfully with zero matches. Check the pass count
       # for each named test so a rename or a feature change fails the job.
@@ -39,13 +39,12 @@ jobs:
             --ignored --exact looter::autogather::replay::gameplay --nocapture |
             grep -F 'test result: ok. 1 passed;'
 
-      # Selecting the overlay brings in hudhook with DX12 and no ImGui.
-      # Both packages use the root Cargo.lock, including on a clean checkout.
+      # Exercise the same DX12 backend that the shipped overlay uses.
       - name: Desert UI WARP offscreen DX12 readback test
         shell: bash
         run: |
           set -euo pipefail
           cargo test --locked --target x86_64-pc-windows-msvc \
-            -p desert-overlay -p hudhook --no-default-features --lib -- \
+            -p desert-overlay -p hudhook --lib -- \
             --exact renderer::backend::dx12::warp_test::desert_ui_warp_round_trip --nocapture |
             grep -F 'test result: ok. 1 passed;'

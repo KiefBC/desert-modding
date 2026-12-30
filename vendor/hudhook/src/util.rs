@@ -104,7 +104,7 @@ where
     }
 }
 
-/// Helper for infallible APIs that have out-params, like OpenGL 3.
+/// Helper for infallible APIs that have out-params.
 ///
 /// # Example
 ///

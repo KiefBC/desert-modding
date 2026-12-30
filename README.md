@@ -2,9 +2,9 @@
 
 # Desert Tooling for Crimson Desert
 
-Auto-loot nearby items, change gathering yields and adjust dispatch missions
-from one in-game menu. Press **Insert** to open it. Automatic gathering starts
-off and all multipliers start at 1×.
+Press **Insert** to open [Desert UI](crates/desert-tooling/README.md#menu-and-hotkeys).
+Use it to auto-loot nearby items, change gathering yields and adjust dispatch
+missions. Automatic gathering starts off and all multipliers start at 1×.
 
 [Item Limits](crates/desert-tooling/README.md#item-limits-experimental)
 lets you set a bag target for each plant, resource or catch. Auto gather
@@ -44,7 +44,7 @@ Otherwise the rates multiply together.
 
 ![Desert UI’s Harvest page with auto-loot presets, gathering toggles and the ground item yield slider](assets/desert-ui-harvest.png)
 
-*Preview of the new Desert UI. The current release uses the [ImGui menu](assets/readme_image.webp).*
+*Harvest in Desert Tooling 0.21.0. Use the sidebar or **Tab** to switch pages.*
 
 ## Build and test
 
@@ -63,9 +63,8 @@ the plugin into `bin64`. Set `CD_BIN64` to change the destination.
 - [Build and test](docs/src/dev/build-and-test.md) covers Windows pickup and Trust replay,
   checks against the installed game and packaging.
 - [Workspace](docs/src/dev/workspace.md) maps the crates and explains the runtime rules.
-- [Overlay](docs/src/dev/overlay.md) covers the experimental Rust menu.
+- [Overlay](docs/src/dev/overlay.md) covers Desert UI and its DX12 renderer.
   Run `just preview` on X11 or `just preview target/harvest.png` without a display.
-  `just desert-ui` builds it separately.
 - [Versioning and releases](VERSIONING.md) lists the crate versions and release steps.
 
 [MIT license](LICENSE)

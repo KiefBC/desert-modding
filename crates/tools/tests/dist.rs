@@ -195,7 +195,11 @@ fn the_plugin_zip_is_flat_and_carries_the_whole_install() {
             "DesertTooling.ini",
             "README.md",
             "CHANGELOG.md",
-            "LICENSE"
+            "LICENSE",
+            "hudhook-LICENSE",
+            "MinHook-LICENSE.txt",
+            "CormorantGaramond-OFL.txt",
+            "Karla-OFL.txt",
         ]
     );
 
@@ -259,10 +263,23 @@ mod verify {
             dll[0x80 + 23] |= 0x20; // IMAGE_FILE_DLL in the fixture's COFF header
             fs::write(base.join(DLL), &dll).unwrap();
             let mut members = vec![("DesertTooling.asi", dll)];
-            for name in ["DesertTooling.ini", "README.md", "CHANGELOG.md", "LICENSE"] {
-                let dir = if name == "LICENSE" { base } else { &source };
+            let fonts = base.join("crates/desert-ui/fonts");
+            for (name, path) in [
+                ("DesertTooling.ini", source.join("DesertTooling.ini")),
+                ("README.md", source.join("README.md")),
+                ("CHANGELOG.md", source.join("CHANGELOG.md")),
+                ("LICENSE", base.join("LICENSE")),
+                ("hudhook-LICENSE", base.join("vendor/hudhook/LICENSE")),
+                (
+                    "MinHook-LICENSE.txt",
+                    base.join("vendor/hudhook/vendor/minhook/LICENSE.txt"),
+                ),
+                ("CormorantGaramond-OFL.txt", fonts.join("CormorantGaramond-OFL.txt")),
+                ("Karla-OFL.txt", fonts.join("Karla-OFL.txt")),
+            ] {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
                 let bytes = format!("contents of {name}\n").into_bytes();
-                fs::write(dir.join(name), &bytes).unwrap();
+                fs::write(path, &bytes).unwrap();
                 members.push((name, bytes));
             }
             let options = SimpleFileOptions::default()
@@ -344,9 +361,9 @@ mod verify {
         p.reject("entry 0");
         p.members[0].0 = "DesertTooling.asi";
         p.members.push(("stray.asi", vec![1]));
-        p.reject("6 files");
-        p.members.truncate(4);
-        p.reject("4 files");
+        p.reject("10 files");
+        p.members.truncate(8); // Missing the Karla font notice.
+        p.reject("8 files");
     }
 
     #[test]
